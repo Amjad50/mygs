@@ -294,10 +294,23 @@ async fn gives_way() -> bool {
 }
 
 async fn replaced_host_stopped(systemd: &Systemd) -> bool {
+    // Before it is asked to go: afterwards it no longer answers.
+    let old = crate::bridge::host_pid().await;
     if !gives_way().await {
         return false;
     }
-    let stopped = stop_running(systemd, HOST_STOP).await;
+    let mut stopped = stop_running(systemd, HOST_STOP).await;
+    // Its socket closes first; until the process has gone, no other host can start.
+    if let (Ok(()), Some(pid)) = (&stopped, old) {
+        let deadline = tokio::time::Instant::now() + HOST_STOP;
+        while std::fs::read_link(format!("/proc/{pid}/exe")).is_ok() {
+            if tokio::time::Instant::now() >= deadline {
+                stopped = Err(anyhow::anyhow!("host process {pid} has not exited"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
     if let Err(error) = &stopped {
         crate::update::restart_waits(true);
         mygs_library::log::line(
@@ -818,7 +831,14 @@ sys.stdout.write(ns['host_unit_text'](home/'myhost',env))
             .replace(
                 "data=json.dumps({'ok':True,",
                 "data=json.dumps({'ok':True,'local_game_running':(root/'playing').exists(),",
-            );
+            )
+            // Like the real host: one at a time, and it goes on for a moment after its socket closed.
+            .replacen(
+                "(root/('host-",
+                "import fcntl,time\nlock=open(root/'lock','w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)\n(root/('host-",
+                1,
+            )
+            + "time.sleep(1)\n";
         std::fs::write(&host, stub).unwrap();
         let start = async || {
             ensure_running_with(&systemd, || Ok(f.launch()))
@@ -839,6 +859,8 @@ sys.stdout.write(ns['host_unit_text'](home/'myhost',env))
         std::fs::remove_file(&program).unwrap();
         assert!(!gives_way().await);
         install();
+        // Another run of the app started it, so this one does not know its process.
+        SPAWNED.lock().unwrap().take();
         start().await;
         assert!(answers_now().await);
         assert_ne!(crate::bridge::host_pid().await, Some(first));

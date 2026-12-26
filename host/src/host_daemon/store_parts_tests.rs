@@ -232,7 +232,9 @@ fn the_set_up_starts_by_itself_unless_cancelled_and_rests_after_each_failure() {
 async fn an_automatic_job_leaves_its_component_in_the_background() {
     let dir = tempfile::tempdir().unwrap();
     let added = added(dir.path());
-    let there = wait(&added, "gog", true, || !parts(&added).is_empty());
+    let there = wait(&added, "gog", Asker::Background, || {
+        !parts(&added).is_empty()
+    });
     assert!(!there.await.unwrap());
     assert_eq!(parts(&added)[0].payload["automatic"], true);
     assert_ne!(parts(&added)[0].payload["signIn"], true);
@@ -364,14 +366,25 @@ async fn one_job_of_a_game_goes_on_after_an_update() {
 
 /// Somebody paused the store's support: a game's job says so instead of keeping its place.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_paused_component_ends_the_wait_for_it() {
+async fn a_paused_component_ends_a_press_and_holds_the_queued_games() {
     let dir = tempfile::tempdir().unwrap();
     let added = added(dir.path());
-    let (waited, ()) = tokio::join!(wait(&added, "gog", false, || false), async {
+    let (waited, ()) = tokio::join!(wait(&added, "gog", Asker::Press, || false), async {
         until("it is asked for", || parts(&added).len() == 1).await;
         added.jobs.pause(&parts(&added)[0].id).await.unwrap();
     });
     let error = waited.unwrap_err();
     let code = &error.downcast_ref::<StoreError>().unwrap().code;
     assert_eq!(code, codes::CLIENT_REQUIRED);
+
+    // The next game in the queue neither resumes it nor fails, and goes on with it.
+    let paused = || parts(&added)[0].phase == JobPhase::PausedByUser;
+    let (waited, ()) = tokio::join!(wait(&added, "gog", Asker::Job, || false), async {
+        tokio::time::sleep(LOOK * 3).await;
+        assert!(paused());
+        added.jobs.resume(&parts(&added)[0].id).unwrap();
+        arrive(&added, "gogdl");
+        arrive(&added, "core");
+    });
+    assert!(waited.unwrap());
 }
