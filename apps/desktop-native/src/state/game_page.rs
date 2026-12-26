@@ -44,6 +44,8 @@ pub enum Then {
     Screenshot(String),
     /// A store job was queued: the game's title and the job.
     Queued(String, String),
+    /// A store job for this game key was asked for (`GamePage::asked`).
+    Asked(String),
     /// The recent list was saved; the library keeps it.
     Recent(Vec<String>),
     LocalGames,
@@ -294,6 +296,8 @@ pub struct GamePage {
     /// The open game while its setup runs.
     pub building: Option<String>,
     pub uninstall_error: HashMap<String, String>,
+    /// By game key, the store jobs the host was asked for and has not queued yet.
+    pub asked: HashMap<String, Asked>,
     /// The games being uninstalled now, by key: nothing else is offered for them.
     pub uninstalling: HashSet<String>,
 
@@ -334,6 +338,23 @@ pub struct GamePage {
     receiver_attempt: u64,
     last_receiver_error: String,
     last_end: String,
+}
+
+/// A store job the host was asked for.
+#[derive(Debug)]
+pub struct Asked {
+    /// How it shows until the host has queued it.
+    pub shown: Job,
+    job: String,
+    op: &'static str,
+    payload: Value,
+    queued: bool,
+}
+
+impl Asked {
+    fn request(&self, key: String) -> Request {
+        request(Then::Asked(key), self.op, self.payload.clone())
+    }
 }
 
 /// A game's id within its store (`storeGameId`).
@@ -527,7 +548,8 @@ impl GamePage {
 
     /// Queues a store job for a game on this host.
     fn job(&mut self, game: &Game, wanted: &str) -> Vec<Request> {
-        if self.uninstalling.contains(&game.key()) {
+        let asked = wanted != "uninstall" && self.asked.contains_key(&game.key());
+        if self.uninstalling.contains(&game.key()) || asked {
             return vec![];
         }
         if game.host_id != "local" {
@@ -540,11 +562,8 @@ impl GamePage {
             let Some(id) = store_game_id(game) else {
                 return vec![];
             };
-            return vec![request(
-                Then::Queued(game.title.clone(), wanted.into()),
-                op,
-                json!({"store":game.raw["store"],"game":id,"hostId":game.host_id}),
-            )];
+            let payload = json!({"store":game.raw["store"],"game":id,"hostId":game.host_id});
+            return vec![self.ask(game, wanted, op, payload)];
         }
         let Some(store) = self.store_of(game) else {
             self.notify(tr("This game does not support managed downloads."), true);
@@ -584,11 +603,41 @@ impl GamePage {
             "uninstall" => "store.uninstall",
             _ => "store.repair",
         };
-        vec![request(
-            Then::Queued(game.title.clone(), job.to_owned()),
+        let payload = json!({"store": store_id, "game": id});
+        vec![self.ask(game, job, op, payload)]
+    }
+
+    /// Sends a store job. The host can take a while to plan it, so the game shows at once that
+    /// it is on its way, as a job without a button.
+    fn ask(&mut self, game: &Game, job: &str, op: &'static str, payload: Value) -> Request {
+        if job == "uninstall" {
+            return request(Then::Queued(game.title.clone(), job.into()), op, payload);
+        }
+        let shown = Job {
+            id: "asked".into(),
+            kind: downloads::ASKED.into(),
+            state: "running".into(),
+            step: Some(tr("Preparing game").into()),
+            title: Some(game.title.clone()),
+            category: Some("downloads".into()),
+            ..Job::default()
+        };
+        let asked = Asked {
+            shown,
+            job: job.to_owned(),
             op,
-            json!({"store": store_id, "game": id}),
-        )]
+            payload,
+            queued: false,
+        };
+        let request = asked.request(game.key());
+        self.asked.insert(game.key(), asked);
+        request
+    }
+
+    /// The host's jobs were read: what it has queued shows by itself now.
+    pub fn listed_jobs(&mut self, games: &HashSet<String>) {
+        self.asked
+            .retain(|key, asked| !asked.queued && !games.contains(key));
     }
 
     /// The reads a page makes when it opens (stores once, the launch check, the record).
@@ -691,6 +740,10 @@ impl GamePage {
             hero.extend(toggle(j, true));
             if downloads::job_actions(j).cancel {
                 hero.push(Hero::JobCancel(format!("job:{}:cancel", j.key())));
+            }
+            if j.kind == downloads::ASKED {
+                // The button stays, so the focus does too; another press does nothing.
+                hero.push(Hero::Download { enabled: true });
             }
         } else if game.installed()
             // A game running on this host's own screen offers Close game, not Play; one played
@@ -998,6 +1051,9 @@ impl GamePage {
     }
     pub fn download(&mut self, game: &Game, host_name: &str) -> Vec<Request> {
         use super::dialogs::{Download, download_rule};
+        if self.asked.contains_key(&game.key()) {
+            return vec![];
+        }
         match download_rule(
             Some("local"),
             &game.host_id,

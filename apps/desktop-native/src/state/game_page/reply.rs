@@ -233,6 +233,25 @@ impl GamePage {
                     Err(error) => self.notify(sentence(&error), true),
                 }
             }
+            (Then::Asked(key), Ok(_)) => {
+                let Some(asked) = self.asked.get_mut(&key) else {
+                    return Vec::new();
+                };
+                asked.queued = true;
+                let (title, job) = (asked.shown.title.clone(), asked.job.clone());
+                let then = Then::Queued(title.unwrap_or_default(), job);
+                return self.reply(then, Ok(Value::Null));
+            }
+            // The store's support is still loading on the host, which has waited a while for it:
+            // no failure, so it is asked again until it takes the job.
+            (Then::Asked(key), Err(error)) if error["code"] == "store-support-required" => {
+                let asked = self.asked.get(&key);
+                return asked.map(|a| a.request(key.clone())).into_iter().collect();
+            }
+            (Then::Asked(key), Err(error)) => {
+                self.asked.remove(&key);
+                self.notify(sentence(&error), true);
+            }
             (Then::Queued(title, job), Ok(_)) => {
                 let words = match job.as_str() {
                     "install" | "download" => tr("Download queued"),

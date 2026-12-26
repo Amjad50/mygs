@@ -70,6 +70,17 @@ pub const SCENES: &[Scene] = &[
         r.read("local", false, vec![]);
         r.app.connection = None;
     }),
+    // Download was pressed and the host has not queued it yet.
+    Scene("game/download-asked", "as", |r| {
+        page(r, title(3));
+        r.focus("game:download");
+        r.pad("confirm");
+    }),
+    Scene("game/download-asked-cover", "", |r| {
+        page(r, title(3));
+        r.focus("game:download");
+        r.pads(&["confirm", "back"]);
+    }),
     Scene("game/downloading", "as", |r| {
         page(r, title(3));
         r.jobs(json!([job("a", "g03", "running", 0.42)]));
