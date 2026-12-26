@@ -108,7 +108,7 @@ class LibraryModel(
    clientSettings?.prunePlayFirst(titles)
  }
 
- /** TV startup reads and merges the snapshot on a worker. Publish only hosts still in their original state. */
+ /** TV startup reads and merges the snapshot on a worker. Publish only to hosts whose own answer has not come yet. */
  suspend fun restoreKept(){
   val before=views
   if(frozen||before.isEmpty()&&!deferHosts)return
@@ -132,13 +132,12 @@ class LibraryModel(
    titleMerge?.cancel()
    views=restored;titles=merged;titlesPending=false
   }else{
-   val original=before.associateBy{it.host.id}
+   // The hosts changed meanwhile, as when the group's status came. One that has not said what it holds gets what was kept.
    val byId=restored.associateBy{it.host.id}
    views=views.map{view->
-    if(view!==original[view.host.id])view else {
-     confirmations[view.host.id]?.let{confirmable[view.host.id]=it}
-     byId.getValue(view.host.id)
-    }
+    val old=byId[view.host.id]?.takeIf{!view.libraryKnown&&view.status!=HostStatus.REMOVED}?:return@map view
+    confirmations[view.host.id]?.let{confirmable[view.host.id]=it}
+    carried(old,view.host).copy(status=view.status,jobs=view.jobs,jobsFailed=view.jobsFailed)
    }
    rebuildTitles()
   }
