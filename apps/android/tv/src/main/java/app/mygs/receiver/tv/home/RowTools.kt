@@ -231,8 +231,8 @@ fun morphContentScale(m:Float)=morphLerp(TOOL_FROM,1f,m)
 @Composable
 private fun ToolItem(tool:RowTool,i:Int,n:Int,morph:ToolsMorph,rtl:Boolean,reduced:Boolean,shade:()->Float,modifier:Modifier){
  val frost=LocalHomeFrost.current
- val keep={frost?.anchor=="tool:${tool.icon}"}
- val softened=frost?.run{Modifier.aroundMenu(keep,outset=24.dp)}?:Modifier
+ val keep={frost.anchor=="tool:${tool.icon}"}
+ val softened=frost.run{Modifier.aroundMenu(keep,outset=24.dp)}
  var focused by remember{mutableStateOf(false)}
  val lit=focused||keep()
  val place=remember{arrayOfNulls<LayoutCoordinates>(1)}

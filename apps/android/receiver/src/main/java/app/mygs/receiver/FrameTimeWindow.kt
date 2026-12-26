@@ -16,8 +16,6 @@ class FrameTimeWindow(private val capacity:Int=600,private val minimum:Int=30){
   lastNs=maxOf(lastNs,renderNs)
  }
  fun clear(){count=0;next=0;lastNs=0}
- /** Frame times oldest first, in milliseconds, for a graph. */
- fun framesMs():List<Double> =(0 until count).map{gaps[(next-count+it+capacity)%capacity]/1e6}
  /** 1% low in frames per second; null until [minimum] frames are held. */
  fun lowFps():Double?{
   if(count<minimum)return null

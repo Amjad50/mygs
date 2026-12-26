@@ -10,7 +10,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,14 +20,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,11 +45,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -103,11 +96,6 @@ class OverlayPlace(start:PlayTab) {
   /** What the close prompt names on its one line ([restartPrompt]); null shows no prompt and the overlay closes. */
   fun prompt(pending:List<PlayRow>)=pending.map{it.title}.takeIf{it.isNotEmpty()}
  }
-}
-
-/** This TV's network for Info. */
-private fun linkOf(ctx:Context)=runCatching{ctx.getSystemService(ConnectivityManager::class.java)?.let{it.getNetworkCapabilities(it.activeNetwork)}}.getOrNull()?.let{
- when{it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)->"Wi-Fi";it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)->"Ethernet";else->null}
 }
 
 /** The game stays visible under a light scrim; the sheet, slightly see-through, slides in from the right. */
@@ -166,14 +154,11 @@ private fun Sheet(app:TvApp,c:PlayContext,start:PlayTab,onTab:(PlayTab)->Unit){
  val place=remember{OverlayPlace(start)}
  val rows=remember{FocusRequester()}
  val advancedRow=remember{FocusRequester()}
- /** Holds focus without a ring while a tab's rows are replaced; focusable only then, so no arrow key finds it. */
- val anchor=remember{FocusRequester()}
- var parked by remember{mutableStateOf(false)}
- val anchorHeld=remember{booleanArrayOf(false)}
+ val anchor=remember{SheetAnchor()}
  val inRows=remember{booleanArrayOf(false)}
  /** Raised at the opening and by each change of page: once the rows are drawn, focus goes to the first, or back to Advanced. */
  var stepped by remember{mutableStateOf(1)}
- fun move(change:()->Unit){parked=true;runCatching{anchor.requestFocus()};change();stepped++}
+ fun move(change:()->Unit){anchor.park();change();stepped++}
  fun step(delta:Int){ui.cue(Cue.PAGE);move{place.step(delta)};onTab(place.tab)}
  // B on the Advanced page goes back to its row; an open choice list takes B first.
  val menu=LocalSettingMenu.current
@@ -192,12 +177,7 @@ private fun Sheet(app:TvApp,c:PlayContext,start:PlayTab,onTab:(PlayTab)->Unit){
  LaunchedEffect(place.tab,place.advanced){scroll.scrollTo(0)}
  val ctx=LocalContext.current
  val link=remember{linkOf(ctx)}
- Row(Modifier.width(SHEET).fillMaxHeight().background(Tv.Background.copy(alpha=0.8f)).onKeyEvent{e->
-  // LB/RB and LT/RT switch the tab in place, round past the ends; the rail itself never takes focus.
-  val d=when(e.key){Key.ButtonL1,Key.ButtonL2->-1;Key.ButtonR1,Key.ButtonR2->1;else->return@onKeyEvent false}
-  if(e.type==KeyEventType.KeyDown)step(d)
-  true
- }){
+ Row(Modifier.width(SHEET).fillMaxHeight().background(Tv.Background.copy(alpha=0.8f)).tabKeys(::step)){
   Column(Modifier.width(RAIL).fillMaxHeight().background(Tv.Scrim.copy(alpha=0.25f)).padding(horizontal=8.dp,vertical=Tv.SafeY),verticalArrangement=Arrangement.spacedBy(8.dp)){
    OverlayPlace.ORDER.forEach{t->
     if(t==PlayTab.LEAVE)Spacer(Modifier.weight(1f))
@@ -206,9 +186,7 @@ private fun Sheet(app:TvApp,c:PlayContext,start:PlayTab,onTab:(PlayTab)->Unit){
   }
   Column(Modifier.weight(1f).fillMaxHeight().padding(start=12.dp,end=Tv.SafeX-8.dp,top=Tv.SafeY)){
    Box(Modifier.weight(1f).fillMaxWidth()){
-    Box(Modifier.size(1.dp).focusRequester(anchor).focusProperties{canFocus=parked}
-     .onFocusChanged{if(it.isFocused)anchorHeld[0]=true else if(anchorHeld[0]){anchorHeld[0]=false;parked=false}}
-     .onKeyEvent{e->e.key==Key.DirectionLeft||e.key==Key.DirectionRight||e.key==Key.DirectionUp||e.key==Key.DirectionDown}.focusable())
+    anchor.Spot()
     // Up and Down stay among the rows; Left and Right a row does not use do nothing.
     // Padding inside the scroll area keeps the focused row's ring from being clipped.
     Column(Modifier.fillMaxSize().focusRequester(rows).onFocusChanged{inRows[0]=it.hasFocus}

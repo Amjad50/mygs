@@ -110,13 +110,13 @@ class ClientSettingsTest {
   for(settings in listOf(ClientSettings(FakePrefs()),ClientSettings(store))){
    val prefs=StreamSetup.preferences(settings)
    assertEquals(true,settings.fec)
-   assertEquals(listOf("udp","request",40,"single",true,true,true,true,"standard",null,false,false,false,null),
-    listOf(prefs.videoTransport,prefs.lossRecovery,prefs.lateWindowMs,prefs.frameCap,prefs.pacing,prefs.gameMode,prefs.earlyLoss,prefs.audioFec,prefs.packetSize,prefs.fecScheme,
-     prefs.tenBitSdr,prefs.fullRange,prefs.driftGuard,prefs.bitrateKbps))
+   assertEquals(listOf("udp","request",40,"single",true,true,true,"standard",null,null),
+    listOf(prefs.videoTransport,prefs.lossRecovery,prefs.lateWindowMs,prefs.frameCap,prefs.pacing,prefs.earlyLoss,prefs.audioFec,prefs.packetSize,prefs.fecScheme,prefs.bitrateKbps))
    val attach=StreamSetup.forResume(JSONObject(),StreamSetup.attach(settings))
    assertEquals(listOf("udp","request",40,"single",true,true,true,"standard"),
     listOf("video_transport","loss_recovery","late_window_ms","frame_cap","pacing","early_loss","audio_fec","packet_size").map(attach::get))
-   assertFalse(attach.has("fec_scheme")||attach.has("game_mode"))
+   assertEquals(setOf("bitrate_kbps","audio_codec","fec","fec_adaptive","video_transport","loss_recovery","late_window_ms","early_loss","audio_fec","frame_cap","pacing","audio","audio_frame_ms","packet_size"),
+    StreamSetup.attach(settings).keys().asSequence().toSet())
   }
   assertEquals(true,StreamPreferences().fec)
  }

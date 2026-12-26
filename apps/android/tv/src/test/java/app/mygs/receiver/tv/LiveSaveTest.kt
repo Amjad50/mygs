@@ -1,6 +1,7 @@
 package app.mygs.receiver.tv
 
 import app.mygs.core.settings.ClientSettings
+import app.mygs.core.settings.FakePrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

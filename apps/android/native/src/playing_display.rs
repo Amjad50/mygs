@@ -88,11 +88,6 @@ struct PlayingDisplay {
     early_loss: Option<bool>,
     frame_cap: Option<FrameCap>,
     pacing: Option<bool>,
-    /// `streaming.ten_bit_sdr` and `streaming.full_range`: asked of the host in the launch offer.
-    #[serde(default)]
-    ten_bit_sdr: bool,
-    #[serde(default)]
-    full_range: bool,
     /// What each decoder really plays (codec, ten_bit, max size and rate, hardware); the host
     /// reads it, this crate only forwards it.
     #[serde(default)]
@@ -248,12 +243,6 @@ pub(crate) fn apply(action: &mut Value) -> anyhow::Result<()> {
     // A chosen codec narrows everything to it, as myclient's --codec does.
     let wanted = |c: &Codec| display.preferred_codec.is_none_or(|p| p == *c);
     let sdr: Vec<_> = codecs.into_iter().filter(wanted).collect();
-    // Ten-bit SDR needs the same Main 10 / AV1 10-bit decoders HDR does.
-    let hdr_codecs_sdr: Vec<_> = if display.ten_bit_sdr && !display.hdr {
-        hdr_codecs.iter().filter(|c| wanted(c)).cloned().collect()
-    } else {
-        Vec::new()
-    };
     let ten_bit: Vec<_> = if display.hdr {
         hdr_codecs.into_iter().filter(wanted).collect()
     } else {
@@ -263,7 +252,6 @@ pub(crate) fn apply(action: &mut Value) -> anyhow::Result<()> {
     let hdr = !ten_bit.is_empty();
     match action["type"].as_str() {
         Some("launch") => {
-            let ten_bit_sdr = display.ten_bit_sdr && !hdr && !hdr_codecs_sdr.is_empty();
             action["stream_target"] = json!({
                 "width": width, "height": height, "fps": fps,
                 "quality": {
@@ -271,8 +259,8 @@ pub(crate) fn apply(action: &mut Value) -> anyhow::Result<()> {
                     "hevc": sdr.contains(&Codec::Hevc),
                     "av1": sdr.contains(&Codec::Av1),
                     "hdr": hdr,
-                    "hdr_hevc": ten_bit.contains(&Codec::Hevc) || (ten_bit_sdr && hdr_codecs_sdr.contains(&Codec::Hevc)),
-                    "hdr_av1": ten_bit.contains(&Codec::Av1) || (ten_bit_sdr && hdr_codecs_sdr.contains(&Codec::Av1)),
+                    "hdr_hevc": ten_bit.contains(&Codec::Hevc),
+                    "hdr_av1": ten_bit.contains(&Codec::Av1),
                     "bitrate_kbps": display.bitrate_kbps,
                     "adaptive": adaptive,
                 },
@@ -295,12 +283,6 @@ pub(crate) fn apply(action: &mut Value) -> anyhow::Result<()> {
                 .filter(|s| s.iter().all(|n| (64..=16384).contains(n)))
             {
                 action["stream_target"]["screen"] = json!([w.max(h), w.min(h)]);
-            }
-            if ten_bit_sdr {
-                action["stream_target"]["quality"]["ten_bit_sdr"] = json!(true);
-            }
-            if display.full_range {
-                action["stream_target"]["quality"]["full_range"] = json!(true);
             }
             // the host orders codecs by it; dropped for hosts that do not list it.
             if let Some(decode) = decode_summary(&display.decoders) {
@@ -575,30 +557,6 @@ mod tests {
         )
         .unwrap();
         assert!(stream["capabilities"].get("decode").is_none());
-    }
-
-    #[test]
-    fn ten_bit_sdr_and_full_range_are_asked_only_when_set_and_possible() {
-        let off = run(
-            "launch",
-            json!({"codecs": ["h264", "hevc"], "hdr_codecs": ["hevc"]}),
-        )
-        .unwrap();
-        let quality = &off["stream_target"]["quality"];
-        assert!(quality.get("ten_bit_sdr").is_none() && quality.get("full_range").is_none());
-        assert_eq!(quality["hdr_hevc"], false);
-        let on = json!({"codecs": ["h264", "hevc"], "hdr_codecs": ["hevc"], "ten_bit_sdr": true, "full_range": true});
-        let quality = run("launch", on).unwrap()["stream_target"]["quality"].clone();
-        assert!(
-            quality["ten_bit_sdr"] == true
-                && quality["full_range"] == true
-                && quality["hdr_hevc"] == true
-                && quality["hdr"] == false
-        );
-        // No Main 10 decoder: no ten-bit request; full range does not need one.
-        let none = json!({"codecs": ["h264", "hevc"], "hdr_codecs": [], "ten_bit_sdr": true, "full_range": true});
-        let quality = run("launch", none).unwrap()["stream_target"]["quality"].clone();
-        assert!(quality.get("ten_bit_sdr").is_none() && quality["full_range"] == true);
     }
 
     #[test]

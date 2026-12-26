@@ -4943,8 +4943,8 @@ fn cancel_feature(id: u64) {
         call.cancel();
     }
 }
-// Enforce the host limit even for callers using Native.feature directly. The
-// Kotlin SDK provides cancellable waiting; raw JNI rejects excess admission.
+// Enforce the host limit whatever the caller does: the Kotlin client waits its
+// turn and can cancel; raw JNI rejects excess admission.
 type FeatureHostKey = (std::net::SocketAddr, Vec<u8>);
 static FEATURE_HOSTS: OnceLock<Mutex<HashMap<FeatureHostKey, usize>>> = OnceLock::new();
 struct FeatureHostPermit(FeatureHostKey);
@@ -5088,27 +5088,6 @@ pub extern "system" fn Java_app_mygs_receiver_Native_featureCall(
     request: JString,
 ) -> jbyteArray {
     match jni_feature_call(&mut env, id as u64, host, cert, request) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let _ = env.throw_new(feature_exception(&error), error.to_string());
-            std::ptr::null_mut()
-        }
-    }
-}
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_app_mygs_receiver_Native_feature(
-    mut env: JNIEnv,
-    _class: JClass,
-    host: JString,
-    cert: JByteArray,
-    request: JString,
-) -> jbyteArray {
-    let result = register_feature(None).and_then(|id| {
-        let response = jni_feature_call(&mut env, id, host, cert, request);
-        cancel_feature(id);
-        response
-    });
-    match result {
         Ok(bytes) => bytes,
         Err(error) => {
             let _ = env.throw_new(feature_exception(&error), error.to_string());

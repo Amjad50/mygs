@@ -1,9 +1,6 @@
 package app.mygs.phone.play
 
 import android.app.Activity
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -70,6 +67,7 @@ import app.mygs.core.panel.PlayRow
 import app.mygs.core.panel.PlayTab
 import app.mygs.core.panel.RestartWords
 import app.mygs.ui.icon
+import app.mygs.ui.linkOf
 import app.mygs.core.panel.pendingRestart
 import app.mygs.core.panel.playRows
 import app.mygs.core.panel.restartLater
@@ -415,11 +413,6 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,
   PageConfirmDialog(RestartWords.TITLE,RestartWords.RESTART,danger=true,dismiss={prompt=null;restartLater(c);player.closeMenu()},
    dismissLabel=RestartWords.LATER,detail=lines){prompt=null;player.restartGame()}
  }
-}
-
-/** This phone's network for Info, as the TV's: Wi-Fi or Ethernet, nothing on mobile data. */
-private fun linkOf(ctx:Context)=runCatching{ctx.getSystemService(ConnectivityManager::class.java)?.let{it.getNetworkCapabilities(it.activeNetwork)}}.getOrNull()?.let{
- when{it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)->"Wi-Fi";it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)->"Ethernet";else->null}
 }
 
 /** A Leave action; one that ends the game is in Danger with the log-out mark, as on the TV. */

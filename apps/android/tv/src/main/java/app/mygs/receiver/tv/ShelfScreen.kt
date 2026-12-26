@@ -71,9 +71,10 @@ internal const val SHELF_AHEAD=9
 /** The Shelf's saved focus after a game, until the game's buttons are composed and their first one takes it. */
 internal const val SHELF_LANDING="landing"
 
-/** The Shelf's covers from [first], as the app returns to it: [ArtCache.preload] decodes them before they are composed. */
-fun shelfPage(model:LibraryModel,first:Int):List<Game> =libraryGames(model).drop(first).take(SHELF_AHEAD)
-/** The Shelf's covers from [key]'s place, as the slot holds it after a game; [first] when it is not shown. */
+/**
+ * The Shelf's covers from [key]'s place, as the slot holds it after a game, [first] when it is not shown:
+ * [ArtCache.preload] decodes them before they are composed.
+ */
 fun shelfPage(model:LibraryModel,key:String?,first:Int):List<Game>{
  val shown=libraryShown(model)
  return shown.drop(shelfSelection(shown.map{it.title.key},key,first)).take(SHELF_AHEAD).map{it.game}
@@ -122,12 +123,10 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  val shelfZone=remember{mutableStateOf(if(nav.focus["shelf"]!=null)ShelfZone.DETAILS else ShelfZone.COVER)}
  var zone by shelfZone
  val morph=remember{ShelfMorph({zone==ShelfZone.DETAILS},{zone==ShelfZone.COVER})}
- val menu=if(frost!=null)remember(frost){
-  ShelfGameMenu(frost,{app.ui.keys},{zone}){!morph.p.isRunning&&!page.isScrollInProgress&&!row.isScrollInProgress}
- } else null
+ val menu=remember(frost){ShelfGameMenu(frost,{app.ui.keys})}
  val defaultScroll=LocalBringIntoViewSpec.current
- val detailsScroll=remember(menu,defaultScroll){menu?.scroll?.guard(defaultScroll){app.ui.keys}?:defaultScroll}
- if(frost!=null)LaunchedEffect(frost){
+ val detailsScroll=remember(menu,defaultScroll){menu.scroll.guard(defaultScroll){app.ui.keys}}
+ LaunchedEffect(frost){
   snapshotFlow{frost.anchor==GAME_FROST_ANCHOR}.collect{shown->
    if(shown){
     page.stopScroll(MutatePriority.PreventUserInput)
@@ -230,7 +229,7 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  // the body for this cover is composed: the buttons are drawn away from where they are laid out while the morph runs,
  // so a spatial search would find another cover. One request, no focus restore: nothing else moves focus on the way.
  fun toDetails(){
-  menu?.scroll?.allowFocusScroll()
+  menu.scroll.allowFocusScroll()
   zone=ShelfZone.DETAILS;bodyKey=sel.value
   // Into its buttons is looking at it: that clears its New mark.
   tiles.firstOrNull{it.title.key==sel.value}?.let{app.model.seen(it.title)}
@@ -262,7 +261,7 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  // The hook is built once: it reads the covers as they are now, not as first composed.
  val keysNow by rememberUpdatedState(keys);val tilesNow by rememberUpdatedState(tiles)
  val back=remember{{
-  if(shelfKey(zone,ShelfInput.B,true,true) is ShelfMove.Focus){toCover();true}
+  if(shelfKey(zone,ShelfInput.B,true) is ShelfMove.Focus){toCover();true}
   // On a cover: B goes to the first game, then up to MyGS Launcher's Apps row, or out of MyGS TV.
   else when(homeBack(HomeRow.GAMES,at[0])){
    HomeBack.FIRST->{at[0]=0;val k=keysNow[0];sel.value=k;nav.shelfKey=k;nav.backdrop=tilesNow[0].game;row.requestScrollToItem(0);scope.launch{withFrameNanos{};runCatching{requester(k).requestFocus()}};true}
@@ -313,7 +312,7 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
   val input=when(e.key){Key.DirectionUp->ShelfInput.UP;Key.DirectionDown->ShelfInput.DOWN;else->return@onPreviewKeyEvent false}
   if(e.type!=KeyEventType.KeyDown)return@onPreviewKeyEvent false
   // Up from the details' top is Up from the buttons there.
-  when(val move=shelfKey(zone,input,true,onButtons[0])){
+  when(val move=shelfKey(zone,input,onButtons[0])){
    // The press's one cue now: the focus moves made for it in code are silent.
    is ShelfMove.Focus->{app.ui.cueMove();if(move.zone==ShelfZone.COVER)toCover() else toDetails();true}
    ShelfMove.Tabs->{
@@ -330,9 +329,9 @@ app.ui.cueMove();nav.aboveGames();true}
   onButtons[0]=has
   // Wait for the focused button's own bring-into-view before scrolling the whole head back.
   if(has){
-   if(zone==ShelfZone.DETAILS&&menu?.scroll?.holds(app.ui.keys)!=true)scope.launch{
+   if(zone==ShelfZone.DETAILS&&!menu.scroll.holds(app.ui.keys))scope.launch{
     repeat(2){withFrameNanos{}}
-    if(menu?.scroll?.holds(app.ui.keys)!=true)page.animateScrollToItem(0)
+    if(!menu.scroll.holds(app.ui.keys))page.animateScrollToItem(0)
    }
    zone=ShelfZone.DETAILS
   }
@@ -361,7 +360,7 @@ app.ui.cueMove();nav.aboveGames();true}
     .fillMaxWidth().toScreenEdges(ROW_BLEED).topClip{if(morph.p.value>0f)0f else Float.NEGATIVE_INFINITY}.then(morph.row)){
     val slot=remember(density,rtl,menu){
      val normal=with(density){SlotSpec((SHELF_START+ROW_BLEED).toPx(),rtl)}
-     menu?.scroll?.guard(normal){app.ui.keys}?:normal
+     menu.scroll.guard(normal){app.ui.keys}
     }
     CompositionLocalProvider(LocalBringIntoViewSpec provides slot){
      // Up from a cover goes to the Library tab ([ShelfMove.Tabs]).
@@ -383,18 +382,17 @@ app.ui.cueMove();nav.aboveGames();true}
        // Its focus look waits for its double to land (ungrown), then grows and rings in, so nothing pops.
        val away by remember(key){derivedStateOf{hidden.value==key}}
        fun select(){sel.value=key;at[0]=i;nav.shelfKey=key;nav.backdrop=s.game}
-       val keepCover={frost?.anchor==GAME_FROST_ANCHOR&&sel.value==key}
-       val softened=frost?.run{Modifier.aroundMenu(keepCover,outset=28.dp)}?:Modifier
-       val tracked=if(selected)menu?.run{Modifier.track(ShelfGameMenu.Artwork.ROW_COVER)}?:Modifier else Modifier
+       val keepCover={frost.anchor==GAME_FROST_ANCHOR&&sel.value==key}
+       val softened=frost.run{Modifier.aroundMenu(keepCover,outset=28.dp)}
        // Three dots before the first cover say the row's tools lie past it.
        val dots=if(i==0)Modifier.toolDots(toolsMorph,SHELF_LIFT+TOOL_DOTS_GAP,LocalRowShade.current) else Modifier
-       Tile(app,s,px,dots.then(travel).width(SHELF_COVER).then(softened).then(tracked).focusRequester(requester(key)).then(entry)
+       Tile(app,s,px,dots.then(travel).width(SHELF_COVER).then(softened).focusRequester(requester(key)).then(entry)
         .then(rowEnds(i,tiles.size){e->if(toolsGate.opens(app.ui,e)){app.ui.cue(Cue.NAVIGATE);tools=true}}),
-        onFocused={select();if(i==0)toolsGate.arrived(app.ui.directionHeld,app.ui.directionUps)},look=!away,kind=FocusLook.COVER,holdLook=if(frost!=null)keepCover else null){
+        onFocused={select();if(i==0)toolsGate.arrived(app.ui.directionHeld,app.ui.directionUps)},look=!away,kind=FocusLook.COVER,holdLook=keepCover){
         // A tap or click on another cover selects it, to the slot; on the selected one it is A.
         tools=false
         nav.homeRow=HomeRow.GAMES
-        menu?.scroll?.allowFocusScroll()
+        menu.scroll.allowFocusScroll()
         if(sel.value!=key){select();runCatching{requester(key).requestFocus()};scope.launch{row.animateScrollToItem(i)}}
         else{bodyKey=key;runFor=key}
        }
@@ -406,7 +404,7 @@ app.ui.cueMove();nav.aboveGames();true}
      onExitRight=::closeTools,firstFocus=toolsFirst)
    }
    // Over the row, so the travelling cover passes above its neighbours.
-   CompositionLocalProvider(LocalBringIntoViewSpec provides detailsScroll,LocalShelfGameMenu provides menu){
+   CompositionLocalProvider(LocalBringIntoViewSpec provides detailsScroll){
     ShelfPage(app,page,swap,density,{tools},::onHomeRow,drawBody,active,warm,shelfZone,morph,area,columns,enter,buttonsChanged)
    }
   }
@@ -437,9 +435,9 @@ private fun ShelfMotion(zone:State<ShelfZone>,morph:ShelfMorph){
 }
 
 @Composable
-private fun ShelfLayers(app:TvApp,active:State<ShelfHeadSlot?>,menu:ShelfGameMenu?){
+private fun ShelfLayers(app:TvApp,active:State<ShelfHeadSlot?>,menu:ShelfGameMenu){
  val body=active.value?.body?.value?:return
- CompositionLocalProvider(LocalShelfGameMenu provides menu){GameBodyLayers(app,body,"shelf")}
+ CompositionLocalProvider(LocalShelfGameMenu provides menu){GameBodyLayers(app,body)}
 }
 
 @Composable

@@ -110,7 +110,7 @@ class UpdateShots {
    File(System.getProperty("joinShots")?:"build/join-shots","logo").apply{mkdirs()}.resolve("$name.png").outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}
   }
   val app=if(HOME_APP)"launcher" else "tv"
-  save("$app-start"){c->activity.getDrawable(R.drawable.tv_start)!!.apply{setBounds(0,0,w,h)}.draw(c)}
+  save("$app-start"){c->activity.getDrawable(app.mygs.ui.R.drawable.start_window)!!.apply{setBounds(0,0,w,h)}.draw(c)}
   save("$app-start-android12"){c->
    c.drawColor(activity.getColor(MygsR.color.start_ground))
    val side=(144*d).toInt()

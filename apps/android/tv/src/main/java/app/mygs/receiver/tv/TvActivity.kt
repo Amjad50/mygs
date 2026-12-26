@@ -114,7 +114,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    ?:Settings.Global.getString(contentResolver,Settings.Global.DEVICE_NAME)?:android.os.Build.MODEL).let{if(it=="Phone")"TV" else it}
   val group=GroupController(NativeGroup,filesDir.absolutePath,name,"tv",mainExecutor,
    saveName={getSharedPreferences("group",MODE_PRIVATE).edit().putString("name",it).apply()})
-  val model=LibraryModel({group.current()?.hosts().orEmpty()},::withMulticast,ui.post,LibrarySnapshot(java.io.File(filesDir,"library.json")),
+  val model=LibraryModel({group.current()?.hosts().orEmpty()},multicast::during,ui.post,LibrarySnapshot(java.io.File(filesDir,"library.json")),
    deferKept=true,deferHosts=true,mergeScope=lifecycleScope,pollUi={block->
     // Cache-first rows keep their contents while the live requests are already in flight.
     lifecycleScope.launch{servicesReady.await();block()}
@@ -381,7 +381,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    app.asks.show()
    // Game mode is always on.
    gameModeActive=true
-   groupBackground()
+   multicast.groupBackground()
    app.model.pause();app.art.pause((phase as? Phase.Starting)?.let{p->p.title.copies.firstOrNull{it.hasLogo}?:p.game});app.ui.sounds.release()
    Runtime.getRuntime().gc()
    // Ask the TV for its game mode: picture processing (motion smoothing, noise reduction) adds many frames of delay.
@@ -400,7 +400,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    if(gameModeActive){
     gameModeActive=false
     GameMode.leave(this)
-    if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))groupForeground()
+    if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))multicast.groupForeground()
    }
    if(phase is Phase.Ended){
     val titles=app.model.titles
@@ -459,7 +459,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   matrix?.register()
   // Test hook: join a group by address, for an emulator the LAN search cannot see.
   if(BuildConfig.TEST_HOOKS)groupAsk=GroupAskHook(this,app.group,"app.mygs.receiver.GROUP_ASK").also{it.register()}
-  if(!gameModeActive)groupForeground()
+  if(!gameModeActive)multicast.groupForeground()
   if(!playing){app.ui.sounds.open();if(app.snapshotReady)resumeLibrary()}
   network=NetworkWatch(this){app.model.networkChanged()}
  }
@@ -470,7 +470,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   network?.close();network=null
   if(servicesStarted)matrix?.unregister()
   groupAsk?.unregister();groupAsk=null
-  groupBackground()
+  multicast.groupBackground()
   // Home or another app: leave the stream (the host keeps the game for its grace period).
   // onPhase runs from composition, which is paused while stopped: free the Wi-Fi lock and game mode now.
   app.existingPlayer()?.takeIf{it.active}?.leave()
@@ -608,11 +608,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(app.nav.top is Route.PadTest&&app.padMonitor.motion(e))return true
   // Outside a stream the triggers reach the screens as LT and RT keys. They are read during the
   // stream too, so a trigger still held when the overlay opens or the stream ends is not a new press.
-  val keys=if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.action==MotionEvent.ACTION_MOVE){
-   // The pad's own trigger axes (a DualSense on the generic layout has them on RX and RY), or the usual ones.
-   val own=app.player.input.menuTriggers(e)
-   triggers.motion(e.deviceId,maxOf(own?.get(0)?:0f,e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE)),maxOf(own?.get(1)?:0f,e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS)))
-  }else emptyList()
+  val keys=triggers.motion(e,app.player.input::menuTriggers)
   if(app.nav.shortcutsOpen)return super.dispatchGenericMotionEvent(e)
   if(app.player.motion(e))return true
   for((code,down) in keys){
@@ -639,22 +635,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onInputDeviceChanged(id:Int){}
  override fun onInputDeviceRemoved(id:Int){shortcutKeys.cancelSelect(id);app.player.deviceRemoved(id)}
 
- /** The group listens and announces while this TV is in front and plays nothing, under a multicast lock. */
- private var groupLock:android.net.wifi.WifiManager.MulticastLock?=null
- private fun groupForeground(){
-  if(groupLock==null)groupLock=runCatching{applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-   ?.createMulticastLock("mygs-tv-group")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  app.group.onForeground()
- }
- private fun groupBackground(){
-  app.group.onBackground()
-  runCatching{groupLock?.takeIf{it.isHeld}?.release()};groupLock=null
- }
- private fun withMulticast(block:()->Unit){
-  val wifi=applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-  val lock=runCatching{wifi?.createMulticastLock("mygs-tv")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  try{block()}finally{runCatching{if(lock?.isHeld==true)lock.release()}}
- }
+ private val multicast=MulticastLocks(this,"mygs-tv"){app.group}
 }
 
 private inline fun <T> startTrace(stage:String,block:()->T):T{

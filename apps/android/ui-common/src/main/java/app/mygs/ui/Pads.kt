@@ -156,6 +156,12 @@ class TriggerKeys {
    if(next==h[i]||next&&device in real)null else {h[i]=next;CODES[i] to next}
   }
  }
+ /** The keys a stick event's triggers make: from the pad's own trigger axes ([own]; a DualSense on the generic layout has them on RX and RY), or the usual ones. */
+ fun motion(e:MotionEvent,own:(MotionEvent)->FloatArray?):List<Pair<Int,Boolean>> {
+  if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK)||e.action!=MotionEvent.ACTION_MOVE)return emptyList()
+  val v=own(e)
+  return motion(e.deviceId,maxOf(v?.get(0)?:0f,e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE)),maxOf(v?.get(1)?:0f,e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS)))
+ }
  private companion object { val CODES=listOf(KeyEvent.KEYCODE_BUTTON_L2,KeyEvent.KEYCODE_BUTTON_R2) }
 }
 

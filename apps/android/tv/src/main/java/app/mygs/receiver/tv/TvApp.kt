@@ -70,12 +70,6 @@ import app.mygs.core.settings.HostGameValues
 import app.mygs.core.updates.ClientUpdates
 import app.mygs.core.panel.PageReadCache
 import app.mygs.core.settings.ClientSettings
-import app.mygs.core.join.Roster
-import app.mygs.core.join.parseRoster
-import app.mygs.core.join.CloseWay
-import app.mygs.core.join.closeUnpaired
-import app.mygs.core.join.closeGame as mygsCloseGame
-import app.mygs.core.join.swapPlayers as mygsSwapPlayers
 import app.mygs.core.panel.PageFeature
 import app.mygs.core.asks.AskCenter
 import app.mygs.core.asks.HostNotices
@@ -150,8 +144,8 @@ class TvNav(private val home:Boolean=HOME_APP) {
  var filterAsk by mutableStateOf<FilterAsk?>(null)
  /** The Games row's tools are open; the row's title on Home slides with them. */
  val shelfTools=mutableStateOf(false)
- /** The bell, so the cards grow out of it ([noticesFrom], its bounds) and give focus back to it. */
- val bell=FocusRequester();var noticesFrom:androidx.compose.ui.geometry.Rect?=null
+ /** The bell, so the cards give focus back to it. */
+ val bell=FocusRequester()
  /** The bell's cards are open over the screen (Select, the bell, or Back held on a question). */
  var noticesOpen by mutableStateOf(false)
  /** A question's toast is on screen, so Back held opens the notifications ([questionBack]). */
@@ -400,7 +394,7 @@ class TvApp internal constructor(
  var homePresented by mutableStateOf(false)
  private var playback by mutableStateOf<TvPlayer?>(null)
  val player:TvPlayer get()=playback?:makePlayer().also{player->
-  player.closeOnHost={id,live->closeGame(id,live){why->if(why!=null){player.closeFailed(why);ui.cue(Cue.ERROR)}}}
+  player.closeOnHost={id,live->running.close(id,live){why->if(why!=null){player.closeFailed(why);ui.cue(Cue.ERROR)}}}
   playback=player
  }
  fun existingPlayer()=playback
@@ -431,39 +425,20 @@ class TvApp internal constructor(
   else{asks.leave();startGame(title,game,launchAction)}
  }
  private fun startLate(title:Title,game:Game,launchAction:String?=null)=unlessPlaying({existingPlayer()?.active==true}){startGame(title,game,launchAction)}
- /** What the hosts whose game page is open run now, by host id ([pollRoster]): the page's Now playing. */
- var rosters by androidx.compose.runtime.mutableStateOf(mapOf<String,Roster>());private set
- /** Asks [hostId] for its running game, on the model's threads. */
- fun pollRoster(hostId:String)=model.submit{
-  val r=model.feature(hostId,"GET","/mygs/v1/controller-session")?.takeIf{it.status==200}?.let{parseRoster(org.json.JSONObject(String(it.body)))}
-  ui.post{rosters=if(r==null)rosters-hostId else rosters+(hostId to r)}
- }
- /** Close game on the game page: the game running on [hostId], whichever device shows it, over [live] when this one plays it; [done] gets null or why not. */
- fun closeGame(hostId:String,live:CloseWay?=null,done:(String?)->Unit){
-  val h=model.host(hostId)?:return closeUnpaired(live,done)
-  // Shown as closed at once; the host's answer can take as long as its cloud saves.
-  val game=model.views.firstOrNull{it.host.id==hostId}?.games?.firstOrNull{it.isPlaying}?.name.orEmpty()
-  model.closed(hostId);rosters=rosters-hostId
-  mygsCloseGame(h,game,live){why->if(why!=null)model.closeFailed(hostId) else model.refresh();done(why);pollRoster(hostId)}
- }
- /** Swap players [a] and [b] of the game running on [hostId], as of its last roster; [done] gets null or why not. */
- fun swapPlayers(hostId:String,a:Int,b:Int,done:(String?)->Unit){
-  val h=model.host(hostId)?:return done("The host is no longer paired")
-  val r=rosters[hostId]?:return done("The game is no longer running")
-  mygsSwapPlayers(h,r,a,b){done(it);pollRoster(hostId)}
- }
+ /** What the hosts whose game page is open run now: the page's Now playing. */
+ val running=Rosters(model,ui.post)
+ val rosters get()=running.all
 
- private fun onlineHosts()=model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id to it.host.name}
  /** The hosts' open questions, read through [call]: an answer's message goes under the bell, and Play again when the host says so. */
  internal fun askCenter(call:PageFeature,seen:Collection<String> = emptyList(),keepSeen:(List<String>)->Unit={})=
-  AskCenter(call,::onlineHosts,model::submit,ui.post,{existingPlayer()?.active==true},seen,keepSeen,{a,d->
+  AskCenter(call,model::onlineHosts,model::submit,ui.post,{existingPlayer()?.active==true},seen,keepSeen,{a,d->
    d.message?.let{model.notify?.invoke(a.hostId,"ask:${a.ask.id}",it)}
    if(d.play)copyOf(model.titles,a)?.let{(title,game)->startLate(title,game)}
   },{ui.cue(Cue.ERROR)},{ms,run->android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(run,ms)})
  /** The questions and the group's join request. Set again only by the debug preview, as [group]. */
  var asks by mutableStateOf(askCenter(model::pageFeature,seenAsks,keepAsks));internal set
  /** The hosts' other notifications, and when both are read. */
- val hostNotices=HostNotices(model::pageFeature,::onlineHosts,model::submit,ui.post){asks.refresh(it)}
+ val hostNotices=HostNotices(model::pageFeature,model::onlineHosts,model::submit,ui.post){asks.refresh(it)}
  val askReads get()=AskReads(asks,hostNotices){existingPlayer()?.active==true}
  /** When the join request came (unix ms): the bell's dot goes by it. */
  var joinSince by mutableStateOf(0L)
@@ -792,7 +767,7 @@ private fun TopBar(app:TvApp,active:Tab,modifier:Modifier=Modifier){
  val cached=Modifier.layout{m,c->
   val sx=Tv.SafeX.roundToPx();val sy=BAR_SPILL.roundToPx();val p=m.measure(spilled(c,sx,sy))
   layout((p.width-2*sx).coerceAtLeast(0),(p.height-sy).coerceAtLeast(0)){p.place(-sx,0)}
- }.then(LocalHomeFrost.current?.run{Modifier.aroundMenu(outset=16.dp)}?:Modifier)
+ }.then(LocalHomeFrost.current.run{Modifier.aroundMenu(outset=16.dp)})
   .graphicsLayer{alpha=1f-nav.noticesShade();compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.Offscreen}
   .padding(start=Tv.SafeX,end=Tv.SafeX,bottom=BAR_SPILL)
  Row(modifier.fillMaxWidth().then(cached).height(BAR_H)

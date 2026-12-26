@@ -10,10 +10,8 @@ import org.junit.Test
 import app.mygs.core.library.MainAction
 
 class ShelfKeysTest {
- private fun key(zone:ShelfZone,input:ShelfInput,hasMain:Boolean=true,onButtons:Boolean=true)=shelfKey(zone,input,hasMain,onButtons)
+ private fun key(zone:ShelfZone,input:ShelfInput,onButtons:Boolean=true)=shelfKey(zone,input,onButtons)
 
- @Test fun aOnCoverRunsMain()=assertEquals(ShelfMove.RunMain,key(COVER,A))
- @Test fun aOnCoverWithoutMainErrors()=assertEquals(ShelfMove.Error,key(COVER,A,hasMain=false))
  /** No stop on the buttons at rest: Down goes straight into the game view. */
  @Test fun downFromCoverGoesToTheGameView()=assertEquals(ShelfMove.Focus(DETAILS),key(COVER,DOWN))
  @Test fun upFromTheGameViewsButtonsGoesToCover()=assertEquals(ShelfMove.Focus(COVER),key(DETAILS,UP,onButtons=true))
@@ -34,7 +32,6 @@ class ShelfKeysTest {
  }
  @Test fun bOnCoverPasses()=assertEquals(ShelfMove.Pass,key(COVER,B))
  @Test fun otherKeysPass(){
-  assertEquals(ShelfMove.Pass,key(DETAILS,A))
   assertEquals(ShelfMove.Pass,key(DETAILS,DOWN))
   assertEquals(ShelfMove.Pass,key(DETAILS,DOWN,onButtons=false))
  }

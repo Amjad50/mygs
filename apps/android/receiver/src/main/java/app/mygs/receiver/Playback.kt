@@ -11,7 +11,7 @@ import android.view.Surface
  * an adaptive cushion. Audio is not used as a master clock, so neither stream waits
  * for the other.
  */
-class Playback(private val surface:Surface,private val markerProbe:Boolean=false,profile:LatencyProfile=LatencyProfile.BALANCED):ReceiverPlayback {
+class Playback(private val surface:Surface,profile:LatencyProfile=LatencyProfile.BALANCED):ReceiverPlayback {
  private var decoder:MediaCodec?=null
  /** The session's [ReceiverPlayback.watchCodec] mark; only the worker calls it. */
  private var mark:()->Unit={}
@@ -55,25 +55,17 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
  private var drops=ArrayList<DropEvent>()
  override fun takeDrops():List<DropEvent> =if(drops.isEmpty())emptyList() else drops.also{drops=ArrayList()}
  private var videoTiming=VideoTimingDiagnostics()
- private val headClock=PlaybackHeadClock()
  private val headCounter=PlaybackHeadCounter()
  private val info=MediaCodec.BufferInfo()
  @Volatile private var common=false
  /** Read by [telemetry] on the worker; written by the audio thread. */
  @Volatile private var pcmBytes=0
  @Volatile private var underrunsSeen=0
- // Frame-rendered and probe callbacks get their own thread, so a busy UI thread cannot delay them.
+ // Frame-rendered callbacks get their own thread, so a busy UI thread cannot delay them.
  private val callbackThread=lazy{android.os.HandlerThread("MygsVideoCallbacks",android.os.Process.THREAD_PRIORITY_DISPLAY).apply{start()}}
- private val probeHandler by lazy{android.os.Handler(callbackThread.value.looper)}
- private val probePending=java.util.concurrent.atomic.AtomicBoolean(false)
+ private val callbackHandler by lazy{android.os.Handler(callbackThread.value.looper)}
  private val closed=java.util.concurrent.atomic.AtomicBoolean(false)
- private val probeBitmap=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888)
  private val clockGeneration=java.util.concurrent.atomic.AtomicLong(0)
- private var audioResetNs=0L
- private var white=false
- private var tone=false
- private data class AudioMarker(val sourcePtsNs:Long,val frame:Long)
- private val audioMarkers=java.util.ArrayDeque<AudioMarker>()
  private var presentedFrames=0L
  private val renderTimingLock=Any()
  private var lastRenderNs=0L
@@ -97,7 +89,6 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
  private var lastUnderruns=0;private var lastDroppedPcm=0L;private var lastTrimmed=0L
  private var trackFramesWritten=0L
  private val audioPollLevel=AudioPollLevel()
- private var audioOriginPts:Long?=null
  /** Capacity covers the largest cushion; the effective buffer size is the current target. A bitstream is a direct track at the platform's size. */
  private fun buildTrack(sound:AudioStream):AudioTrack {
   val format=AudioFormat.Builder().setEncoding(sound.encoding).setSampleRate(48000).setChannelMask(sound.channelMask).build()
@@ -134,7 +125,7 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
  override fun configureClock(isCommon:Boolean){
   common=isCommon
   // A new attachment: both streams start again.
-  resetMedia();lane.post{pcm.clear();tone=false;resetAudio()}
+  resetMedia();lane.post{pcm.clear();resetAudio()}
   Log.i("MygsPlayback","Live playback: one frame per refresh while refresh times arrive, else the newest decoded frame, adaptive audio cushion common=$common")
  }
  private var muted=false
@@ -158,8 +149,8 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
    rendererDroppedFrames=staleFrames,lowFps=lowFps,worstFrameMs=worstFrameMs,decoder=decoderName,decoderSoftware=decoderSoftware)
  }
  private fun resetAudio(){
-  cushion.reset();applyAudioTarget();audioMarkers.clear();headClock.reset();headCounter.reset();audioPollLevel.reset()
-  audioResetNs=System.nanoTime();audio.pause();audio.flush();audio.play();audioOriginPts=null;trackFramesWritten=0
+  cushion.reset();applyAudioTarget();headCounter.reset();audioPollLevel.reset()
+  audio.pause();audio.flush();audio.play();trackFramesWritten=0
  }
  /** The video side only: a format switch leaves the audio and its learned cushion playing. */
  private fun resetMedia(){
@@ -167,7 +158,6 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
   // release() alone: stop() throws on a decoder that failed.
   decoder?.let{runCatching{it.release()}};decoder=null;recovery.flushed()
   synchronized(renderTimingLock){frameTimes.clear()};lowFps=null;worstFrameMs=null;videoInput.reset();videoTiming=VideoTimingDiagnostics();decodeUs=null;receiveToPresentUs=null
-  white=false
  }
  override fun configureVideo(video:VideoStream){
   if(video.fps>0)pacer.frameNs=1_000_000_000L/video.fps
@@ -212,7 +202,8 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
   val list=MediaCodecList(MediaCodecList.REGULAR_CODECS)
   val software=list.codecInfos.filter{!it.isEncoder&&!PlayingDisplay.hardware(it)&&it.supportedTypes.any{t->t.equals(stream.mime,true)}}.map{it.name}
   // A known-bad decoder is skipped while another one is left to try.
-  val names=DecoderRecovery.order(chosenDecoder(),software,preferSoftware).let{all->all.filterNot{DecoderTuning.quirks(it).knownBad}.ifEmpty{all}}
+  mark()
+  val names=DecoderRecovery.order(list.findDecoderForFormat(format),software,preferSoftware).let{all->all.filterNot{DecoderTuning.quirks(it).knownBad}.ifEmpty{all}}
   val wanted="${stream.codec}${if(stream.hdr)" HDR10" else ""} ${stream.width}x${stream.height}@${stream.fps}"
   var failure:Exception?=null
   // The platform's pick first; when it refuses the stream, a software decoder plays it instead.
@@ -246,7 +237,7 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
   if(quirks.keepAwake&&!closed.get()&&keepAwake==null)keepAwake=DecoderKeepAwake().also{it.start()}
   val supported=android.os.Build.VERSION.SDK_INT>=30&&codec.codecInfo.getCapabilitiesForType(stream.mime).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
   Log.i("MygsPlayback","decoder name=$name lowLatency=$lowLatency featureLowLatency=$supported quirks=$quirks operatingRate=${when{!rate->"off";lowLatency=="off"->"refused";else->"on"}} ${stream.codec} hdr=${stream.hdr} ${stream.width}x${stream.height}@${stream.fps}")
-  codec.setOnFrameRenderedListener({_,ptsUs,renderNs->if(!closed.get()&&generation==clockGeneration.get()){recordPresentation(renderNs);timing.rendered(ptsUs,renderNs,diagnosticDecoderId);if(markerProbe)probeVideo(ptsUs*1000,renderNs,generation)}},probeHandler)
+  codec.setOnFrameRenderedListener({_,ptsUs,renderNs->if(!closed.get()&&generation==clockGeneration.get()){recordPresentation(renderNs);timing.rendered(ptsUs,renderNs,diagnosticDecoderId)}},callbackHandler)
   mark()
   codec.start()
  }
@@ -275,21 +266,6 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
   }
  }
  private inline fun guarded(block:()->Unit){try{block()}catch(e:IllegalStateException){recover(e)}}
- /** The platform's pick for Auto; Software or Hardware takes the first decoder of that kind that plays the format, else the platform's pick. */
- private fun chosenDecoder():String?{
-  mark()
-  val list=MediaCodecList(MediaCodecList.REGULAR_CODECS)
-  val format=videoFormat(null)
-  val fallback=list.findDecoderForFormat(format)
-  val choice=VideoDecoderChoice.current
-  if(choice=="auto")return fallback
-  val playable=list.codecInfos.filter{info->!info.isEncoder&&info.supportedTypes.any{it.equals(stream.mime,true)}&&
-   runCatching{info.getCapabilitiesForType(stream.mime).isFormatSupported(format)}.getOrDefault(false)}
-  val name=VideoDecoderChoice.pick(choice,playable.map{it.name to VideoDecoderChoice.isSoftware(it)},fallback)
-  if(name!=fallback)Log.i("MygsPlayback","decoder choice=$choice name=$name instead of $fallback")
-  else if(playable.none{VideoDecoderChoice.isSoftware(it)==(choice=="software")})Log.w("MygsPlayback","decoder choice=$choice has no ${stream.codec} decoder; using $fallback")
-  return name
- }
  override fun videoDiscontinuity(metrics:String){
   videoInput.discontinuity();flushVideoIfNeeded()
   Log.i("MygsPlayback","Video discontinuity native=$metrics decoderFlushes=$decoderFlushes ${videoInput.metrics()}")
@@ -330,30 +306,6 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
   }
   if(tooBig>0){Log.w("MygsPlayback","Access unit of $tooBig bytes is larger than the decoder input buffer; waiting for a key frame");videoInput.discontinuity();keyframeWanted=true;flushVideoIfNeeded()}
  }
- private fun probeVideo(ptsNs:Long,renderNs:Long,generation:Long){
-  if(!common||closed.get()||generation!=clockGeneration.get()||!probePending.compareAndSet(false,true))return
-  try{android.view.PixelCopy.request(surface,probeBitmap,{result->try{if(result==android.view.PixelCopy.SUCCESS&&!closed.get()&&generation==clockGeneration.get()){val pixel=probeBitmap.getPixel(8,8);val level=(android.graphics.Color.red(pixel)+android.graphics.Color.green(pixel)+android.graphics.Color.blue(pixel))/3;val active=level>160;if(active&&!white)Log.i("MygsMarker","video sourcePtsNs=$ptsNs presentedNs=$renderNs sampledNs=${System.nanoTime()}");white=active}}finally{probePending.set(false)}},probeHandler)}catch(_:IllegalArgumentException){probePending.set(false)}
- }
- private fun probeAudio(data:ByteArray,offset:Int,size:Int,pts:Long?,frame:Long){
-  if(!markerProbe||!common||pts==null)return
-  var sum=0.0;var count=0;var i=offset
-  while(i+1<offset+size){val sample=((data[i].toInt()and 255)or(data[i+1].toInt()shl 8)).toShort().toInt();sum+=sample.toDouble()*sample;count++;i+=2}
-  val active=count>0&&kotlin.math.sqrt(sum/count)>1000
-  if(active&&!tone){if(audioMarkers.size>=16)audioMarkers.removeFirst();audioMarkers.addLast(AudioMarker(pts,frame))};tone=active
- }
- private fun reportAudioMarkers(){
-  if(!markerProbe||audioMarkers.isEmpty())return
-  val position=audioPosition(System.nanoTime())?:return
-  while(audioMarkers.isNotEmpty()&&audioMarkers.first.frame<=position.frames){val marker=audioMarkers.removeFirst();val played=position.localNs+MediaTimes.signedFramesToNs(marker.frame-position.frames);Log.i("MygsMarker","audio sourcePtsNs=${marker.sourcePtsNs} presentedNs=$played")}
- }
- private fun audioPosition(now:Long):SharedMediaClock.AudioPosition? {
-  val origin=audioOriginPts?:return null
-  if(trackFramesWritten==0L)return null
-  val head=headCounter.sample(audio.playbackHeadPosition)
-  val timestamp=AudioTimestamp()
-  if(audio.getTimestamp(timestamp)){val frames=headCounter.timestamp(timestamp.framePosition,head);if(frames!=null&&frames in 0..trackFramesWritten&&timestamp.nanoTime>=audioResetNs&&kotlin.math.abs(now-timestamp.nanoTime)<1_000_000_000L)return SharedMediaClock.AudioPosition(origin,frames,timestamp.nanoTime)}
-  return headClock.position(origin,head,trackFramesWritten,now)
- }
  private fun trackQueuedFrames()=(trackFramesWritten-headCounter.sample(audio.playbackHeadPosition)).coerceIn(0,Int.MAX_VALUE.toLong()).toInt()
  private fun reportDiagnostics(){
   val now=System.nanoTime()
@@ -380,7 +332,7 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
   }
  }
  private fun show(decoder:MediaCodec,out:DecoderTuning.Output,atNs:Long){
-  videoTiming.output(out.ptsUs,out.readyNs,atNs,null,decoderId)
+  videoTiming.output(out.ptsUs,out.readyNs,atNs,decoderId)
   decoder.releaseOutputBuffer(out.index,atNs);presented++;recovery.output()
   if(presented%600L==0L)Log.i("MygsPlayback","Video presented frames=$presented stale=$staleFrames ${stream.width}x${stream.height} decoderFlushes=$decoderFlushes ${videoInput.metrics()}")
  }
@@ -404,7 +356,7 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
    while(true){val out=nextOutput(decoder)?:break;show(decoder,out,maxOf(out.readyNs,pacer.slot(out.readyNs,VsyncFeed.lastNs,VsyncFeed.periodNs)?:0))}
   }else staleFrames+=DecoderTuning.presentNewest(
    next={nextOutput(decoder)},
-   drop={videoTiming.output(it.ptsUs,it.readyNs,null,null,decoderId);decoder.releaseOutputBuffer(it.index,false);recovery.output()},
+   drop={videoTiming.output(it.ptsUs,it.readyNs,null,decoderId);decoder.releaseOutputBuffer(it.index,false);recovery.output()},
    // Stamped "now": the compositor shows it at the next refresh and, if a newer frame reaches
    // it within the same refresh, shows that one instead. The stream's own timestamp is not on
    // this device's clock, so the compositor would queue every frame behind the last.
@@ -412,7 +364,7 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
  }
  private fun drainAudio()=pcm.drainTimed(System.nanoTime()/1_000_000L,writeAudio)
  // Held in fields: a lambda that reads this playback is a new object on every call, and the worker drains on every loop.
- private val writeAudio={data:ByteArray,offset:Int,size:Int,pts:Long?->
+ private val writeAudio={data:ByteArray,offset:Int,size:Int,_:Long?->
   val count=audio.write(data,offset,size,AudioTrack.WRITE_NON_BLOCKING)
   if(count==AudioTrack.ERROR_DEAD_OBJECT){
    // The platform does not restore a direct track (a bitstream, some multichannel outputs) after an HDMI re-handshake: build a new one, at most once a second.
@@ -426,11 +378,7 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
     val unit=sound.frameBytes
     require(count%unit==0){"Audio output returned an incomplete frame"}
     val frames=count/unit
-    if(audioOriginPts==null&&pts!=null)audioOriginPts=pts
-    if(!sound.bitstream){
-     audioPollLevel.written(frames){System.nanoTime()}
-     if(sound.channels==2)probeAudio(data,offset,count,pts,trackFramesWritten)
-    }
+    if(!sound.bitstream)audioPollLevel.written(frames){System.nanoTime()}
     trackFramesWritten+=frames;acceptedAudio+=count
    }
    count
@@ -507,7 +455,7 @@ class Playback(private val surface:Surface,private val markerProbe:Boolean=false
   override fun packet(data:ByteArray,offset:Int,ptsNs:Long?,arrivalNs:Long)=admitAudio(data,offset,ptsNs,arrivalNs)
   override fun event(packet:ByteArray,arrivalNs:Long)=admitEvent(packet,arrivalNs)
   override fun pump(handoffDrops:Long):Boolean {
-   drainAudio();reportAudioMarkers();reportAudioDiagnostics(handoffDrops)
+   drainAudio();reportAudioDiagnostics(handoffDrops)
    underrunsSeen=audio.underrunCount;pcmBytes=pcm.queuedBytes
    return pcmBytes>0
   }
@@ -532,18 +480,4 @@ object AudioEffects {
   context.sendBroadcast(android.content.Intent(if(open)AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION else AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
    .putExtra(AudioEffect.EXTRA_AUDIO_SESSION,id).putExtra(AudioEffect.EXTRA_PACKAGE_NAME,context.packageName).putExtra(AudioEffect.EXTRA_CONTENT_TYPE,AudioEffect.CONTENT_TYPE_GAME))
  }.onFailure{Log.w("MygsPlayback","Audio effect session refused: ${it.message}")}
-}
-
-/** Setting `streaming.video_decoder` on Android: "auto", "software" or "hardware", set by the client settings. */
-object VideoDecoderChoice {
- // shortcut: a process-wide value read when a decoder is created; pass it through the session if a second setting needs the same path.
- @Volatile var current="auto"
- fun isSoftware(info:MediaCodecInfo)=if(android.os.Build.VERSION.SDK_INT>=29)info.isSoftwareOnly else isSoftwareName(info.name)
- fun isSoftwareName(name:String)=name.startsWith("OMX.google.",true)||name.startsWith("c2.android.",true)
- /** The first decoder (name to software) of the chosen kind, in platform order; else [fallback]. */
- fun pick(choice:String,decoders:List<Pair<String,Boolean>>,fallback:String?):String?=when(choice){
-  "software"->decoders.firstOrNull{it.second}?.first?:fallback
-  "hardware"->decoders.firstOrNull{!it.second}?.first?:fallback
-  else->fallback
- }
 }

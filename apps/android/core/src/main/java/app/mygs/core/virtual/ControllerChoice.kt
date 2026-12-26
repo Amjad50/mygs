@@ -9,8 +9,7 @@ enum class OnScreen { ON, OFF, AUTO, BOTH }
 /**
  * Tracks the preferred controller for the phone UI or a controllers-only join.
  * ON prefers touch, OFF prefers the first physical pad, and AUTO falls back to touch.
- * Every change of the playing controller the host would see queues a [Swap]; the caller drains them in order with [drain].
- * A swap away from an active controller has releaseFirst=true: release the old one before the new one plays.
+ * [drain] tells once that the playing controller changed in a way the host would see.
  * Deviation from the plan: the constructor takes no physicalConnected Boolean; call [physicalConnected] with the pad.
  */
 class ControllerChoice(setting: OnScreen, virtual: VirtualController) {
@@ -22,11 +21,10 @@ class ControllerChoice(setting: OnScreen, virtual: VirtualController) {
   data class Virtual(val vc: VirtualController) : Active
   data object None : Active
  }
- data class Swap(val releaseFirst: Boolean, val type: ControllerType?, val caps: Capabilities?, val reconnects: Boolean)
 
  private class Pad(val type: ControllerType, val caps: Capabilities)
  private val pads = LinkedHashMap<Int, Pad>()
- private val queue = ArrayList<Swap>()
+ private var changed = false
  var active: Active = resolve(); private set
  /** The on-screen layout stays visible while a physical pad is preferred. */
  val combined: Boolean get() = setting == OnScreen.BOTH && active is Active.Physical
@@ -36,7 +34,7 @@ class ControllerChoice(setting: OnScreen, virtual: VirtualController) {
  fun physicalGone(id: Int) { pads.remove(id); update() }
  fun setOnScreen(s: OnScreen) { setting = s; update() }
  fun pick(vc: VirtualController) { virtual = vc; update() }
- fun drain(): List<Swap> = queue.toList().also { queue.clear() }
+ fun drain() = changed.also { changed = false }
 
  private fun resolve(): Active {
   val first = pads.entries.firstOrNull()
@@ -51,10 +49,9 @@ class ControllerChoice(setting: OnScreen, virtual: VirtualController) {
   val old = active; val new = resolve()
   if (new == old) return
   active = new
-  val type = typeOf(new)
   // Another layout the host sees as the same controller (a gyro change, a renamed copy): it plays at once, nothing arrives again.
-  if (old is Active.Virtual && new is Active.Virtual && typeOf(old) == type && capsOf(old) == capsOf(new)) return
-  queue += Swap(old != Active.None, type, capsOf(new), typeOf(old) != type)
+  if (old is Active.Virtual && new is Active.Virtual && typeOf(old) == typeOf(new) && capsOf(old) == capsOf(new)) return
+  changed = true
  }
 
  /** The controller type [a] arrives as; null for none and for Keyboard & mouse. */

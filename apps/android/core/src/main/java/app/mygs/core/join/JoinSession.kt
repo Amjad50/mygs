@@ -91,7 +91,7 @@ class JoinSession(private val native: AttachNative, val lane: ControllerLane, pr
  /** Another controller mid-game, by hand: the old one is released and departs, then the new one arrives as the same player. */
  fun swap(pick: Active, fallback: VirtualController) = join(pick, fallback)
 
- private fun follow() { val c = choice ?: return; if (c.drain().isNotEmpty()) play(c.active) }
+ private fun follow() { val c = choice ?: return; if (c.drain()) play(c.active) }
 
  private fun play(next: Active) {
   if (next == Active.None) return

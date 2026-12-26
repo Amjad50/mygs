@@ -89,7 +89,7 @@ private fun same(a:Active?,b:Active)=when{
 fun JoinScreen(app:PhoneApp,hostId:String){
  val roster=app.rosters[hostId]
  val picks=remember(app.joiner.padsVersion){joinPicks(app)}
- LaunchedEffect(hostId){app.pollRoster(hostId)}
+ LaunchedEffect(hostId){app.running.poll(hostId)}
  val first=remember{FocusRequester()}
  EntryFocus(first,late=picks.isNotEmpty())
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){

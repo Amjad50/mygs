@@ -528,7 +528,7 @@ fun HomeRows(app:TvApp,lists:HomeLists){
          // Reordered, each app slides to its new place: the moved app over its neighbour, the neighbour under it.
          itemModifier=Modifier.animateItem(fadeInSpec=null,placementSpec=androidx.compose.animation.core.tween(MOVE_MS,easing=Motion.Easing),fadeOutSpec=null),onClick=click)
        }
-       AppTile.Unhide->Column(verticalArrangement=Arrangement.spacedBy(APP_LABEL_GAP)){UnhideTile((LocalHomeFrost.current?.run{Modifier.aroundMenu(outset=24.dp)}?:Modifier).remembered(SCREEN,"app:unhide",first=true,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester("app:unhide"))){lists.showHidden=true;refocus=firstApp()?.let{"app:$it"}};Txt(" ",Tv.Row)}
+       AppTile.Unhide->Column(verticalArrangement=Arrangement.spacedBy(APP_LABEL_GAP)){UnhideTile(LocalHomeFrost.current.run{Modifier.aroundMenu(outset=24.dp)}.remembered(SCREEN,"app:unhide",first=true,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester("app:unhide"))){lists.showHidden=true;refocus=firstApp()?.let{"app:$it"}};Txt(" ",Tv.Row)}
       }
      }
     }
@@ -589,33 +589,29 @@ private fun HomeRowBox(id:HomeRow,title:String,glyph:Glyph,focused:()->HomeRow,t
  /** The row's tools are open: its title slides aside with its items ([rowToolsShift]). */
  toolsOpen:()->Boolean={false},arrival:()->Float,
  content:@Composable ()->Unit){
- val dim=remember(id){mutableStateOf<androidx.compose.runtime.State<Float>?>(null)}
- HomeRowDimming(id,focused,dim)
- val shade=remember(id,focused,dim){{dim.value?.value?:rowShade(focused(),id)}}
+ // The row focus retargets the shade without invalidating the row's title or content.
+ val dim=remember(id){androidx.compose.animation.core.Animatable(androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation{rowShade(focused(),id)})}
+ LaunchedEffect(id,focused){snapshotFlow{rowShade(focused(),id)}.collectLatest{dim.animateTo(it,Motion.peer())}}
+ val shade=remember(dim){{dim.value}}
  Column(modifier.fillMaxWidth()
   // On placement only, and only a change: the page's slide moves the column's layer, not the rows' places.
   .onPlaced{c->val at=c.positionInParent().y to c.size.height.toFloat();if(tops[id]!=at)tops[id]=at}
   .onFocusChanged{if(it.hasFocus)onFocus(id)}.startRise(LocalTvUi.current.reduced,arrival)){
   // The title is small: a modulated alpha costs nothing there. Games hides its title while it has focus: the Shelf
   // and its game view then take the page up to the bar.
-  val frost=LocalHomeFrost.current
-  Row(Modifier.rowToolsShift(toolsOpen).padding(start=ROW_START+ROW_BLEED,bottom=2.dp)
-   .then(frost?.run{Modifier.aroundMenu(outset=12.dp)}?:Modifier).graphicsLayer{alpha=if(id==HomeRow.GAMES)shade() else 1f-shade();compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha},
-   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-   GlyphIcon(glyph,16.dp,Tv.Muted)
-   Txt(title,Tv.ScreenTitle)
-  }
+  RowTitle(title,glyph,Modifier.rowToolsShift(toolsOpen).padding(start=ROW_START+ROW_BLEED,bottom=2.dp)
+   .then(LocalHomeFrost.current.run{Modifier.aroundMenu(outset=12.dp)}).graphicsLayer{alpha=if(id==HomeRow.GAMES)shade() else 1f-shade();compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha})
   androidx.compose.runtime.CompositionLocalProvider(LocalRowShade provides shade){content()}
  }
 }
 
 private fun rowShade(focused:HomeRow,id:HomeRow)=if(focused==id)0f else ROW_SHADE
 
+/** A row's title, its glyph and name; Search's results carry the same. */
 @Composable
-private fun HomeRowDimming(id:HomeRow,focused:()->HomeRow,out:androidx.compose.runtime.MutableState<androidx.compose.runtime.State<Float>?>){
- // The row focus retargets the shade without invalidating the row's title or content.
- val dim=animateFloatAsState(rowShade(focused(),id),Motion.peer(),label="row")
- androidx.compose.runtime.SideEffect{out.value=dim}
+internal fun RowTitle(title:String,glyph:Glyph,modifier:Modifier)=Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+ GlyphIcon(glyph,16.dp,Tv.Muted)
+ Txt(title,Tv.ScreenTitle)
 }
 
 /**
@@ -645,8 +641,8 @@ private fun InputTile(i:HomeInput,modifier:Modifier,onFocused:()->Unit,onLongCli
  anchorId:String,onClick:()->Unit){
  val effects=LocalStartEffects.current
  val frost=LocalHomeFrost.current
- val keep={frost?.anchor==anchorId}
- val softened=frost?.run{Modifier.aroundMenu(keep,outset=28.dp)}?:Modifier
+ val keep={frost.anchor==anchorId}
+ val softened=frost.run{Modifier.aroundMenu(keep,outset=28.dp)}
  val shade=LocalRowShade.current
  val p=rememberFocusProgress()
  val ink=if(i.connected)Tv.Foreground else Tv.Foreground.copy(alpha=0.72f)

@@ -21,12 +21,12 @@ android {
   unitTests.includeAndroidResources = project.hasProperty('joinShots')
   unitTests.all { if (project.hasProperty('joinShots')) systemProperty 'joinShots', project.property('joinShots') else exclude '**/*Shots*' }
  }
- sourceSets { test { if (rootProject.ext.mygsTestHooks) kotlin.srcDir 'src/testHooks/java' } }
+ sourceSets { test { kotlin.srcDir rootProject.file('core/src/sharedTest/java'); kotlin.srcDir rootProject.file('core/src/appTest/java'); if (rootProject.ext.mygsTestHooks) kotlin.srcDir 'src/testHooks/java' } }
 }
 dependencies {
  implementation project(':core')
  implementation project(':ui-common')
- // The TV screens (Compose). QR scanning lives in :phone: a TV has no camera.
+ // The TV screens (Compose).
  implementation 'androidx.activity:activity-compose:1.12.4'
  implementation 'androidx.compose.ui:ui:1.12.1'
  implementation 'androidx.compose.foundation:foundation:1.12.1'

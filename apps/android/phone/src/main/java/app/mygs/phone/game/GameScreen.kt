@@ -216,7 +216,7 @@ fun GameScreen(app:PhoneApp,key:String){
  // A running game shows where it plays and who plays it (the host's controller roster).
  // Only while the app is in front: an effect alone goes on in the background.
  val lifecycle=LocalLifecycleOwner.current.lifecycle
- LaunchedEffect(game.hostId,game.isPlaying){if(game.isPlaying)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(true){app.pollRoster(game.hostId);delay(3000)}}}
+ LaunchedEffect(game.hostId,game.isPlaying){if(game.isPlaying)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(true){app.running.poll(game.hostId);delay(3000)}}}
  val roster=if(game.isPlaying)app.rosters[game.hostId] else null
  // Where it plays: the group's now-playing table, or the roster from a host before it.
  val screenName=game.now?.device?:roster?.screen
@@ -318,7 +318,7 @@ fun GameScreen(app:PhoneApp,key:String){
     if(roster!=null&&roster.running){
      Spacer(Modifier.height(4.dp))
      BasicText("Now playing",style=Phone.ScreenTitle)
-     PhoneSeats(roster,join={if(roster.joinable&&!roster.joined)app.join(game.hostId)},move={a,b->app.swapPlayers(game.hostId,a,b){it?.let{why->note=why;app.cue(Cue.ERROR)}}})
+     PhoneSeats(roster,join={if(roster.joinable&&!roster.joined)app.join(game.hostId)},move={a,b->app.running.swap(game.hostId,a,b){it?.let{why->note=why;app.cue(Cue.ERROR)}}})
     }
    }
    // Scrolling down shows About, then the page's own sections.
@@ -338,7 +338,7 @@ fun GameScreen(app:PhoneApp,key:String){
   }
   val playing=screenName?:"another device"
   if(prompt=="close")ChoiceSheet(app,game,"Close ${game.name}?","Playing on $playing",listOf(
-   SheetChoice("✕","Close game","$playing's stream ends. Unsaved progress may be lost.",ChoiceKind.DANGER){prompt=null;note="Closing ${game.name}";app.closeGame(game.hostId){why->note=why?:"${game.name} closed";if(why!=null)app.cue(Cue.ERROR)}},
+   SheetChoice("✕","Close game","$playing's stream ends. Unsaved progress may be lost.",ChoiceKind.DANGER){prompt=null;note="Closing ${game.name}";app.running.close(game.hostId){why->note=why?:"${game.name} closed";if(why!=null)app.cue(Cue.ERROR)}},
    SheetChoice("←","Not now","The game keeps running.",ChoiceKind.PLAIN){prompt=null},
   ),safe=!Confirm.CLOSE_GAME.onAction){prompt=null}
   if(action==MainAction.INSTALL&&download.open){

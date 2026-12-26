@@ -48,19 +48,15 @@ fun LauncherTools(app:TvApp,active:Tab){
  val fromGear=androidx.compose.runtime.remember{booleanArrayOf(false)}
  androidx.compose.runtime.LaunchedEffect(inSettings){if(!inSettings&&fromGear[0]){fromGear[0]=false;runCatching{gear.requestFocus()}}}
  Row(Modifier.padding(end=Tv.ContentStart-Tv.SafeX),horizontalArrangement=Arrangement.spacedBy(BAR_TOOL_GAP),verticalAlignment=Alignment.CenterVertically){
-  Box{
-   BarTool(app,modifier=Modifier.onGloballyPositioned{app.nav.barSearch=it.boundsInRoot()},onClick={app.nav.openBarSearch()}){lit,lift->
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     BarIcon(R.drawable.ic_search,18.dp,lit,lift)
-     StartupText("Search",Tv.Row.copy(color=if(lit)Tv.Foreground else BarInk),BAR_SHADOW)
-    }
+  BarTool(app,modifier=Modifier.onGloballyPositioned{app.nav.barSearch=it.boundsInRoot()},onClick={app.nav.openBarSearch()}){lit,lift->
+   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    BarIcon(R.drawable.ic_search,18.dp,lit,lift)
+    StartupText("Search",Tv.Row.copy(color=if(lit)Tv.Foreground else BarInk),BAR_SHADOW)
    }
   }
   BellTool(app)
-  Box{
-   BarTool(app,modifier=Modifier.focusRequester(gear),onClick={if(!inSettings){fromGear[0]=true;app.ui.cue(Cue.PAGE);app.nav.home(Tab.SETTINGS)}}){lit,lift->
-    Box(Modifier.barHalo(lift)){GlyphIcon(Glyph.SETTINGS,18.dp,if(inSettings)Tv.Accent else if(lit)Tv.Foreground else BarInk)}
-   }
+  BarTool(app,modifier=Modifier.focusRequester(gear),onClick={if(!inSettings){fromGear[0]=true;app.ui.cue(Cue.PAGE);app.nav.home(Tab.SETTINGS)}}){lit,lift->
+   Box(Modifier.barHalo(lift)){GlyphIcon(Glyph.SETTINGS,18.dp,if(inSettings)Tv.Accent else if(lit)Tv.Foreground else BarInk)}
   }
   // Wi-Fi shows the link and opens Android's Wi-Fi settings.
   val context=androidx.compose.ui.platform.LocalContext.current
@@ -81,7 +77,7 @@ internal fun BellTool(app:TvApp){
  val asks=app.asks;val seenAt=app.ui.settings.launcher.noticesSeenAt
  val unread=unreadLevel(LocalNotices.current,asks.open.map{it.ask.created}+listOfNotNull(app.joinSince.takeIf{asks.join!=null}),seenAt)
  Box{
-  BarTool(app,modifier=Modifier.focusRequester(app.nav.bell).onGloballyPositioned{app.nav.noticesFrom=it.boundsInRoot()},onClick={app.ui.cue(Cue.CONFIRM);app.nav.noticesOpen=true}){lit,lift->BarIcon(R.drawable.ic_bell_ring,18.dp,lit||unread!=null,lift)}
+  BarTool(app,modifier=Modifier.focusRequester(app.nav.bell),onClick={app.ui.cue(Cue.CONFIRM);app.nav.noticesOpen=true}){lit,lift->BarIcon(R.drawable.ic_bell_ring,18.dp,lit||unread!=null,lift)}
   if(unread!=null)Dot(levelColor(unread),Modifier.align(Alignment.TopEnd).padding(top=2.dp,end=2.dp))
  }
 }
@@ -170,9 +166,6 @@ internal fun Modifier.barHalo(fade:()->Float={0f}):Modifier{
  onDrawBehind{val a=(1f-fade().coerceIn(0f,1f))*effects();if(a>0f)drawCircle(brush,r,c,alpha=a)}
  }
 }
-
-/** Takes no room and centres its content on the corner it is aligned to: a badge over a button's corner. */
-internal fun Modifier.corner()=layout{m,_->val p=m.measure(Constraints());layout(0,0){p.place(-p.width/2,-p.height/2)}}
 
 /** Hangs the next-category hint below the Settings rail without taking room. */
 internal fun Modifier.hang()=layout{m,_->val p=m.measure(Constraints());layout(0,0){p.placeRelative(0,2.dp.roundToPx())}}

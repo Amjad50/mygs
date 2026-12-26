@@ -3,24 +3,18 @@ package app.mygs.receiver.tv
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,7 +23,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -95,25 +88,8 @@ fun homePage(app:TvApp,context:android.content.Context,names:Map<String,String>,
 /** The categories the host describes on the TV, by page id (host-described UI stage 1). */
 internal val SERVED_PAGES=setOf("app","picture","streaming")
 
-/**
- * The TV's Settings pages from the first online host (form "tv"), else the last served or the bundled ones: the host
- * decides the rows, choices and defaults from this TV's facts and values; this TV keeps a device value where it kept
- * it before and applies the sounds and update checks at once.
- */
-fun tvDescribed(app:TvApp,context:android.content.Context):DescribedSettings{
- val s=app.ui.settings
- val bundle=runCatching{context.assets.open("settings/tv.json").bufferedReader().use{it.readText()}}.getOrNull()
- return DescribedSettings("tv",app.model::pageFeature,
-  {app.model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id to it.host.name}},
-  DescribedCache(context.getSharedPreferences("settings_pages",android.content.Context.MODE_PRIVATE)),s,
-  {deviceFacts(app.support,emptyList(),s.lastCodec)},{id->bundledPage(bundle,id)},app.model::submit,app.ui.post){key,_->
-  when(key){
-   "appearance.sounds"->{app.ui.sounds.enabled=s.sounds;if(s.sounds)app.ui.cue(Cue.CONFIRM)}
-   "appearance.sound_volume"->app.ui.sounds.volume=s.volume/100f
-   "updates.check_host"->app.updates?.changeChecks(s.checkHostUpdates)
-  }
- }
-}
+/** The TV's Settings pages ([describedSettings]). */
+fun tvDescribed(app:TvApp,context:android.content.Context)=describedSettings("tv",context,app.model,app.ui.settings,{app.support},emptyList(),app.ui.sounds,{app.updates},app.ui.post)
 
 /** A served page with the rows the TV still draws itself where they stood: Automatic bitrate, the update install row. */
 fun servedPage(app:TvApp,described:DescribedSettings,id:String)=withChrome(described.groups(id).orEmpty(),app.ui.settings,
@@ -122,12 +98,6 @@ fun servedPage(app:TvApp,described:DescribedSettings,id:String)=withChrome(descr
 /** App: the served page, with the clock's date where MyGS Launcher has it on Home, then the device report. */
 fun appPage(app:TvApp,described:DescribedSettings,copyReport:()->Unit)=servedPage(app,described,"app").map{g->
  if(HOME_APP||g.id!="app-look")g else RowGroup(g.id,g.title,g.icon,g.rows+showDateRow(app.ui.settings.launcher),g.advanced)}+deviceReportRows(copyReport)
-
-@Composable
-fun EmulatorLogo(id:String,size:androidx.compose.ui.unit.Dp=26.dp){
- val logo=emulatorLogo(id)
- if(logo!=null)Image(painterResource(logo),null,Modifier.size(size)) else SettingIcon(R.drawable.ic_package,size,Tv.Muted)
-}
 
 /** The online hosts' extensions, or the selected extension's served groups. */
 @Composable
@@ -140,7 +110,7 @@ fun extensionsPage(app:TvApp,pane:ExtensionPane,opened:()->Unit):List<SettingGro
     .filter{it.second.isNotEmpty()}
    SettingItem(extensionRow(host,extension.id),SettingInfo(extension.name,"",facts)){modifier->
     LinkRow(extension.name,listOf(extension.version,extension.status).filter{it.isNotEmpty()}.joinToString(" · "),
-     modifier,leading={EmulatorLogo(extension.id)},onClick={pane.show(host,extension,opened)})
+     modifier,leading={EmulatorMark(extension.id)},onClick={pane.show(host,extension,opened)})
    }
   })
  }
@@ -164,8 +134,9 @@ fun extensionsPage(app:TvApp,pane:ExtensionPane,opened:()->Unit):List<SettingGro
  }
 }
 
-private val ABOUT_LABEL=Tv.Caption.copy(fontWeight=FontWeight.Bold,letterSpacing=0.08.em)
-private val ABOUT_GAP=12.dp
+private val TV_ABOUT=AboutSizes(label=Tv.Caption.copy(fontWeight=FontWeight.Bold,letterSpacing=0.08.em),partGap=10.dp,
+ cardGap=12.dp,cardPad=PaddingValues(horizontal=12.dp,vertical=14.dp),cardLines=4.dp,chip=44.dp,chipGap=6.dp,note=Tv.Caption,text=Tv.Caption.copy(lineHeight=17.sp),textLines=4,
+ gap=8.dp,source=Tv.Row.copy(fontWeight=FontWeight.SemiBold),sourceIcon=22.dp,sourceGap=22.dp,credit=Tv.Row.copy(fontWeight=FontWeight.SemiBold),license=Tv.Caption.copy(fontWeight=FontWeight.SemiBold),creditPad=PaddingValues(horizontal=12.dp,vertical=8.dp))
 
 /**
  * About, as the desktop's: one centred page across the whole width with no information column.
@@ -176,12 +147,6 @@ private val ABOUT_GAP=12.dp
  */
 @Composable
 fun AboutPage(app:TvApp,sup:DecodeSupport?,scroll:ScrollState,modifier:Modifier=Modifier,armed:Boolean=false){
- val context=LocalContext.current
- val version=remember{runCatching{context.packageManager.getPackageInfo(context.packageName,0).versionName}.getOrNull()?:""}
- val name=remember{runCatching{android.provider.Settings.Global.getString(context.contentResolver,"device_name")}.getOrNull()?.takeIf{it.isNotBlank()}?:android.os.Build.MODEL?:""}
- val views=app.model.views;val titles=app.model.titles
- val facts=aboutFacts(name,listOfNotNull(android.os.Build.MANUFACTURER,android.os.Build.MODEL).joinToString(" "),android.os.Build.VERSION.RELEASE?:"",sup,views.size,views.count{it.status==HostStatus.ONLINE})
- val sources=remember(titles){aboutSources(titles.flatMap{t->t.copies.map{it.source}})}
  Column(modifier.verticalScroll(scroll).padding(horizontal=8.dp,vertical=16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(22.dp)){
   Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
    // The box with the name under it.
@@ -194,7 +159,7 @@ fun AboutPage(app:TvApp,sup:DecodeSupport?,scroll:ScrollState,modifier:Modifier=
    Txt("All your games in one place. Play them anywhere.",Tv.ItemTitle)
    Row(Modifier.padding(top=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
     Txt("Version",Tv.Caption.copy(color=Tv.Foreground,fontWeight=FontWeight.Bold),Modifier.clip(CircleShape).background(Tv.Raised).padding(horizontal=8.dp,vertical=2.dp))
-    Txt(version,Tv.Row.copy(color=Tv.Muted))
+    Txt(appVersion(),Tv.Row.copy(color=Tv.Muted))
    }
    app.updates?.button()?.let{b->
     TvButton(b.label,{b.act?.invoke()},Modifier.padding(top=10.dp).focusProperties{canFocus=false},armed=armed)
@@ -205,60 +170,6 @@ fun AboutPage(app:TvApp,sup:DecodeSupport?,scroll:ScrollState,modifier:Modifier=
   Column(Modifier.widthIn(max=620.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
    ABOUT_STORY.forEach{Txt(it,Tv.Row.copy(color=Tv.Muted,lineHeight=21.sp,textAlign=TextAlign.Center),maxLines=4)}
   }
-  Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(ABOUT_GAP)){
-   ABOUT_POINTS.forEach{(icon,title,text)->AboutCard(icon,null,title,text,Modifier.weight(1f).fillMaxHeight())}
-  }
-  AboutPart("This TV"){
-   Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(ABOUT_GAP)){
-    facts.forEach{f->AboutCard(f.icon,f.label,f.value,f.detail,Modifier.weight(1f).fillMaxHeight())}
-   }
-  }
-  if(sources.isNotEmpty())AboutPart("Your games come from"){
-   sources.chunked(4).forEach{line->
-    Row(horizontalArrangement=Arrangement.spacedBy(22.dp)){
-     line.forEach{s->
-      Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-       SourceMark(s,Modifier.size(22.dp))
-       Txt(aboutSourceName(s),Tv.Row.copy(fontWeight=FontWeight.SemiBold))
-      }
-     }
-    }
-   }
-  }
-  AboutPart("Built with"){
-   ABOUT_CREDITS.chunked(3).forEach{line->
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     line.forEach{(part,license)->
-      Row(Modifier.clip(RoundedCornerShape(Tv.ControlRadius)).background(Tv.Surface).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-       Txt(part,Tv.Row.copy(fontWeight=FontWeight.SemiBold))
-       Txt(license,Tv.Caption.copy(fontWeight=FontWeight.SemiBold))
-      }
-     }
-    }
-   }
-  }
-  Txt("Open source under the MIT license. Made by MyGS contributors.",Tv.Caption)
- }
-}
-
-/** A titled part of About: the desktop's small capital label over what it names. */
-@Composable
-private fun AboutPart(label:String,content:@Composable ()->Unit){
- Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
-  Txt(label.uppercase(),ABOUT_LABEL)
-  content()
- }
-}
-
-/** One card of About: its icon in an accent chip, as the desktop's points, then a title and a line or two. [label] names a fact above its value. */
-@Composable
-private fun AboutCard(icon:Int,label:String?,title:String,text:String,modifier:Modifier){
- val shape=RoundedCornerShape(Tv.CardRadius)
- Column(modifier.clip(shape).background(Tv.Surface).border(1.dp,Tv.Line,shape).padding(horizontal=12.dp,vertical=14.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-  Box(Modifier.padding(bottom=6.dp).size(44.dp).clip(CircleShape).background(Tv.AccentSoft),contentAlignment=Alignment.Center){SettingIcon(icon,22.dp,Tv.Accent)}
-  if(label!=null)Txt(label,Tv.Caption)
-  // Row size: the longest title and a fact such as three codec names stay on one line in a quarter of the page.
-  Txt(title,Tv.Row.copy(fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center),maxLines=2)
-  if(text.isNotEmpty())Txt(text,Tv.Caption.copy(lineHeight=17.sp,textAlign=TextAlign.Center),maxLines=4)
+  AboutBody(app.model,sup,"This TV",R.drawable.ic_tv,TV_ABOUT,credits=3)
  }
 }

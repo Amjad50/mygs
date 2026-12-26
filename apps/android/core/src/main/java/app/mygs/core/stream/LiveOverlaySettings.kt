@@ -124,6 +124,3 @@ fun parseResolution(value: String?): Pair<Int, Int>? {
 }
 
 fun PageItem.isLiveOverlayValue()=restart=="live"&&jobId==null&&isPairedPageValue()
-
-/** A source's own overlay item: changed live, else shown as it is and changed on the game's page for the next start. */
-fun PageItem.overlayItemClass()=if(isLiveOverlayValue())Applies.NOW else Applies.RESTART

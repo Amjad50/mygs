@@ -9,8 +9,8 @@ class PlayScreenTest {
  private val screen=java.io.File("src/main/java/app/mygs/phone/play/PlayScreen.kt").readText()
 
  @Test fun a_live_change_says_reconnecting_as_on_the_tv() {
-  assertTrue(screen.contains("if(player.reconnecting)Row(Modifier.align(Alignment.Center)"))
-  assertTrue(screen.contains("BasicText(\"Reconnecting\",style=Phone.Row)"))
+  assertTrue(screen.contains("if(player.reconnecting)ReconnectingPill(Modifier.align(Alignment.Center))"))
+  assertTrue(java.io.File("../ui-common/src/main/java/app/mygs/ui/StreamSurface.kt").readText().contains("CText(\"Reconnecting\",z.row)"))
  }
  @Test fun each_new_surface_gets_the_frame_rate_vote_again() {
   val created=screen.substringAfter("override fun surfaceCreated(h:SurfaceHolder){").substringBefore("override fun surfaceChanged")

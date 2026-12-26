@@ -113,6 +113,7 @@ private val INFO_WIDTH=232.dp
 private val GAP=24.dp
 private val PANE_TOP=8.dp
 private val RAIL_ICON_INSET=14.dp
+private val RAIL_ITEM=44.dp
 /** The lists keep this far from the scroll area's edges, where they fade. */
 private val EDGE=24.dp
 /** The row each category (or extension page) was left on, for the next time it is entered. */
@@ -461,7 +462,7 @@ internal fun Modifier.edgeFade(edge:androidx.compose.ui.unit.Dp=EDGE,fadeTop:()-
 @Composable
 private fun LauncherRailItem(icon:Int,label:String,home:Boolean,selected:Boolean,open:State<Float>,modifier:Modifier,onClick:()->Unit){
  val ink=if(home||selected)Tv.Foreground else Tv.Muted
- Row(modifier.fillMaxWidth().height(TvControls.railItem).tvFocus(onClick,radius=Tv.ControlRadius,grow=TvControls.rowGrow,kind=FocusLook.ROW)
+ Row(modifier.fillMaxWidth().height(RAIL_ITEM).tvFocus(onClick,radius=Tv.ControlRadius,grow=TvControls.rowGrow,kind=FocusLook.ROW)
   .drawBehind{
    val t=open.value;val r=androidx.compose.ui.geometry.CornerRadius(Tv.ControlRadius.toPx())
    if(t<1f)drawRoundRect(Tv.Surface,alpha=1f-t,cornerRadius=r)

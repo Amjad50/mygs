@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
@@ -66,14 +64,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import app.mygs.core.join.Roster
-import app.mygs.core.join.parseRoster
 import app.mygs.phone.devices.JoinPick
 import app.mygs.phone.devices.JoinPlayer
 import app.mygs.phone.devices.JoinScreen
 import app.mygs.phone.devices.JoinedScreen
-import app.mygs.core.library.HostStatus
-import org.json.JSONObject
+import app.mygs.core.library.Rosters
+import app.mygs.ui.onlineHosts
 import app.mygs.core.library.LibraryModel
 import app.mygs.core.panel.pageFeature
 import app.mygs.core.library.Game
@@ -122,10 +118,6 @@ import app.mygs.core.asks.NoticeOpens
 import app.mygs.core.asks.AskReads
 import app.mygs.core.updates.ClientUpdates
 import app.mygs.core.updates.updateTitle
-import app.mygs.core.join.CloseWay
-import app.mygs.core.join.closeUnpaired
-import app.mygs.core.join.closeGame as mygsCloseGame
-import app.mygs.core.join.swapPlayers as mygsSwapPlayers
 import app.mygs.phone.questions.QuestionReads
 import app.mygs.phone.downloads.DownloadsScreen
 import app.mygs.ui.rememberArtFrame
@@ -273,15 +265,14 @@ class PhoneApp(
 ){
  /** A stream or a joined controller runs: nothing is read or shown meanwhile. */
  val playing get()=player.active||joiner.active
- fun onlineHosts()=model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id to it.host.name}
  /** The hosts' open questions and the group's join request. */
- val asks=AskCenter(model::pageFeature,::onlineHosts,model::submit,post,{playing},seenAsks,keepAsks,{a,d->
+ val asks=AskCenter(model::pageFeature,model::onlineHosts,model::submit,post,{playing},seenAsks,keepAsks,{a,d->
   d.message?.let(say)
   val id=a.ask.game
   if(d.play&&id!=null)model.titles.forEach{t->t.copies.firstOrNull{it.hostId==a.hostId&&it.id==id}?.let{startPlay(t,it,null)}}
  },{cue(Cue.ERROR)},{ms,block->android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(block,ms)})
  /** The hosts' other notifications. */
- val notices=HostNotices(model::pageFeature,::onlineHosts,model::submit,post){asks.refresh(it)}
+ val notices=HostNotices(model::pageFeature,model::onlineHosts,model::submit,post){asks.refresh(it)}
  val askReads=AskReads(asks,notices){playing}
  /** The family of the controller that sent the last key; null after a key of none. */
  var padFamily by mutableStateOf<String?>(null)
@@ -334,34 +325,16 @@ class PhoneApp(
   if(asksFirst(game,launchAction)&&!playing&&model.online(game.hostId))asks.beforePlay(game.hostId,game.id){startPlay(title,game,launchAction)}
   else {asks.dropPlay();startPlay(title,game,launchAction)}
  }
- /** What each paired host runs now, by host id ([pollRosters]); Devices shows Join on a joinable one. */
- var rosters by mutableStateOf(mapOf<String,Roster>());private set
+ /** What each paired host runs now ([pollRosters]); Devices shows Join on a joinable one. */
+ val running=Rosters(model,post)
+ val rosters get()=running.all
  /** Asks every online host for its running game, on the model's threads; a host no longer online loses its roster. */
  fun pollRosters(){
-  val online=model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id}
-  rosters=rosters.filterKeys{it in online}
-  online.forEach(::pollRoster)
+  val online=model.onlineHosts().map{it.first}
+  running.all=rosters.filterKeys{it in online}
+  online.forEach(running::poll)
  }
- /** Asks [hostId] for its running game, on the model's threads. */
- fun pollRoster(hostId:String)=model.submit{
-  val r=model.feature(hostId,"GET","/mygs/v1/controller-session")?.takeIf{it.status==200}?.let{parseRoster(JSONObject(String(it.body)))}
-  post{rosters=if(r==null)rosters-hostId else rosters+(hostId to r)}
- }
- /** Close game on the game page: the game running on [hostId], whichever device shows it, over [live] when this one plays it; [done] gets null or why not. */
- fun closeGame(hostId:String,live:CloseWay?=null,done:(String?)->Unit){
-  val h=model.host(hostId)?:return closeUnpaired(live,done)
-  // Shown as closed at once; the host's answer can take as long as its cloud saves.
-  val game=model.views.firstOrNull{it.host.id==hostId}?.games?.firstOrNull{it.isPlaying}?.name.orEmpty()
-  model.closed(hostId);rosters=rosters-hostId
-  mygsCloseGame(h,game,live){why->if(why!=null)model.closeFailed(hostId) else model.refresh();done(why);pollRoster(hostId)}
- }
- init{player.closeOnHost={id,live->closeGame(id,live){why->if(why!=null){player.closeFailed(why);cue(Cue.ERROR)}}}}
- /** Swap players [a] and [b] of the game running on [hostId], as of its last roster; [done] gets null or why not. */
- fun swapPlayers(hostId:String,a:Int,b:Int,done:(String?)->Unit){
-  val h=model.host(hostId)?:return done("The host is no longer paired")
-  val r=rosters[hostId]?:return done("The game is no longer running")
-  mygsSwapPlayers(h,r,a,b){done(it);pollRoster(hostId)}
- }
+ init{player.closeOnHost={id,live->running.close(id,live){why->if(why!=null){player.closeFailed(why);cue(Cue.ERROR)}}}}
  /** Join a game running on [hostId] as a controller: the controller pick first. */
  fun join(hostId:String){joiner.message=null;go(Route.Join(hostId))}
  fun joinWith(hostId:String,pick:JoinPick)=startJoin(hostId,pick)

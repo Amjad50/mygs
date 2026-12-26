@@ -119,8 +119,8 @@ internal fun AnchoredMenu(app:TvApp,anchor:Rect,anchorId:String,choices:List<Men
  fun close(then:()->Unit={}){if(state[1])return;state[1]=true;scope.launch{open.animateTo(0f,spec);onClosed();then()}}
  val frost=LocalHomeFrost.current
  DisposableEffect(frost,anchorId){
-  val clear=frost?.show(anchorId){open.value}
-  onDispose{clear?.invoke()}
+  val clear=frost.show(anchorId){open.value}
+  onDispose{clear()}
  }
  LaunchedEffect(Unit){open.animateTo(1f,spec)}
  // Focus the first choice, and again once the first direction key leaves touch mode (a touch long press opens it with nothing focusable).

@@ -113,10 +113,9 @@ class CloseAnswer(val received:Boolean,val reply:String?=null)
  * may finish afterward. Application code never runs under the worker lifecycle monitor. */
 class MygsReceiverSession internal constructor(
  address:String,certificate:ByteArray,
- listener:Listener?,executor:Executor,markerProbe:Boolean,
+ listener:Listener?,private val executor:Executor,
  private val transport:ReceiverTransport,
  private val playbackFactory:(Surface)->ReceiverPlayback,
- featureClient:MygsFeatureClient?,
  private val matrixDiagnostics:Boolean=false,
  /** The Latency choice [playbackFactory] reads when it builds a playback; [rebuildPlayback] changes it. */
  private val latency:java.util.concurrent.atomic.AtomicReference<LatencyProfile>?=null
@@ -124,14 +123,13 @@ class MygsReceiverSession internal constructor(
  interface Listener {
   fun onControl(generation:Long,json:String)
   fun onFeedback(generation:Long,json:String)
-  fun onError(generation:Long,message:String)
-  /** [onError] with the client-detected end reason ([StreamEnded.reason]), null for any other failure. */
-  fun onError(generation:Long,message:String,reason:String?)=onError(generation,message)
+  /** [reason]: the client-detected end reason ([StreamEnded.reason]), null for any other failure. */
+  fun onError(generation:Long,message:String,reason:String?)
  }
- @JvmOverloads constructor(address:String,certificate:ByteArray,listener:Listener?=null,executor:Executor=Executor{it.run()},markerProbe:Boolean=false,latencyProfile:LatencyProfile=LatencyProfile.BALANCED,matrixDiagnostics:Boolean=false):
-  this(address,certificate,listener,executor,markerProbe,java.util.concurrent.atomic.AtomicReference(latencyProfile),matrixDiagnostics)
- private constructor(address:String,certificate:ByteArray,listener:Listener?,executor:Executor,markerProbe:Boolean,latency:java.util.concurrent.atomic.AtomicReference<LatencyProfile>,matrixDiagnostics:Boolean):
-  this(address,certificate,listener,executor,markerProbe,NativeReceiverTransport,{Playback(it,markerProbe,latency.get())},MygsFeatureClient(address,certificate),matrixDiagnostics,latency)
+ constructor(address:String,certificate:ByteArray,listener:Listener?=null,executor:Executor=Executor{it.run()},latencyProfile:LatencyProfile=LatencyProfile.BALANCED,matrixDiagnostics:Boolean=false):
+  this(address,certificate,listener,executor,java.util.concurrent.atomic.AtomicReference(latencyProfile),matrixDiagnostics)
+ private constructor(address:String,certificate:ByteArray,listener:Listener?,executor:Executor,latency:java.util.concurrent.atomic.AtomicReference<LatencyProfile>,matrixDiagnostics:Boolean):
+  this(address,certificate,listener,executor,NativeReceiverTransport,{Playback(it,latency.get())},matrixDiagnostics,latency)
  val generation:Long=nextGeneration.incrementAndGet()
  private val lock=java.lang.Object()
  private var closed=false
@@ -145,10 +143,8 @@ class MygsReceiverSession internal constructor(
  private var surfaceVersion=0L
  private var appliedSurfaceVersion=0L
  private var listener=listener
- private var executor=executor
  private var callbackVersion=0L
  private var feedbackVersion=0L
- private val features=featureClient
  private val handle=transport.open(address,certificate.copyOf())
  @Volatile var sessionId:String?=null;private set
  /** The controller lane the input packets use, if any: the neutral packet releases its slots too. */
@@ -182,17 +178,16 @@ class MygsReceiverSession internal constructor(
  /** On the watcher thread: the worker is stuck in a codec call, so the stream ends from here, once. Its later output is dropped. */
  private fun checkHang(){
   if(!codecWatch.hung(System.nanoTime()))return
-  val version:Long;val destination:Executor
-  synchronized(lock){if(closed||ended)return;ended=true;hungEnd=true;sessionId=null;callbackVersion++;version=callbackVersion;destination=executor;lock.notifyAll()}
+  val version:Long
+  synchronized(lock){if(closed||ended)return;ended=true;hungEnd=true;sessionId=null;callbackVersion++;version=callbackVersion;lock.notifyAll()}
   hangCheck.cancel(false)
   // Not decoder_failed to the host: it would step this attachment's encoder down while the stream ends, and a new attachment negotiates again.
   runCatching{watched?.hung()}
   android.util.Log.w("MygsPlayback","Decoder call did not return for ${CodecCallWatch.LIMIT_S} s: ending the stream")
   closeNative()
-  dispatch(version,destination,null){it.onError(generation,HUNG_WORDS,StreamEnded.DECODER_HUNG)}
+  dispatch(version,null){it.onError(generation,HUNG_WORDS,StreamEnded.DECODER_HUNG)}
  }
 
- fun setListener(listener:Listener?,executor:Executor){synchronized(lock){if(!closed){callbackVersion++;this.listener=listener;this.executor=executor}}}
  fun command(action:String):Boolean {
   if(!fits(action))return false
   val type=try{JSONObject(action).optString("type")}catch(_:Exception){return false}
@@ -208,10 +203,6 @@ class MygsReceiverSession internal constructor(
  }
  /** One microphone frame ([MicrophoneCapture]); dropped once the session closed or ended. */
  fun microphone(pcm:ShortArray){synchronized(lock){if(!closed&&!ended)transport.microphone(handle,pcm)}}
- fun feature(request:String):FeatureResponse {
-  synchronized(lock){check(!closed&&!ended){"Session is closed"}}
-  return checkNotNull(features){"No feature transport"}.feature(request)
- }
  fun setMuted(value:Boolean){synchronized(lock){if(!closed){muted=value;lock.notifyAll()}}}
  fun setInputEnabled(value:Boolean){synchronized(lock){if(!closed){if(!value){feedbackVersion++;neutralize();transport.clearFeedback(handle)};inputEnabled=value}}}
  private fun neutralize(){
@@ -242,7 +233,6 @@ class MygsReceiverSession internal constructor(
   profile?.let{latency?.set(it)}
   surfaceVersion++;lock.notifyAll();transport.wake(handle)
  }}
- fun clearFeedback(){synchronized(lock){if(!closed&&!ended){feedbackVersion++;transport.clearFeedback(handle)}}}
  fun telemetry():ReceiverTelemetry=snapshot
  /** Native metrics without their drop events, which go to [drops]. */
  private fun nativeMetrics(text:String):String {
@@ -265,7 +255,7 @@ class MygsReceiverSession internal constructor(
   // Outside the lock: the worker needs it to end.
   if(over){close();return CloseAnswer(false)}
   hangCheck.cancel(false)
-  features?.close();transport.clearFeedback(handle)
+  transport.clearFeedback(handle)
   try{
    val got=transport.closeGame(handle)
    if(got)received()
@@ -276,7 +266,7 @@ class MygsReceiverSession internal constructor(
  override fun close(){
   synchronized(lock){if(closed)return;neutralize();closed=true;callbackVersion++;listener=null;lock.notifyAll()}
   hangCheck.cancel(false)
-  features?.close();transport.clearFeedback(handle);closeNative()
+  transport.clearFeedback(handle);closeNative()
   if(Thread.currentThread()===worker)retireOnWorker?.invoke()
   // A worker stuck in a codec call is left behind: it exits once the call returns.
   if(Thread.currentThread()!==worker&&!hungEnd){worker.join(2000);check(!worker.isAlive||codecWatch.open){"Receiver worker did not terminate"}}
@@ -286,13 +276,13 @@ class MygsReceiverSession internal constructor(
  /** Not while [closeGame] waits for the host. */
  private fun closeNative(){if(!closingGame&&nativeClosed.compareAndSet(false,true))transport.close(handle)}
  private fun callback(feedback:Long?=null,action:(Listener)->Unit){
-  val version:Long;val destination:Executor
-  synchronized(lock){if(closed||ended||listener==null||feedback!=null&&(!inputEnabled||feedback!=feedbackVersion))return;version=callbackVersion;destination=executor}
-  dispatch(version,destination,feedback,action)
+  val version:Long
+  synchronized(lock){if(closed||ended||listener==null||feedback!=null&&(!inputEnabled||feedback!=feedbackVersion))return;version=callbackVersion}
+  dispatch(version,feedback,action)
  }
- private fun dispatch(version:Long,destination:Executor,feedback:Long?,action:(Listener)->Unit){
-  destination.execute{
-   // Admission is atomic with Close/listener/input replacement. Once admitted,
+ private fun dispatch(version:Long,feedback:Long?,action:(Listener)->Unit){
+  executor.execute{
+   // Admission is atomic with Close/input replacement. Once admitted,
    // application code is in flight; it must not retain the worker's monitor.
    val recipient=synchronized(lock){
     if(closed||version!=callbackVersion||feedback!=null&&(!inputEnabled||feedback!=feedbackVersion))null else listener
@@ -453,7 +443,7 @@ class MygsReceiverSession internal constructor(
     reportMatrix(snapshot)
    }finally{
     hangCheck.cancel(false)
-    synchronized(lock){replaceOnWorker=null;retireOnWorker=null;sessionId=null;ended=true;closeNative();features?.close();lock.notifyAll()}
+    synchronized(lock){replaceOnWorker=null;retireOnWorker=null;sessionId=null;ended=true;closeNative();lock.notifyAll()}
    }
   }
  }

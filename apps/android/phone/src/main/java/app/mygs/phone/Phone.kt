@@ -1,7 +1,6 @@
 package app.mygs.phone
 
 import android.os.SystemClock
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -22,8 +21,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +31,8 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.style.TextOverflow
 import app.mygs.ui.MygsColors
 import app.mygs.ui.ControlSizes
+import app.mygs.ui.MygsEasing
+import app.mygs.ui.MygsType
 import app.mygs.ui.Controls
 import app.mygs.ui.Cue
 import app.mygs.ui.cornerPx
@@ -43,11 +42,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.BlendMode
 
 /** The phone's sizes (docs/design.md sections 8 and 13): a landscape screen about 360 dp tall. Colours are [MygsColors]. */
-object Phone {
- /** Panels, sheets, windows, menus and cards. */
- val CardRadius=10.dp
- /** Buttons, rows, fields and tabs. */
- val ControlRadius=8.dp
+object Phone:MygsType(){
  val RowHeight=44.dp
  val TopBarHeight=34.dp
  /** The upright pages' head: the name and the tools. */
@@ -59,19 +54,11 @@ object Phone {
  val PanelHandleHeight=64.dp
  val PanelHandleDotRadius=1.5.dp
  val PanelHandleDotSpacing=7.dp
-
- // Type roles: 28 an upright page's name, 20 selected item, 16 screen title, 14 row, 12 caption, 11 hint.
- val PageTitle=TextStyle(fontSize=28.sp,fontWeight=FontWeight.Bold,color=MygsColors.Foreground)
- val ItemTitle=TextStyle(fontSize=20.sp,fontWeight=FontWeight.SemiBold,color=MygsColors.Foreground)
- val ScreenTitle=TextStyle(fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=MygsColors.Foreground)
- val Row=TextStyle(fontSize=14.sp,color=MygsColors.Foreground)
- val Caption=TextStyle(fontSize=12.sp,color=MygsColors.Muted)
- val Hint=TextStyle(fontSize=11.sp,color=MygsColors.Muted)
 }
 
 /** Motion tokens (docs/design.md section 9): one easing, three durations. */
 object Motion {
- val Easing=CubicBezierEasing(0.22f,0.8f,0.24f,1f)
+ val Easing=MygsEasing
  const val MICRO=120
  const val PEER=220
  const val DRILL=260
@@ -144,7 +131,7 @@ fun Modifier.phoneFocus(onClick:(()->Unit)?=null,radius:Dp=Phone.ControlRadius,g
 val PhoneControls=ControlSizes(rowHeight=Phone.RowHeight,rowPadding=12.dp,rowGrow=0.02f,radius=Phone.ControlRadius,cardRadius=Phone.CardRadius,
  row=Phone.Row,section=Phone.ScreenTitle,infoTitle=Phone.ScreenTitle,infoText=Phone.Caption.copy(lineHeight=17.sp),caption=Phone.Caption,hint=Phone.Hint,
  sectionIcon=16.dp,choiceMax=150.dp,linkMax=180.dp,sliderWidth=120.dp,sliderValue=64.dp,switchWidth=36.dp,switchHeight=20.dp,knob=14.dp,
- menuItem=40.dp,logo=22.dp,homeItem=Phone.RowHeight,railItem=40.dp)
+ menuItem=40.dp,logo=22.dp)
 
 /** The shared setting controls with the phone's sizes and focus look; an open list closes with Back through [PhoneNav.menuClose]. */
 @Composable

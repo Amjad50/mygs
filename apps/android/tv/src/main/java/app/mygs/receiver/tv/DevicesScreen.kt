@@ -231,15 +231,12 @@ private fun EditPrompt(prompt:TvEdit,start:androidx.compose.ui.unit.Dp,close:()-
  var value by remember(prompt){mutableStateOf(prompt.initial)}
  Column(Modifier.fillMaxSize().padding(top=18.dp,start=start),verticalArrangement=Arrangement.spacedBy(12.dp)){
   Txt(prompt.title,Tv.PageTitle)
-  Keyboard(value,TEXT_KEYS,prompt.action,{value=it.take(40)},{
+  Keyboard(value,prompt.action,{value=it.take(40)},{
    val name=value.trim()
    if(name.isNotEmpty()){prompt.submit(name);close()}
   })
  }
 }
-
-/** This device's controllers on its own card. */
-internal fun controllersLine(count:Int)=when(count){0->"No controllers";1->"1 controller";else->"$count controllers"}
 
 /** What a member's page offers, in order: never Rename (a device renames only itself, on its own card). */
 internal fun memberActions(host:Boolean,online:Boolean,canWake:Boolean)=buildList{

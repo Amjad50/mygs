@@ -1,6 +1,6 @@
 package app.mygs.receiver
 
-/** The owner's stream choices. Null caps and bitrate mean automatic. */
+/** The owner's stream choices. Null caps and bitrate mean automatic. What MyGS decides for every stream is a default here; the request still names it, as every host reads it. */
 data class StreamPreferences(
  val codec:Codec=Codec.AUTO,
  val maxHeight:Int?=null,
@@ -20,20 +20,13 @@ data class StreamPreferences(
  val fecAdaptive:Boolean=false,
  /** "xor" keeps the XOR parity; null asks for Reed-Solomon where the host offers it. */
  val fecScheme:String?=null,
- val videoTransport:String?=null,
- val lossRecovery:String?=null,
- val lateWindowMs:Int?=null,
- val earlyLoss:Boolean?=null,
- /** streaming.audio_fec; null is On. */
- val audioFec:Boolean?=null,
- val frameCap:String?=null,
- val pacing:Boolean?=null,
- val gameMode:Boolean?=null,
- /** Ask for 0.1 Hz under a rate equal to the screen refresh; set only when the host takes fractional rates. */
- val driftGuard:Boolean=false,
- /** Ask for ten-bit SDR (needs a Main 10 or AV1 10-bit decoder) and for full-range SDR; the host answers only if it lists them. */
- val tenBitSdr:Boolean=false,
- val fullRange:Boolean=false,
+ val videoTransport:String="udp",
+ val lossRecovery:String="request",
+ val lateWindowMs:Int=80,
+ val earlyLoss:Boolean=true,
+ val audioFec:Boolean=true,
+ val frameCap:String="single",
+ val pacing:Boolean=true,
  /** streaming.chroma is 4:4:4: list the codecs whose decoder reports 4:4:4. */
  val chroma444:Boolean=false,
  /** streaming.audio; off asks a host that takes it for no sound. */
@@ -53,6 +46,24 @@ data class StreamPreferences(
   require(audioChannels in AudioStream.LAYOUTS){"Sound layout must be one of ${AudioStream.LAYOUTS}"}
   require(audioFrameMs==5||audioFrameMs==10){"Audio packet length must be 5 or 10 ms"}
  }
+ /** The fields of a `playing_display` that say how the stream is sent: a launch sends them with the screen, an attach to a running game alone. */
+ fun delivery():org.json.JSONObject=org.json.JSONObject()
+  .put("bitrate_kbps",bitrateKbps?:org.json.JSONObject.NULL)
+  .put("max_bitrate_mbps",maxBitrateMbps)
+  .put("audio_codec",audioCodec?:org.json.JSONObject.NULL)
+  .put("fec",fec?:org.json.JSONObject.NULL)
+  .put("fec_adaptive",fecAdaptive.takeIf{it})
+  .put("fec_scheme",fecScheme)
+  .put("video_transport",videoTransport)
+  .put("loss_recovery",lossRecovery)
+  .put("late_window_ms",lateWindowMs)
+  .put("early_loss",earlyLoss)
+  .put("audio_fec",audioFec)
+  .put("frame_cap",frameCap)
+  .put("pacing",pacing)
+  .put("audio",audio)
+  .put("audio_frame_ms",audioFrameMs)
+  .put("packet_size",packetSize)
  companion object {
   val HEIGHTS=listOf(480,540,720,1080,1440,2160)
   /** Any whole rate the native bridge takes: a typed or Display refresh rate need not be a listed one. */

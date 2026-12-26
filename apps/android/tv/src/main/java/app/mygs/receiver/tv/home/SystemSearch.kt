@@ -204,12 +204,12 @@ fun SystemSearch(app:TvApp){
      state=gamesRow,horizontalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
      contentPadding=androidx.compose.foundation.layout.PaddingValues(start=start,end=start,top=12.dp,bottom=16.dp)){
      items(found.games.size,key={found.games[it]}){i->val s=byKey.getValue(found.games[i])
-      Lifted{Named(s.title.name,app.ui.reduced,gamesRow,i){Washed(!s.game.installed,app.ui.reduced){
+      Lifted{Named(s.title.name,app.ui.reduced,gamesRow,i){p->Washed(!s.game.installed,app.ui.reduced,p){
        Tile(app,s,px,androidx.compose.ui.Modifier.width(COVER_W).then(if(i==0)androidx.compose.ui.Modifier.focusRequester(firstGame) else androidx.compose.ui.Modifier),onFocused={},kind=FocusLook.TILE){close();nav.pickGame(s.title.key)}}}}}
     }}
    }
    if(found.settings.isNotEmpty()){
-    ResultTitle("Settings",Glyph.SETTINGS)
+    RowTitle("Settings",Glyph.SETTINGS,androidx.compose.ui.Modifier.padding(start=Tv.ContentStart))
     found.settings.take(12).forEachIndexed{i,h->
      PanelRow("${h.title} · ${h.catLabel}",androidx.compose.ui.Modifier.padding(horizontal=start).widthIn(max=560.dp).then(if(i==0)androidx.compose.ui.Modifier.focusRequester(firstSetting).vertical({go(SearchStop.SETTINGS,-1)}){false} else androidx.compose.ui.Modifier),
       onClick={close();nav.home(Tab.SETTINGS);nav.settingsTarget=h.cat to h.key})
@@ -223,14 +223,7 @@ fun SystemSearch(app:TvApp){
 /** A result row under its title, styled and placed as Home's row titles: its glyph and name at the content start. */
 @androidx.compose.runtime.Composable
 private fun ResultSection(title:String,glyph:Glyph,row:@androidx.compose.runtime.Composable ()->Unit)=androidx.compose.foundation.layout.Column{
- ResultTitle(title,glyph);row()
-}
-
-@androidx.compose.runtime.Composable
-private fun ResultTitle(title:String,glyph:Glyph)=androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.padding(start=Tv.ContentStart),
- verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)){
- GlyphIcon(glyph,16.dp,Tv.Muted)
- Txt(title,Tv.ScreenTitle)
+ RowTitle(title,glyph,androidx.compose.ui.Modifier.padding(start=Tv.ContentStart));row()
 }
 
 /** Draws [content] above its row neighbours while it holds focus, so its lift and shadow are never under the next item. */
@@ -258,13 +251,13 @@ internal fun nameLeft(coverCentre:Int,width:Int,min:Int,max:Int):Int=(coverCentr
  * kept inside the [row] (item [index]) by its content start.
  */
 @androidx.compose.runtime.Composable
-private fun Named(name:String,reduced:Boolean,row:androidx.compose.foundation.lazy.LazyListState,index:Int,content:@androidx.compose.runtime.Composable ()->Unit){
+private fun Named(name:String,reduced:Boolean,row:androidx.compose.foundation.lazy.LazyListState,index:Int,content:@androidx.compose.runtime.Composable (focus:androidx.compose.animation.core.Animatable<Float,*>)->Unit){
  val p=rememberFocusProgress()
  val scope=androidx.compose.runtime.rememberCoroutineScope()
  androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
   .onFocusChanged{f->scope.launch{p.animateTo(if(f.hasFocus)1f else 0f,if(reduced||f.hasFocus)Motion.micro() else Motion.peer())}},
   horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally,verticalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp)){
-  content()
+  content(p)
   Txt(name,Tv.Row.copy(textAlign=androidx.compose.ui.text.style.TextAlign.Center),androidx.compose.ui.Modifier
    // Zero wide, so the slot is the cover's; placed (read in placement, so a scroll re-places it) centred and clamped.
    .layout{m,c->val t=m.measure(c.copy(minWidth=0,maxWidth=COVER_NAME_W.roundToPx()))
@@ -283,15 +276,12 @@ private const val COVER_WASH=0.22f
 
 /**
  * Over a focused cover when [on] (not installed, so greyed), a flat light wash, screened, scaled with the cover's
- * [FocusLook.TILE] lift and timed as [tvFocus] times it.
+ * [FocusLook.TILE] lift, on the name's [p].
  */
 @androidx.compose.runtime.Composable
-private fun Washed(on:Boolean,reduced:Boolean,content:@androidx.compose.runtime.Composable ()->Unit){
+private fun Washed(on:Boolean,reduced:Boolean,p:androidx.compose.animation.core.Animatable<Float,*>,content:@androidx.compose.runtime.Composable ()->Unit){
  if(!on)return content()
- val p=androidx.compose.runtime.remember{androidx.compose.animation.core.Animatable(0f)}
- val scope=androidx.compose.runtime.rememberCoroutineScope()
  androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier
-  .onFocusChanged{f->scope.launch{p.animateTo(if(f.hasFocus)1f else 0f,if(reduced||f.hasFocus)Motion.micro() else Motion.peer())}}
   .drawWithContent{
    drawContent()
    val v=p.value

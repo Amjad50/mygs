@@ -33,18 +33,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -53,35 +49,27 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.first
 import app.mygs.core.settings.*
 import app.mygs.ui.*
-import app.mygs.receiver.BuildConfig
 
 private val PANEL_WIDTH=400.dp
 
 /**
  * The panel that slides in from the right over a screen (desktop `ui/GamePanel.svelte`): a
  * floating sheet with a title and one list of rows. While it is open the screen behind is
- * dimmed, focus stays inside it and Back closes it first (an open choice list before that); closing puts focus back on the item
- * that opened it (an item registered with [remembered]). The screen
- * behind is frosted ([Frost]) as well as dimmed.
+ * softened ([HomeFrost]), focus stays inside it and Back closes it first (an open choice list before that); closing puts focus back on the item
+ * that opened it (an item registered with [remembered]).
  * Place it last in the screen's own Box, so it draws over the rest.
  */
 @Composable
-fun SidePanel(open:Boolean,title:String,onClose:()->Unit,deferWhenClosed:Boolean=false,content:@Composable ColumnScope.()->Unit){
- val progress=if(deferWhenClosed)panelProgress(open) else null
- if(progress!=null){
-  val sliding by remember(progress){derivedStateOf{progress.value>0f}}
-  if(!open&&!sliding)return
- }
+fun SidePanel(open:Boolean,title:String,onClose:()->Unit,content:@Composable ColumnScope.()->Unit){
+ val progress=panelProgress(open)
+ val sliding by remember(progress){derivedStateOf{progress.value>0f}}
+ if(!open&&!sliding)return
  val focus=remember{FocusRequester()}
  PanelSheet(open,PANEL_WIDTH,onClose,focus,progress=progress){
   val scroll=rememberScrollState();val scope=rememberCoroutineScope();val focusManager=LocalFocusManager.current
@@ -105,7 +93,7 @@ private fun panelProgress(open:Boolean)=animateFloatAsState(if(open)1f else 0f,
  if(LocalTvUi.current.reduced)Motion.micro() else Motion.drill(),label="panel")
 
 /**
- * The floating sheet a panel is drawn on, [width] wide at the right: it dims the screen, slides
+ * The floating sheet a panel is drawn on, [width] wide at the right: it softens the Shelf, slides
  * in, keeps focus inside while open and answers Back with [back] (which closes it, or steps back inside first). Focus goes to [focus] when it
  * opens and whenever it is lost inside (a focused row that leaves), or to [rows] when [focus]
  * cannot take it.
@@ -119,29 +107,12 @@ fun PanelSheet(open:Boolean,width:Dp,back:()->Unit,focus:FocusRequester,rows:Foc
  val slide=progress?:panelProgress(open)
  val leaving by remember(slide){derivedStateOf{slide.value>0f}}
  var held by remember{mutableStateOf(false)}
- // One blurred copy of the screen, taken as the sheet starts to open, fades in with the slide.
+ // The Shelf softens around the sheet as it slides.
  val shelfMenu=LocalShelfGameMenu.current
- val frost=if(shelfMenu==null)LocalFrost.current else null
- val shown=open||leaving
- if(shelfMenu!=null&&shown){
-  val sheet=remember{arrayOfNulls<ShelfGameMenu.OpenSheet>(1)}
-  DisposableEffect(shelfMenu){
-   val active=shelfMenu.show{slide.value}
-   sheet[0]=active
-   onDispose{active.verify("closed");active.close();sheet[0]=null}
-  }
-  if(BuildConfig.DEBUG)LaunchedEffect(shelfMenu,open){
-   if(open){
-    snapshotFlow{slide.value}.first{it==1f}
-    sheet[0]?.verify?.invoke("opened")
-   }
-  }
+ if(open||leaving)DisposableEffect(shelfMenu){
+  val close=shelfMenu.show{slide.value}
+  onDispose{close()}
  }
- var frosted by remember{mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)}
- LaunchedEffect(open){if(open&&frost!=null){frosted=null;frosted=frost.snapshot()}}
- // Released once the slide-out ends: about 0.5 MB a panel otherwise kept for the screen's life.
- LaunchedEffect(leaving){if(!leaving)frosted=null}
- val window=remember{FrostSpot()}
  DisposableEffect(open){
   if(!open)return@DisposableEffect onDispose{}
   // Closed while its list was open, the list's close puts this hook back: then it passes Back on.
@@ -160,20 +131,10 @@ fun PanelSheet(open:Boolean,width:Dp,back:()->Unit,focus:FocusRequester,rows:Foc
   kotlinx.coroutines.delay(30)
  }}
  if(!open&&!leaving)return
- // The dimming reaches past this box (the screen's margins and the tab bar): nothing above clips it.
  // A slide comes from the side the language reads towards.
  val side=if(androidx.compose.ui.platform.LocalLayoutDirection.current==androidx.compose.ui.unit.LayoutDirection.Rtl)-1f else 1f
  // A pointer over the sheet's backdrop cannot drag or click the Shelf beneath it.
- val backdrop=if(shelfMenu!=null)Modifier.pointerInput(Unit){detectTapGestures{}} else Modifier
-  .onGloballyPositioned{c->val p=c.positionInWindow();val r=c.findRootCoordinates().size;window.x=p.x;window.y=p.y;window.w=r.width;window.h=r.height}
-  .drawBehind{
-   val f=frosted
-   if(f!=null&&window.w>0)drawImage(f,srcOffset=androidx.compose.ui.unit.IntOffset.Zero,srcSize=androidx.compose.ui.unit.IntSize(f.width,f.height),
-    dstOffset=androidx.compose.ui.unit.IntOffset(-window.x.toInt(),-window.y.toInt()),dstSize=androidx.compose.ui.unit.IntSize(window.w,window.h),
-    alpha=slide.value,filterQuality=androidx.compose.ui.graphics.FilterQuality.Low)
-   drawRect(Tv.Background.copy(alpha=(if(frost!=null)FROST_DIM else 0.66f)*slide.value),Offset(-size.width,-size.height),Size(size.width*3,size.height*3))
-  }
- Box(Modifier.fillMaxSize().then(backdrop)){
+ Box(Modifier.fillMaxSize().pointerInput(Unit){detectTapGestures{}}){
   Column(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight().padding(bottom=Tv.SafeY)
    .graphicsLayer{if(ui.reduced)alpha=slide.value else translationX=side*(1f-slide.value)*(size.width+Tv.SafeX.toPx())}
    .clip(RoundedCornerShape(Tv.CardRadius)).background(Tv.Surface).border(1.dp,Tv.Foreground.copy(alpha=PANEL_EDGE),RoundedCornerShape(Tv.CardRadius))
@@ -190,8 +151,6 @@ fun PanelSheet(open:Boolean,width:Dp,back:()->Unit,focus:FocusRequester,rows:Foc
  }
 }
 
-/** Where the sheet's box sits in the window, for drawing the frosted screen behind it: not state, read in draw only. */
-private class FrostSpot{var x=0f;var y=0f;var w=0;var h=0}
 /** The hairline around a side panel: [Tv.Foreground] this faint. */
 internal const val PANEL_EDGE=0.12f
 

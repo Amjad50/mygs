@@ -42,7 +42,6 @@ import app.mygs.ui.LogosAround
 private val TILE_WIDTH=106.dp
 
 /** The Library's games in their order, as the screen shows them now. */
-internal fun libraryGames(model:LibraryModel)=libraryShown(model).map{it.game}
 internal fun libraryShown(model:LibraryModel)=
  shelf(model.titles,libraryFilters.inEffect(model.titles){model.host(it)!=null},{!model.offline(it)},model::jobs,{model.host(it)?.name},model.playFirst,model::online)
 private fun wakeHost(model:LibraryModel)=libraryFilters.host.takeIf{model.offline(it)&&model.canWake(it)}
@@ -193,9 +192,6 @@ private fun CoverPriority(app:TvApp,games:List<Game>,views:List<HostView>,px:Int
  }
 }
 
-/** How much a focused cover grows. */
-internal const val TILE_GROW=0.16f
-
 /** One game's cover on the Shelf; A runs [onClick]. */
 @Composable
 internal fun Tile(app:TvApp,s:Shown,px:Int,modifier:Modifier,onFocused:()->Unit,look:Boolean=true,kind:FocusLook=FocusLook.AUTO,holdLook:(()->Boolean)?=null,onClick:()->Unit){
@@ -205,7 +201,7 @@ internal fun Tile(app:TvApp,s:Shown,px:Int,modifier:Modifier,onFocused:()->Unit,
  var focused by remember{mutableStateOf(false)}
  // A game playing on any device of the group breathes a green ring, outside the cached layer so only the ring redraws.
  val playing=s.game.isPlaying
- Box(modifier.aspectRatio(2f/3f).onFocusChanged{focused=it.isFocused}.tvFocus(onClick,radius=ArtCorner,onFocused=onFocused,grow=TILE_GROW,look=look,kind=kind,holdLook=holdLook)
+ Box(modifier.aspectRatio(2f/3f).onFocusChanged{focused=it.isFocused}.tvFocus(onClick,radius=ArtCorner,onFocused=onFocused,look=look,kind=kind,holdLook=holdLook)
   .then(if(playing)Modifier.playingRing(ArtCorner,app.ui.reduced) else Modifier)
   .graphicsLayer{compositingStrategy=if(focused||holdLook?.invoke()==true)CompositingStrategy.Auto else CompositingStrategy.Offscreen}
   .clip(ArtShape).background(Tv.Surface)){

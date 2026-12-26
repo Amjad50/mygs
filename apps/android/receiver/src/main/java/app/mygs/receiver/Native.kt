@@ -1,7 +1,6 @@
 package app.mygs.receiver
 object Native {
  init { System.loadLibrary("mygs_android") }
- @JvmStatic external fun feature(address:String,certificate:ByteArray,request:String):ByteArray
  @JvmStatic external fun featureOpen(pool:Long):Long
  @JvmStatic external fun featureCall(handle:Long,address:String,certificate:ByteArray,request:String):ByteArray
  @JvmStatic external fun featureClose(handle:Long)

@@ -182,7 +182,6 @@ open class StreamPlayer(
    // A callback queued before this session was stopped must not act on a newer one.
    override fun onControl(generation:Long,json:String)=sessionControl(generation,json)
    override fun onFeedback(generation:Long,json:String){if(generation==this@StreamPlayer.generation)feedback(json)}
-   override fun onError(generation:Long,message:String)=onError(generation,message,null)
    override fun onError(generation:Long,message:String,reason:String?)=sessionError(generation,message,reason)
   }
   val created=runCatching{MygsReceiverSession(host.address,host.certificate,listener,{ui.post(it)},latencyProfile=latency,matrixDiagnostics=matrixDiagnostics)}

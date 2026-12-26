@@ -8,9 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -26,11 +24,11 @@ import app.mygs.ui.askTitle
 import app.mygs.core.library.GameJob
 
 /** Where a notification's one action goes (stage 2 design). */
-enum class NoticeAction(val label:String){OPEN_APP("Open"),DEVICES("Review"),DOWNLOADS("Open"),
+enum class NoticeAction{OPEN_APP,DEVICES,DOWNLOADS,
  /** A game ignores its pad: the host tries the next controller type (`POST .../<id>/try`). */
- TRY("Try"),
+ TRY,
  /** A newer version of this app: it starts, and Downloads shows how far it is. */
- UPDATE("Update")}
+ UPDATE}
 
 /**
  * One item under the bell: a paired host's MyGS notification ([hostId], [hostItem]) or another app's Android
@@ -152,7 +150,7 @@ object TvNotices {
  /** The one notice of a newer version of this app; null takes it away. */
  fun update(version:String?){
   items.value=items.value.filter{it.action!=NoticeAction.UPDATE}+
-   listOfNotNull(version?.let{Notice("tv:update:$it","MyGS",updateTitle(it),NoticeAction.UPDATE.label,System.currentTimeMillis(),false,NoticeAction.UPDATE)})
+   listOfNotNull(version?.let{Notice("tv:update:$it","MyGS",updateTitle(it),"Update",System.currentTimeMillis(),false,NoticeAction.UPDATE)})
  }
 }
 

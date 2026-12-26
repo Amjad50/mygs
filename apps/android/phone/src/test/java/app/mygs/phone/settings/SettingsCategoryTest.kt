@@ -2,7 +2,7 @@ package app.mygs.phone.settings
 
 import app.mygs.core.panel.parsePage
 import app.mygs.core.settings.ClientSettings
-import app.mygs.phone.game.FakePrefs
+import app.mygs.core.settings.FakePrefs
 import app.mygs.core.settings.RowSpec
 import app.mygs.core.settings.bundledPage
 import app.mygs.core.settings.describedGroups
