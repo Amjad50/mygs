@@ -112,12 +112,9 @@ pub(super) fn close(app: &mut App) -> bool {
         return false;
     }
     app.typing = None;
-    app.route.modal.clear();
+    crate::views::leave_window(app);
     app.settings_page.dialog_busy = false;
     app.settings_page.checking_host = false;
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
     app.settings_page
         .pages
         .secrets

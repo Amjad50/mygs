@@ -200,10 +200,7 @@ pub fn settle(app: &mut App) -> Task<Message> {
             app.accounts.typed = accounts::Typed::default();
             app.accounts.qr = None;
             if app.route.modal == SIGN_IN {
-                app.route.modal.clear();
-                if let Some(key) = app.route.focus_before.take() {
-                    app.focus.focus(key);
-                }
+                crate::views::leave_window(app);
             }
         }
         return Task::none();
@@ -249,10 +246,7 @@ fn cancel(app: &mut App) -> Task<Message> {
     app.accounts.typed = accounts::Typed::default();
     app.accounts.qr = None;
     let requests = app.accounts.stores.cancel_sign_in();
-    app.route.modal.clear();
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
+    crate::views::leave_window(app);
     run(requests)
 }
 

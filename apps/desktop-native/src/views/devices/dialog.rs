@@ -265,10 +265,7 @@ pub(super) fn close(app: &mut App) {
     if app.devices.dialog.take().is_none() {
         return;
     }
-    app.route.modal.clear();
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
+    crate::views::leave_window(app);
 }
 
 /// A refusal shown in the open dialog, with focus where it opened; false when no dialog shows
@@ -397,10 +394,7 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
         let action = devices::device_actions(&device)
             .get(i.parse::<usize>().ok()?)?
             .id;
-        app.route.modal.clear();
-        if let Some(key) = app.route.focus_before.take() {
-            app.focus.focus(key);
-        }
+        crate::views::leave_window(app);
         return Some(act(app, &device, action));
     }
     let d = app.devices.dialog.as_ref()?;

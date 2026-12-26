@@ -236,11 +236,8 @@ fn open_modal(app: &mut App, name: &str, focus: &str) {
 }
 
 fn close_modal(app: &mut App) {
-    app.route.modal.clear();
+    crate::views::leave_window(app);
     app.route.busy = false;
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
 }
 
 /// The sign-in dialog of `store` (Connect).

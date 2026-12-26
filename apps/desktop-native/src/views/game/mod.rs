@@ -431,10 +431,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
             }
         }
         None if ours => {
-            app.route.modal.clear();
-            if let Some(key) = app.route.focus_before.take() {
-                app.focus.focus(key);
-            }
+            crate::views::leave_window(app);
         }
         _ => {}
     }
