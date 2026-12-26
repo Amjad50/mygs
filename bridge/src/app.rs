@@ -155,13 +155,6 @@ fn epic_activation(url: &str) -> bool {
             (4..=16).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric())
         })
 }
-/// Resolve the executable to start the app with later. An AppImage is started from its own
-/// file, which an update replaces; its wrapper is only this build's copy. Else prefer the wrapper
-/// the installer exports via `MYGS_LAUNCHER_WRAPPER` (so the autostart inherits
-/// the wrapper environment: MYGS_CLIENT_BINARY,
-/// TMPDIR). Only accept it when it is an absolute path
-/// to a regular file this user owns and that is executable; otherwise fall back
-/// to the current executable.
 /// This program's path for starting another copy of it. After an update replaced the
 /// binary on disk, Linux reports the running one as `<path> (deleted)`; the file now at
 /// `<path>` is the installed one, so that is started instead.
@@ -177,6 +170,13 @@ fn live_exe(exe: PathBuf) -> PathBuf {
         _ => exe,
     }
 }
+/// Resolve the executable to start the app with later. An AppImage is started from its own
+/// file, which an update replaces; its wrapper is only this build's copy. Else prefer the wrapper
+/// the installer exports via `MYGS_LAUNCHER_WRAPPER` (so the autostart inherits
+/// the wrapper environment: MYGS_CLIENT_BINARY,
+/// TMPDIR). Only accept it when it is an absolute path
+/// to a regular file this user owns and that is executable; otherwise fall back
+/// to the current executable.
 pub fn launcher_exec() -> Result<PathBuf, String> {
     use std::os::unix::fs::MetadataExt;
     use std::os::unix::fs::PermissionsExt;
@@ -198,10 +198,23 @@ pub fn launcher_exec() -> Result<PathBuf, String> {
     own_exe().map_err(|e| e.to_string())
 }
 
+/// The process leads its own session, so this one's session and signals never reach it.
+pub(crate) fn own_session(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Start `exe args` in its own session. The process can outlive the launcher.
 /// Drain stderr with the shared bounded logger while the parent is alive.
 pub fn spawn_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
-    use std::os::unix::process::CommandExt;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -217,15 +230,7 @@ pub fn spawn_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
     for (name, _) in crate::webview_gpu::not_for_children() {
         command.env_remove(name);
     }
-    // SAFETY: setsid is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    own_session(&mut command);
     let child = {
         let _entered = runtime.enter();
         tokio::process::Command::from(command).spawn()

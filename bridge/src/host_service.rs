@@ -322,7 +322,6 @@ async fn replaced_host_stopped(systemd: &Systemd) -> bool {
 }
 
 async fn spawn_detached(launch: Launch) -> Result<HostOwner> {
-    use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(&launch.host);
     // Before `launch.env`, which keeps the host's own PRIME variable.
     for (name, _) in crate::webview_gpu::not_for_children() {
@@ -342,16 +341,7 @@ async fn spawn_detached(launch: Launch) -> Result<HostOwner> {
         .stdin(Stdio::null())
         .stdout(log_out.map_or_else(Stdio::null, Stdio::from))
         .stderr(log.map_or_else(Stdio::null, Stdio::from));
-    // SAFETY: setsid is async-signal-safe. The host leads its own session so the
-    // window's session and signals never reach it.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    crate::app::own_session(&mut command);
     let mut child = command.spawn()?;
     let pid = child.id();
     let exited = Arc::new(AtomicBool::new(false));

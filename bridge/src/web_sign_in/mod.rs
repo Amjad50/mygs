@@ -67,24 +67,26 @@ pub struct Page {
     pub popup_domains: Vec<String>,
 }
 
+/// An address a step names: HTTPS without credentials or fragment.
+fn https(address: &serde_json::Value) -> Result<Url> {
+    let url = Url::parse(address.as_str().unwrap_or_default()).context(Failure::InvalidPage)?;
+    ensure!(
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none(),
+        Failure::InvalidPage
+    );
+    Ok(url)
+}
+
 impl Page {
     /// The page of a `web_page` step, checked: HTTPS addresses only, the finish address
     /// without credentials, query or fragment.
     pub fn from_step(step: &serde_json::Value) -> Result<Self> {
         ensure!(step["step"] == "web_page", Failure::MissingPage);
-        let https = |text: &str| -> Result<Url> {
-            let url = Url::parse(text).context(Failure::InvalidPage)?;
-            ensure!(
-                url.scheme() == "https"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.fragment().is_none(),
-                Failure::InvalidPage
-            );
-            Ok(url)
-        };
-        let url = https(step["url"].as_str().unwrap_or_default())?;
-        let finish = https(step["finish_prefix"].as_str().unwrap_or_default())?;
+        let url = https(&step["url"])?;
+        let finish = https(&step["finish_prefix"])?;
         ensure!(finish.query().is_none(), Failure::InvalidPage);
         let navigation = &step["navigation"];
         let list = |key: &str| -> Vec<String> {
@@ -122,6 +124,13 @@ struct Inner {
     history: VecDeque<Snapshot>,
     running: Option<Running>,
     closed: bool,
+}
+impl Inner {
+    fn cancel_running(&mut self) -> Option<Running> {
+        let running = self.running.take()?;
+        update(self, &running.id, "cancelled", None);
+        Some(running)
+    }
 }
 struct Running {
     id: String,
@@ -527,14 +536,7 @@ impl Manager {
         self.status(id)
     }
     async fn stop_running(&self) {
-        let running = {
-            let mut inner = self.inner.lock().unwrap();
-            let running = inner.running.take();
-            if let Some(running) = &running {
-                update(&mut inner, &running.id, "cancelled", None);
-            }
-            running
-        };
+        let running = self.inner.lock().unwrap().cancel_running();
         if let Some(running) = running {
             running.cancel.notify_one();
             let _ = running.task.await;
@@ -551,11 +553,7 @@ impl Manager {
         let running = {
             let mut inner = self.inner.lock().unwrap();
             inner.closed = true;
-            let running = inner.running.take();
-            if let Some(running) = &running {
-                update(&mut inner, &running.id, "cancelled", None);
-            }
-            running
+            inner.cancel_running()
         };
         if let Some(running) = running {
             running.task.abort();

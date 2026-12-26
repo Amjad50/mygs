@@ -54,19 +54,8 @@ pub struct Target {
 impl Target {
     pub fn from_step(step: &Value) -> Result<Self> {
         ensure!(step["step"] == "browser_capture", Failure::MissingPage);
-        let https = |text: &str| -> Result<Url> {
-            let url = Url::parse(text).context(Failure::InvalidPage)?;
-            ensure!(
-                url.scheme() == "https"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.fragment().is_none(),
-                Failure::InvalidPage
-            );
-            Ok(url)
-        };
-        let url = https(step["url"].as_str().unwrap_or_default())?;
-        let finish = https(step["finish_prefix"].as_str().unwrap_or_default())?;
+        let url = super::https(&step["url"])?;
+        let finish = super::https(&step["finish_prefix"])?;
         let field = step["field"]
             .as_str()
             .filter(|f| !f.is_empty() && f.len() <= 64)
