@@ -154,6 +154,18 @@ impl std::fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// Error a `Fetch` returns when asking again would get the same answer.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the server refused the download")
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// Error a `Fetch` returns on HTTP 403 or 429: stop asking until `until` (Unix seconds), when
 /// the server said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -458,6 +470,18 @@ impl Curl {
     }
 }
 
+/// Whether curl's end is an answer that trying again does not change: an HTTP 4xx other than
+/// "try later" (408, 429), or a file larger than it may be (63).
+fn refused(status: Option<i32>, stderr: &str) -> bool {
+    let http = || {
+        let (_, code) = stderr.split_once("returned error: ")?;
+        code.get(..3)?.parse::<u16>().ok()
+    };
+    status == Some(63)
+        || status == Some(22)
+            && http().is_some_and(|code| (400..500).contains(&code) && ![408, 429].contains(&code))
+}
+
 impl Fetch for Curl {
     fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
         let headers = tempfile::NamedTempFile::new()?;
@@ -536,6 +560,8 @@ impl Fetch for Curl {
         // starts over.
         if status.code() == Some(33) || stderr.contains("returned error: 416") {
             fs::remove_file(dest)?;
+        } else if refused(status.code(), &stderr) {
+            return Err(Refused.into());
         }
         ensure!(status.success(), "download failed: {}", stderr.trim());
         let size = fs::metadata(dest)?.len();
@@ -2698,6 +2724,19 @@ mod tests {
         assert!(run());
         assert_eq!(fs::read(&dest).unwrap(), BODY);
         assert_eq!(serving.join().unwrap(), [None, Some(4)]);
+    }
+
+    #[test]
+    fn only_an_answer_that_stays_the_same_ends_a_download() {
+        let http = |code: u16| {
+            let text = format!("curl: (22) The requested URL returned error: {code}");
+            refused(Some(22), &text)
+        };
+        assert!([400, 401, 403, 407, 410, 451].into_iter().all(http));
+        assert!(![408, 429, 500, 502, 503].into_iter().any(http));
+        assert!(refused(Some(63), "curl: (63) Maximum file size exceeded"));
+        assert!(!refused(Some(6), "curl: (6) Could not resolve host"));
+        assert!(!refused(None, ""));
     }
 
     #[test]

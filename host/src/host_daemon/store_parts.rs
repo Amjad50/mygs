@@ -19,8 +19,12 @@ use tokio::sync::watch;
 
 /// How often a waiting job looks for its component.
 const LOOK: Duration = Duration::from_millis(500);
-/// How long a plan waits; whoever asked has a limit of 30 s.
-const PLAN_WAIT: Duration = Duration::from_secs(20);
+/// How long a plan waits; the app's own requests have a limit of 30 s.
+pub(super) const PLAN_WAIT: Duration = Duration::from_secs(20);
+/// The same for a paired device, whose limit covers connecting and planning too.
+pub(super) const PAIRED_PLAN_WAIT: Duration = Duration::from_secs(8);
+const _: () =
+    assert!(PAIRED_PLAN_WAIT.as_secs() * 2 < mss_transport::feature::FEATURE_TIMEOUT.as_secs());
 /// How often the host looks whether Valve's files are missing.
 const SETUP_LOOK: Duration = Duration::from_secs(60);
 /// How long a set-up of them that failed rests.
@@ -72,6 +76,7 @@ pub(super) async fn plan_again(
     added: Option<Added>,
     store: &str,
     error: &anyhow::Error,
+    limit: Duration,
 ) -> Result<bool> {
     let unmet = error.downcast_ref::<StoreError>().is_some_and(|error| {
         [codes::ENVIRONMENT_REQUIRED, codes::STORE_SUPPORT_REQUIRED].contains(&error.code.as_str())
@@ -79,16 +84,42 @@ pub(super) async fn plan_again(
     let Some(added) = added.filter(|added| unmet && added.has_parts(store)) else {
         return Ok(false);
     };
-    let until = Instant::now() + PLAN_WAIT;
+    let until = Instant::now() + limit;
     if wait(&Arc::new(added), store, false, || Instant::now() >= until).await? {
         return Ok(true);
     }
-    Err(StoreError::new(
+    Err(still_downloading().into())
+}
+
+/// How long a launch waits for the store's program. The app fetches it as a set-up step before
+/// it starts a game; this is for a start from another device.
+const PLAY_WAIT: Duration = Duration::from_secs(60);
+
+/// Before a launch that runs the store's own program: downloads it when it is not there, with
+/// or without an account.
+pub(crate) async fn before_launch(stores: Option<Arc<StoreRegistry>>, store: &str) -> Result<()> {
+    let Some(added) = stores
+        .filter(|stores| stores.part_missing(store))
+        .and_then(|stores| {
+            let jobs = stores.jobs()?;
+            Added::in_registry(stores, jobs)
+        })
+    else {
+        return Ok(());
+    };
+    let until = Instant::now() + PLAY_WAIT;
+    if wait(&Arc::new(added), store, false, || Instant::now() >= until).await? {
+        return Ok(());
+    }
+    Err(still_downloading().into())
+}
+
+fn still_downloading() -> StoreError {
+    StoreError::new(
         ErrorCategory::Conflict,
         codes::STORE_SUPPORT_REQUIRED,
         "This store's support is still downloading. Try again in a moment",
     )
-    .into())
 }
 
 /// A store's worker, which waits for the store's component before it runs a job.
@@ -141,6 +172,27 @@ impl Worker for AfterPart {
             progress.send_modify(|now| now.step = None);
             inner.start(&record, progress, stop).await
         })
+    }
+}
+
+/// At host start: the package update to the first version without the stores' programs took them
+/// from the host that still ran, which failed what it had queued. Those jobs go on here, and
+/// wait for the component like any other.
+pub(super) fn go_on_after_update(stores: &StoreRegistry, jobs: &Registry) {
+    for id in stores.all_ids() {
+        let store = id.as_str();
+        if stores
+            .policy(store)
+            .is_ok_and(|policy| !policy.content.is_empty())
+        {
+            jobs.requeue_failed_if(store, |job| {
+                needs_part(job.kind)
+                    && job
+                        .status
+                        .trim_end_matches('.')
+                        .ends_with(" Reinstall MyGS")
+            });
+        }
     }
 }
 

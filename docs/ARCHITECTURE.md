@@ -163,20 +163,21 @@ can have several: the first in the list is what its sign-in needs, the others ar
   arrives while the host runs is used without a restart.
 - **Download:** each component is one `tool_install` job beside the download slots, and a second request joins it. After
   a break or a host restart it goes on from the bytes on disk; while the network is away the queue tries again, at most
-  15 s apart for someone who waits. The whole file is checked at the end. A missing file, a second wrong checksum and a
+  15 s apart for someone who waits. The whole file is checked at the end. A missing or refused file, a second wrong checksum and a
   full disk, which is checked before the first byte, end the job. `setup.step` and `stores.available` give `done_bytes`,
-  `total_bytes`, `progress` and a `step` of `waiting`, `downloading`, `retrying` (with `retry_at`) or `unpacking`, counted
+  `total_bytes`, `progress` and a `step` of `waiting`, `downloading`, `retrying` (with `retry_at`), `paused` or `unpacking`, counted
   over the components that are waited for. A `setup.step` that ends on a full disk names `bytes_needed` in its `choice`.
 - **Who waits:** a store refuses only the sign-in step that needs its first component, with `store-support-required`; the
   same step can be sent again once it is there. The Steam notice is shown from the host's copy until the helper is there,
   and the yes goes to the helper, which alone writes `consent.json`, before the first attempt. A job that brings or checks
   game files waits for the first component before its worker starts, also after a restart, and a plan that needs it waits
-  up to 20 s (`host_daemon/store_parts.rs`).
+  up to 20 s, 8 s for a paired device, whose own limit is 20 s. An installed Epic game needs Legendary to start: Play
+  has a set-up step for it, and a start from another device waits up to a minute (`host_daemon/store_parts.rs`).
 - **When:** a store without an account downloads nothing by itself. The press on a store starts its sign-in and this
   download together, at
   once, also while a game runs; tools that MyGS fetches by itself, such as Proton, wait until it is there. Signing in
   or out never stops it. In the background, and only while no game runs or streams, the host fetches the sign-in
-  component of a store with an account, and any other component that was here before or whose store already has its own files for playing here
+  component of a store with an account (Epic's also for its installed games, which can play offline), and any other component that was here before or whose store already has its own files for playing here
   (`HostPolicy::plays_here`). An accepted game download fetches all components of its store. Where Steam's are all there
   and Valve's files are not, the host queues their set-up itself, unless the owner cancelled it and only while no game runs. After an update is installed, the host that still runs fetches what
   the new list changes (`stores.update-components`); the update never waits for it.

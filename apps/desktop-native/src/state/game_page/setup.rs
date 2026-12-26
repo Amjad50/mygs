@@ -17,6 +17,8 @@ pub struct Setup {
     pub steps: Vec<Value>,
     pub index: usize,
     pub progress: Option<f64>,
+    /// Why the step's download does not go on now.
+    pub held: Option<&'static str>,
     pub error: Option<String>,
     pub generation: u64,
     job: Option<String>,
@@ -31,6 +33,14 @@ pub fn line(step: &Value) -> String {
             crate::state::game_panel::format_bytes(size).replace(".0 ", " ")
         ),
         None => label.into(),
+    }
+}
+/// Why a store's support does not load now, by the `step` of its download.
+pub fn held(step: &Value) -> Option<&'static str> {
+    match step.as_str()? {
+        "retrying" => Some(tr("No connection")),
+        "paused" => Some(tr("Paused")),
+        _ => None,
     }
 }
 impl Setup {
@@ -72,6 +82,7 @@ impl Setup {
         self.job = None;
         self.index = 0;
         self.progress = None;
+        self.held = None;
     }
     pub fn current(&self) -> Option<&Value> {
         self.steps.get(self.index)
@@ -80,6 +91,7 @@ impl Setup {
         self.index += 1;
         self.job = None;
         self.progress = None;
+        self.held = None;
     }
     pub fn payload(&self) -> Option<Value> {
         let step = self.current()?;
@@ -106,6 +118,7 @@ impl Setup {
         if let Some(id) = reply["job"].as_str() {
             self.job = Some(id.into())
         }
+        self.held = held(&reply["step"]);
         self.progress = reply["progress"].as_f64();
     }
 }
@@ -158,6 +171,14 @@ mod tests {
         s.polled(&json!({"progress":0.8}));
         assert_eq!(s.payload().unwrap()["job"], "j");
         assert_eq!(s.progress, Some(0.8));
+        for (step, why) in [
+            ("retrying", Some("No connection")),
+            ("paused", Some("Paused")),
+            ("downloading", None),
+        ] {
+            s.polled(&json!({"step": step, "progress": 0.8}));
+            assert_eq!(s.held, why);
+        }
         s.polled(&json!({"done":true}));
         assert_eq!(s.index, 1);
         assert_eq!(s.payload(), None);

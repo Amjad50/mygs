@@ -625,6 +625,7 @@ pub(crate) async fn dispatch<H: StoreHost>(host: &Arc<H>, op: &str, p: &Value) -
                 &id,
                 request,
                 Some(host.library_inputs()),
+                super::store_parts::PLAN_WAIT,
             )
             .await?;
             Ok(json!({
@@ -753,7 +754,7 @@ pub(super) async fn prepare_folder(
 /// update or a repair that found broken files.
 /// Paired installs resolve their listed location before admission to return a location error.
 ///
-/// A plan that needs the store's component waits for its download; a game's download brings
+/// A plan that needs the store's component waits up to `part_wait` for its download; a game's download brings
 /// what playing it needs.
 pub(crate) async fn queue(
     jobs: &Arc<Registry>,
@@ -761,6 +762,7 @@ pub(crate) async fn queue(
     store: &str,
     request: InstallRequest,
     owner_locations: Option<&LibraryInputs>,
+    part_wait: std::time::Duration,
 ) -> Result<JobRecord> {
     use super::store_content::Added;
     let added = || Added::in_registry(stores.clone(), jobs.clone());
@@ -774,7 +776,7 @@ pub(crate) async fn queue(
     )
     .await;
     if let Err(error) = &queued
-        && super::store_parts::plan_again(added(), store, error).await?
+        && super::store_parts::plan_again(added(), store, error, part_wait).await?
     {
         queued = plan(jobs, stores.clone(), store, request, owner_locations).await;
     }
@@ -2566,6 +2568,7 @@ pub(super) mod tests {
             &notices,
             lookup,
             |_| false,
+            |_| false,
             &JobEvent::NeedsOwner(verify.clone()),
         );
         assert!(!notices.list()[0].resolved);
@@ -2586,6 +2589,7 @@ pub(super) mod tests {
             &notices,
             lookup,
             |_| false,
+            |_| false,
             &JobEvent::Changed(ended.clone()),
         );
         assert_eq!(jobs.len(), if found_by == kind { 1 } else { 2 });
@@ -2605,7 +2609,7 @@ pub(super) mod tests {
         assert_eq!(new.kind, kind);
         assert_eq!(new.phase, JobPhase::Queued);
         while let Ok(event) = events.try_recv() {
-            on_job_event(&notices, lookup, |_| false, &event);
+            on_job_event(&notices, lookup, |_| false, |_| false, &event);
         }
         assert!(notices.list()[0].resolved);
     }

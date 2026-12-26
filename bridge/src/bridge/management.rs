@@ -117,7 +117,7 @@ fn restart_block(status: &Value, jobs: &Value) -> Option<&'static str> {
     }
     let mut jobs = jobs["jobs"].as_array().into_iter().flatten();
     // A store's support that comes by itself goes on after the restart from where it was.
-    let own = |job: &Value| job["kind"] == "tool_install" && job["payload"]["reason"] == "update";
+    let own = |job: &Value| job["kind"] == "tool_install" && job["payload"]["why"] == "update";
     if jobs.any(|job| job["phase"]["state"] == "running" && !own(job)) {
         return Some("update-downloads-run");
     }
@@ -138,7 +138,7 @@ fn a_restart_waits_for_games_and_running_downloads() {
     let mut own = jobs("running");
     own["jobs"][0]["kind"] = json!("tool_install");
     assert_eq!(restart_block(&idle, &own), running);
-    own["jobs"][0]["payload"] = json!({"reason": "update"});
+    own["jobs"][0]["payload"] = json!({"why": "update"});
     assert_eq!(
         restart_block(&idle, &own),
         None,

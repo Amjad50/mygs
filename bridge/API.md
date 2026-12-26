@@ -39,10 +39,11 @@ the same family.
 | configuration.import | {id,path} | validates the owner-only snapshot, then `page.set` per page section holding its keys; keys not on the page are skipped |
 | discovery | {} | discovery array |
 | receiver.start (removed) | | when `myclient` exits with 78 (the host refused this device as `removed` or `not-member`) the error starts with `device-revoked:` and the app clears its group |
+| backend.renew | {} | {ok:true}; the app calls it once before `bootstrap`: a running host that an update replaced is stopped and the new one started when nothing runs or downloads, else `app.update-status` says `restart`. Starts no host where none runs |
 | backend.start / backend.stop | {} / {afterGame?:boolean} | {ok:true,stop_after_game?}; only stop owned backend, Start cancels a pending stop |
 | app.update-check | {channel} | {version,page,inPlace} for a newer release, else {}. `inPlace`: the release has a file for the way this MyGS was installed |
 | app.update-install | {version} | {ok:true} once it is installed or ready for the restart. Errors are codes (`update-download-failed`, `update-damaged`, `update-save-failed`, `update-not-allowed`, `update-no-permission`, `update-install-failed`, `update-failed`) |
-| app.update-status | {} | {step:"download",percent?} or {step:"install"} while an install runs, else null |
+| app.update-status | {} | {step:"download",percent?} or {step:"install"} while an install runs; {step:"restart"} when a new version is in place and `app.update-restart` finishes it, also after a package manager installed it while a game or download ran; else null |
 | app.update-restart | {} | {ok:true}; quits MyGS with its tray and host and starts the new version. Refused with `update-game-runs`, `update-downloads-run`, `management-active` or `update-restart-failed` |
 | shutdown | {} | {ok:true}; terminate owned receiver/backend with acknowledged exit |
 
@@ -90,17 +91,18 @@ it got. Every reply counts only what this step waits for:
 | --- | --- |
 | done | true: everything is there, and no other field is sent |
 | job | the job to pass in the next call |
-| step | `waiting` (starts in a moment), `downloading`, `retrying` (the network is away) or `unpacking` (every byte is here; checking and unpacking have no count) |
+| step | `waiting` (starts in a moment), `downloading`, `retrying` (the network is away), `paused` (someone paused it: the job and its bytes stay, and it goes on when it is resumed or when the step is called without a `job`) or `unpacking` (every byte is here; checking and unpacking have no count) |
 | progress | 0 to 1 over all bytes; null while unpacking |
 | done_bytes, total_bytes | the bytes on disk and the bytes in all, also right after a restart |
 | retry_at | only with `retrying`: when the host tries again, in Unix seconds, at most 15 s ahead |
 
-A step that is not `done` always goes on by itself. When it cannot, the call fails with a
+A step that is not `done` goes on by itself, unless it is `paused`. When it cannot, the call fails with a
 code: `store-support-failed` (the file is missing or came wrong twice), `storage-full` (checked
 before the first byte; `choice` is {choice:`free_space`,bytes_needed}) or `client-required`
-(someone paused or cancelled it). While a step is polled the host posts no notice about its
-job. With `kind` `support` (Steam only) the same fields come first for Steam's programs, then
-{done,job,progress} of Valve's own files.
+(someone cancelled it). While a step is polled the host posts no notice about its
+job. `kind` `support` is the step of a game's set-up before Play. For Steam the same fields come
+first for its programs, then {done,job,progress} of Valve's own files; for Epic Games it is
+Legendary, needed by an installed game also when nobody is signed in.
 
 A sign-in step that needs a component which is not there fails with `store-support-required` and
 changes nothing: run `setup.step` with `reason` `sign-in` and send the same step again. Steam

@@ -856,7 +856,12 @@ pub struct LaunchCheck {
 /// The inputs of an early check, taken under the library lock and checked without it.
 pub(crate) enum CheckTarget {
     Unknown,
-    Plain(Box<Entry>),
+    /// `support`: the id and name of its store, whose program the launch runs and which is
+    /// not downloaded yet.
+    Plain {
+        entry: Box<Entry>,
+        support: Option<(String, String)>,
+    },
     Steam {
         entry: Box<Entry>,
         steam: Box<mygs_store_steam::steam::SteamGame>,
@@ -904,7 +909,19 @@ impl HostLibrary {
                 steam: Box::new(steam.clone()),
                 root: self.inputs.steam_root(),
             },
-            _ => CheckTarget::Plain(Box::new(entry)),
+            _ => {
+                let stores = self.store_registry.as_ref();
+                let support = stores.and_then(|stores| {
+                    let id = stores.by_library_source(&entry.game.source)?;
+                    let missing = stores.part_missing(id.as_str());
+                    let name = stores.declared(id.as_str()).ok()?.0.name;
+                    missing.then(|| (id.to_string(), name))
+                });
+                CheckTarget::Plain {
+                    entry: Box::new(entry),
+                    support,
+                }
+            }
         }
     }
 }
@@ -967,7 +984,7 @@ pub(crate) fn check(target: CheckTarget) -> LaunchCheck {
                 ..LaunchCheck::default()
             };
         }
-        CheckTarget::Plain(entry)
+        CheckTarget::Plain { entry, .. }
         | CheckTarget::Steam { entry, .. }
         | CheckTarget::Store { entry, .. } => entry,
     };
@@ -1008,11 +1025,19 @@ pub(crate) fn check(target: CheckTarget) -> LaunchCheck {
     }
     let CheckTarget::Steam { entry, steam, root } = &target else {
         return if entry.game.launch_ready {
-            LaunchCheck {
+            let mut check = LaunchCheck {
                 route: Some("local"),
                 plan: Some(crate::launch_progress::Plan::Plain),
                 ..LaunchCheck::default()
+            };
+            if let CheckTarget::Plain {
+                support: Some((store, name)),
+                ..
+            } = &target
+            {
+                check.setup = super::setup_plan::plan(store, name, &check, true);
             }
+            check
         } else {
             LaunchCheck {
                 blockers: vec!["not_ready".into()],
@@ -1483,6 +1508,12 @@ impl LaunchTarget {
                 // Legendary only supplies JSON. MyGS starts the runner itself so its
                 // guardian owns the game process and cleans up the complete session. The
                 // host's own service resolves it, so no second service touches its jobs.
+                let stores = match library {
+                    Some(library) => library.0.lock().await.store_registry.clone(),
+                    None => None,
+                };
+                crate::host_daemon::store_parts::before_launch(stores, crate::resolver::EPIC_STORE)
+                    .await?;
                 let service = crate::host_daemon::stores::epic_service(&root)?;
                 let recipe = service
                     .launch_recipe_for(

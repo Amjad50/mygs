@@ -111,9 +111,19 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 
 static STEP: Mutex<Value> = Mutex::new(Value::Null);
 
-/// `{step: "download", percent?}`, `{step: "install"}`, or null while nothing is installed.
+/// `{step: "download", percent?}`, `{step: "install"}`, `{step: "restart"}` when a new version is
+/// in place and MyGS must restart to use it, or null.
 pub fn status() -> Value {
-    lock(&STEP).clone()
+    let step = lock(&STEP).clone();
+    if step.is_null() && lock(&READY).is_some() {
+        return json!({"step": "restart"});
+    }
+    step
+}
+
+/// A package manager installed a version whose host could not take over yet.
+pub(crate) fn restart_waits() {
+    lock(&READY).get_or_insert(None);
 }
 
 /// What `restart` still has to do: set once an install went well. A tar's unpacked download goes

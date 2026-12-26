@@ -340,7 +340,15 @@ impl App {
 
     /// Reads what the app needs before anything else.
     pub(crate) fn start() -> Task<Message> {
-        Task::perform(bridge::call("bootstrap", json!({})), Message::Bootstrapped)
+        let start = async {
+            // After an update by the system the host of the version before can still run.
+            if let Err(error) = bridge::call("backend.renew", json!({})).await {
+                let cause = error["message"].as_str().unwrap_or("unknown");
+                mygs_library::log::line("native", &format!("host not renewed: {cause}"));
+            }
+            bridge::call("bootstrap", json!({})).await
+        };
+        Task::perform(start, Message::Bootstrapped)
     }
 
     pub fn reduced_motion(&self) -> bool {
@@ -1130,6 +1138,7 @@ impl App {
                     game_view::boot(self),
                     downloads_view::read(self),
                     accounts::boot(self),
+                    update_view::waits(),
                     start,
                 ]);
             }

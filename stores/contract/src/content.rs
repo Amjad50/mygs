@@ -153,6 +153,18 @@ pub fn own_program(var: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute() && path.is_file())
 }
 
+/// Where `file` of `store` will be: in its first component. None where none is listed for this
+/// machine.
+pub fn expected(data_home: &Path, store: &str, file: &str) -> Option<PathBuf> {
+    let first = components(store).into_iter().next()?;
+    Some(
+        content_root(data_home)
+            .join(store)
+            .join(first.folder())
+            .join(file),
+    )
+}
+
 /// Where the program `file` of `store` is now: the own build of `var`, else the one in the
 /// store's components, else the first of `beside` that is there. Ask again for each start: a
 /// component can arrive while the host runs.

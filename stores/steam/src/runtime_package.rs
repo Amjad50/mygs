@@ -62,22 +62,39 @@ pub(super) fn runtime_root(data_home: &Path) -> Result<PathBuf> {
     .unwrap_or_else(|| mygs_library::layout::data(data_home).join("steam/runtime")))
 }
 
+/// The core's program: the `component`, else the one `beside` the host. An own build of Steam's
+/// support brings its core along, so there the one beside wins over a component that an earlier
+/// release left.
+fn core_program(own_support: bool, beside: PathBuf, component: Option<PathBuf>) -> PathBuf {
+    if own_support && beside.is_file() {
+        beside
+    } else {
+        component.unwrap_or(beside)
+    }
+}
+
 pub(super) fn config_from_environment() -> Result<RuntimeConfig> {
+    use mygs_store_contract::content;
     let dirs = mygs_library::home::get();
     let home = dirs.home()?;
     let data = dirs.data()?;
     let managed = mygs_library::layout::data(data).join("steam");
+    let binary = match content::own_program("MYGS_STEAM_RUNTIME_BINARY") {
+        Some(own) => own,
+        None => core_program(
+            content::own_program("MYGS_STEAM_HELPER_BINARY").is_some(),
+            discover_binary(&std::env::current_exe()?, home),
+            content::program(
+                "MYGS_STEAM_RUNTIME_BINARY",
+                data,
+                "steam",
+                "steam-runtime/mygs-steam-runtime",
+                &[],
+            ),
+        ),
+    };
     Ok(RuntimeConfig {
-        binary: match mygs_store_contract::content::program(
-            "MYGS_STEAM_RUNTIME_BINARY",
-            data,
-            "steam",
-            "steam-runtime/mygs-steam-runtime",
-            &[],
-        ) {
-            Some(binary) => binary,
-            None => discover_binary(&std::env::current_exe()?, home),
-        },
+        binary,
         root: runtime_root(data)?,
         home: override_path(
             std::env::var_os("MYGS_STEAM_RUNTIME_HOME"),
@@ -282,6 +299,19 @@ pub async fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_own_build_uses_the_core_it_brought() {
+        let dir = tempfile::tempdir().unwrap();
+        let beside = dir.path().join("beside");
+        let component = Some(dir.path().join("component"));
+        let program = |own| core_program(own, beside.clone(), component.clone());
+        assert_eq!(Some(program(true)), component, "it brought none");
+        std::fs::write(&beside, "").unwrap();
+        assert_eq!(program(true), beside);
+        assert_eq!(Some(program(false)), component);
+        assert_eq!(core_program(false, beside.clone(), None), beside);
+    }
 
     #[test]
     fn steam_client_versions_come_from_the_probe_record_and_older_markers_have_none() {

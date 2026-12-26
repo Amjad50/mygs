@@ -269,14 +269,12 @@ impl EpicService {
             .and_then(|executable| Some(executable.parent()?.join("legendary")))
             .into_iter()
             .collect();
+        // While its component is on its way the place it goes to stands for it, so no other
+        // Legendary of this machine ever works on MyGS's session.
         let bundled = move || {
-            mygs_store_contract::content::program(
-                "MYGS_LEGENDARY_BINARY",
-                &data,
-                "epic",
-                "legendary",
-                &beside,
-            )
+            use mygs_store_contract::content;
+            content::program("MYGS_LEGENDARY_BINARY", &data, "epic", "legendary", &beside)
+                .or_else(|| content::expected(&data, "epic", "legendary"))
         };
         Ok(Self::configured(
             root,
@@ -781,6 +779,28 @@ fn validate_settings(settings: &RuntimeSettings) -> Result<()> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    /// While MyGS's own Legendary is on its way, one from an old setting is not used for it.
+    #[test]
+    fn another_legendary_never_stands_in_for_the_component() {
+        if mygs_store_contract::content::components("epic").is_empty() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("epic");
+        private_dir(&root).unwrap();
+        let old = dir.path().join("legendary");
+        fs::write(&old, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+        let config = EpicConfig {
+            legendary_executable: Some(old.clone()),
+            ..EpicConfig::default()
+        };
+        write_json(&root.join("config.json"), &config).unwrap();
+        let service = EpicService::for_root(root.clone()).unwrap();
+        assert_eq!(service.helper().unwrap_err().to_string(), MISSING_HELPER);
+        assert_eq!(service.config().unwrap().legendary_executable, None);
+    }
 
     #[tokio::test]
     async fn launch_never_initializes_jobs_or_scheduler_even_when_state_is_unreadable() {

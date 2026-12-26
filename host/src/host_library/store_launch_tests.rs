@@ -277,8 +277,33 @@ async fn a_built_in_store_that_declares_launch_is_ready_in_the_library() {
     assert_eq!(beta.readiness_reason, STORE_LAUNCH_UNAVAILABLE);
     assert!(matches!(
         f.library.check_target(&id("beta")),
-        CheckTarget::Plain(_)
+        CheckTarget::Plain { support: None, .. }
     ));
+}
+
+/// A game the host starts with its store's program (Epic): Play offers to fetch it first, with
+/// nothing in the way of a start afterwards.
+#[tokio::test]
+async fn a_missing_store_program_is_a_set_up_step() {
+    use crate::host_library::setup_plan::StepKind;
+    let f = library(Options::default()).await;
+    let target = |support| CheckTarget::Plain {
+        entry: Box::new(entry(&f.library, "beta")),
+        support,
+    };
+    assert_eq!(check(target(None)).setup, None);
+    let checked = check(target(Some(("epic".into(), "Epic Games".into()))));
+    assert_eq!(checked.route, Some("local"));
+    let plan = checked.setup.unwrap();
+    assert!(plan.actionable);
+    let [step] = &plan.steps[..] else {
+        panic!("{plan:?}")
+    };
+    assert_eq!(
+        (step.kind, step.store.as_str()),
+        (StepKind::Support, "epic")
+    );
+    assert_eq!(step.label, "Set up Epic Games support");
 }
 
 #[tokio::test]
