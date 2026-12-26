@@ -383,6 +383,8 @@ class LibraryModel(
 
  /** Last successful Downloads snapshots, separate from the covers' jobs in HostView. */
  val downloadJobs=mutableStateMapOf<String,List<GameJob>>()
+ /** What Downloads lists of [view]'s host: until its first answer, what the library read. */
+ fun listedJobs(view:HostView)=downloadJobs[view.host.id]?:view.jobs
 
  /** Blocking feature calls. The Downloads screen runs them through submit. */
  fun jobList(hostId:String):List<GameJob>? {
@@ -395,14 +397,15 @@ class LibraryModel(
   }.getOrNull()
  }
 
- fun cancelJob(hostId:String,job:GameJob):Boolean=controlJob(hostId,job,"cancel")
- fun pauseJob(hostId:String,job:GameJob):Boolean=controlJob(hostId,job,"pause")
- fun resumeJob(hostId:String,job:GameJob):Boolean=controlJob(hostId,job,"resume")
-
- private fun controlJob(hostId:String,job:GameJob,action:String):Boolean {
-  if(frozen)return false
-  val request=downloadsJobRequest(job,action)?:return false
-  return feature(hostId,request.method,request.path,request.body)?.status==200
+ /**
+  * Pauses, resumes or cancels [job] ([action]): whether its host took it, and then the host's list as it is now. A screen
+  * shows that list before it frees the button, which would else offer the same action until the next read. Blocking.
+  */
+ fun controlJob(hostId:String,job:GameJob,action:String):Pair<Boolean,List<GameJob>?> {
+  if(frozen)return false to null
+  val request=downloadsJobRequest(job,action)?:return false to null
+  val ok=feature(hostId,request.method,request.path,request.body)?.status==200
+  return ok to if(ok)jobList(hostId) else null
  }
 
  /** A pinned, authenticated feature client for [hostId]; created once and reused while the library runs.

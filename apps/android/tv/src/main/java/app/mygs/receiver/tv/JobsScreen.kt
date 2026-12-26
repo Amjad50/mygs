@@ -80,7 +80,7 @@ fun JobsScreen(app: TvApp) {
     val elsewhere = remember(libraries) { libraries.associate { (id, _) -> id to libraries.filter { it.first != id }.flatMap { it.second } } }
 
     val visible = views.filter { it.status != HostStatus.REMOVED }
-    val rows = jobRows(visible.map { it.host.id to model.downloadJobs[it.host.id].orEmpty() })
+    val rows = jobRows(visible.map { it.host.id to model.listedJobs(it) })
     val update = app.updates?.row()
     if (rows.isEmpty()) {
         Column(Modifier.fillMaxSize()) {
@@ -135,14 +135,9 @@ fun JobsScreen(app: TvApp) {
                 busy[jobKey] = button.action
                 scope.launch {
                     try {
-                        val ok = model.onJobsWorker {
-                            when (button.action) {
-                                "pause" -> model.pauseJob(hostId, row.job)
-                                "resume" -> model.resumeJob(hostId, row.job)
-                                else -> model.cancelJob(hostId, row.job)
-                            }
-                        }
-                        if (ok != true) app.ui.cue(Cue.ERROR)
+                        val (ok, jobs) = model.onJobsWorker { model.controlJob(hostId, row.job, button.action) } ?: (false to null)
+                        // Shown at once, not at the next read.
+                        if (!ok) app.ui.cue(Cue.ERROR) else if (jobs != null && model.host(hostId) != null) model.downloadJobs[hostId] = jobs
                     } finally {
                         busy.remove(jobKey)
                     }

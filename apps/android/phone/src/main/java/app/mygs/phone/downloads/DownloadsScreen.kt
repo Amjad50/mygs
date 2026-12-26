@@ -108,8 +108,7 @@ fun DownloadsScreen(app:PhoneApp){
   }
  }}
  val views=model.views.filter{it.status!=HostStatus.REMOVED}
- // Until the first answer, what the library read.
- val rows=jobRows(views.map{it.host.id to (model.downloadJobs[it.host.id]?:it.jobs)})
+ val rows=jobRows(views.map{it.host.id to model.listedJobs(it)})
  val first=remember{FocusRequester()}
  EntryFocus(first,late=rows.isEmpty())
  val edge=if(LocalUpright.current)4.dp else 12.dp
@@ -130,9 +129,8 @@ fun DownloadsScreen(app:PhoneApp){
   if(busy[key]==true)return
   busy[key]=true
   model.submit{
-   val ok=when(action){"pause"->model.pauseJob(row.hostId,row.job);"resume"->model.resumeJob(row.hostId,row.job);else->model.cancelJob(row.hostId,row.job)}
    // Shown at once, not at the next read.
-   val jobs=if(ok)model.jobList(row.hostId) else null
+   val (ok,jobs)=model.controlJob(row.hostId,row.job,action)
    app.post{busy-=key;if(!ok)app.cue(Cue.ERROR) else if(jobs!=null)model.downloadJobs[row.hostId]=jobs}
   }
  }

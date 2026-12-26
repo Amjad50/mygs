@@ -14,7 +14,7 @@ fun mainAction(game:Game,online:Boolean):MainAction = when {
  game.running->MainAction.RESUME
  game.ready&&online->MainAction.PLAY
  // A game waiting for an input or its setup is set up on its host: there is nothing to download.
- !game.installed&&!game.needsSetup&&online&&game.sourceId.isNotEmpty()->MainAction.INSTALL
+ !game.needsSetup&&game.downloadable{online}->MainAction.INSTALL
  else->MainAction.BACK
 }
 

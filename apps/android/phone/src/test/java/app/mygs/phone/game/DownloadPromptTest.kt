@@ -67,6 +67,8 @@ class DownloadPromptTest {
   val targets = downloadTargets(null, listOf(local)) { true }.targets
   assertEquals(MainAction.BACK, phoneMainAction(local, true, targets))
   assertEquals(MainAction.INSTALL, phoneMainAction(epic, true, downloadTargets(null, listOf(epic)) { true }.targets))
+  // Left out of the targets by a failed import.
+  assertEquals(MainAction.BACK, phoneMainAction(epic, true, emptyList()))
   assertEquals(MainAction.PLAY, phoneMainAction(local.copy(installed = true, ready = true), true, targets))
   prompt.ask(emptyList())
   assertFalse(prompt.open)

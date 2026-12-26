@@ -459,4 +459,24 @@ class LibraryPollTest {
    assertTrue(waitFor(2500){model.titles.single().name=="New"})
   }finally{model.close()}
  }
+
+ @Test fun a_taken_action_brings_the_list_after_it_and_downloads_starts_with_the_librarys_jobs(){
+  val a=host(1);val asked=java.util.concurrent.CopyOnWriteArrayList<String>();var status=200
+  val (model,_)=model(a){_,request->
+   val path=JSONObject(request).getString("path").also(asked::add)
+   if(path=="/mygs/v1/jobs")reply(request,200,DOWNLOAD.replace("running","paused_by_user")) else reply(request,status,"{}")
+  }
+  try{
+   val job=parseJobs(DOWNLOAD).single()
+   val (ok,jobs)=model.controlJob(a.id,job,"pause")
+   assertTrue(ok);assertEquals(listOf("/mygs/v1/jobs/pause","/mygs/v1/jobs"),asked)
+   assertEquals("no Pause to press again",listOf("resume","cancel"),jobActions(jobs!!.single()))
+   asked.clear();status=409
+   assertEquals("refused: nothing new to show",false to null,model.controlJob(a.id,job,"pause"));assertEquals(1,asked.size)
+   // Until Downloads' own first answer, what the library read.
+   val view=HostView(a,jobs=listOf(job))
+   assertEquals(listOf(job),model.listedJobs(view))
+   model.downloadJobs[a.id]=emptyList();assertEquals(emptyList<GameJob>(),model.listedJobs(view))
+  }finally{model.close()}
+ }
 }
