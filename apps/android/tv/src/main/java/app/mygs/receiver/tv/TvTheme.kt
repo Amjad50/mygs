@@ -27,6 +27,10 @@ object Tv:MygsType(){
  val Warn=MygsColors.Warn
  val OnAccent=MygsColors.OnAccent
  val Favorite=MygsColors.Favorite
+ /** Device and controller cards: a little rounder than [CardRadius], as the app and input tiles ([TILE_SHARE]). */
+ val TileRadius=12.dp
+ /** The corner of app and input tiles as a share of their short side: rounder than the game covers beside them. */
+ const val TILE_SHARE=0.11f
  /** Screen edges: modern TVs do not overscan, so a small margin is enough. */
  val SafeX=24.dp
  val SafeY=20.dp
