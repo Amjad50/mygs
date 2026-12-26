@@ -233,24 +233,38 @@ impl GamePage {
                     Err(error) => self.notify(sentence(&error), true),
                 }
             }
-            (Then::Asked(key), Ok(_)) => {
+            (Then::Asked(key), Ok(queued)) => {
                 let Some(asked) = self.asked.get_mut(&key) else {
                     return Vec::new();
                 };
+                if asked.cancelled {
+                    let mut cancel = json!({"id": queued["id"], "keepData": false});
+                    if let Some(host) = asked.payload.get("hostId") {
+                        cancel["hostId"] = host.clone();
+                    }
+                    self.asked.remove(&key);
+                    return vec![request(Then::Ignore, "jobs.cancel", cancel)];
+                }
                 asked.queued = true;
                 let (title, job) = (asked.shown.title.clone(), asked.job.clone());
                 let then = Then::Queued(title.unwrap_or_default(), job);
                 return self.reply(then, Ok(Value::Null));
             }
             // The store's support is still loading on the host, which has waited a while for it:
-            // no failure, so it is asked again until it takes the job.
+            // no failure, so it is asked again (`ask_again`) until it takes the job.
             (Then::Asked(key), Err(error)) if error["code"] == "store-support-required" => {
-                let asked = self.asked.get(&key);
-                return asked.map(|a| a.request(key.clone())).into_iter().collect();
+                self.asked
+                    .retain(|of, asked| *of != key || !asked.cancelled);
+                return Vec::new();
             }
             (Then::Asked(key), Err(error)) => {
-                self.asked.remove(&key);
-                self.notify(sentence(&error), true);
+                if self
+                    .asked
+                    .remove(&key)
+                    .is_some_and(|asked| !asked.cancelled)
+                {
+                    self.notify(sentence(&error), true);
+                }
             }
             (Then::Queued(title, job), Ok(_)) => {
                 let words = match job.as_str() {

@@ -50,7 +50,7 @@ pub(crate) fn cover_status(j: &jobs::Job) -> (String, Option<u32>, bool) {
 /// unfinished one first, else the newest.
 pub(crate) fn job_for<'a>(app: &'a App, g: &Game) -> Option<&'a jobs::Job> {
     if !app.library.downloading.contains(&g.key()) {
-        return app.game.asked.get(&g.key()).map(|asked| &asked.shown);
+        return app.game.asked_for(&g.key());
     }
     app.downloads
         .local

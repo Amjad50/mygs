@@ -76,6 +76,14 @@ pub const SCENES: &[Scene] = &[
         r.focus("game:download");
         r.pad("confirm");
     }),
+    Scene("game/download-asked-waits", "as", |r| {
+        page(r, title(3));
+        r.focus("game:download");
+        r.pad("confirm");
+        let store = |id| json!({"id": id, "content": "downloading", "step": "retrying"});
+        let stores = ["steam", "epic", "gog", "amazon"].map(store).to_vec();
+        r.app.game.support_is(&stores);
+    }),
     Scene("game/download-asked-cover", "", |r| {
         page(r, title(3));
         r.focus("game:download");

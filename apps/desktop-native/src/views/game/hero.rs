@@ -73,7 +73,7 @@ pub(crate) fn hero_button<'a>(app: &'a App, hero: &Hero, palette: Palette) -> El
         Hero::Download { enabled } => large(
             tr("Download").into(),
             Some(
-                if current(app).is_some_and(|g| app.game.asked.contains_key(&g.key())) {
+                if current(app).is_some_and(|g| app.game.asked_for(&g.key()).is_some()) {
                     "loader-circle"
                 } else {
                     "download"

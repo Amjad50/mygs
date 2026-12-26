@@ -456,12 +456,12 @@ impl Curl {
     }
 
     /// The arguments that go on after the bytes `dest` holds. A connection that brings nothing
-    /// for half a minute ends, so the next try can go on.
+    /// for ten seconds ends, so the next try can go on.
     fn resume_command(url: &str, dest: &Path, limit: u64) -> Command {
         let mut command = Self::command(limit, "14400", url_forge(url));
         command
             .args(["--continue-at", "-", "--connect-timeout", "15"])
-            .args(["--speed-limit", "1", "--speed-time", "30"])
+            .args(["--speed-limit", "1", "--speed-time", "10"])
             .arg("-o")
             .arg(dest)
             .arg("--")

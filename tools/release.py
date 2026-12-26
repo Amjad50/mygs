@@ -36,8 +36,7 @@ SIGN_IN = 'apps/sign-in/Cargo.toml'
 
 
 # Whole-program optimisation for the programs of a release; an ordinary build stays quick.
-SMALL_PROGRAMS = {'CARGO_PROFILE_RELEASE_LTO': 'fat', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '1',
-                  'CARGO_PROFILE_RELEASE_STRIP': 'symbols'}
+SMALL_PROGRAMS = {'CARGO_PROFILE_RELEASE_LTO': 'fat', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '1'}
 APPIMAGE_RUNTIME = ('https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64',
                     '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d')
 TOOLS_IMAGE = 'mygs-release-tools:fedora45'
@@ -204,6 +203,8 @@ def build(root, android_rustup=None):
     for manifest in (NATIVE, SIGN_IN):
         run(['cargo', 'build', '--release', '--locked', '--manifest-path', manifest,
              '--target-dir', str(release_dir(root).parent)], root, small)
+    for tool, folder in components.TOOLS.items():
+        components.package_tool.prepare(tool, root / 'local/desktop-resources' / folder)
     android = android_env(env, android_rustup) if android_rustup else dict(env)
     android_notices(root)
     with tempfile.TemporaryDirectory(prefix='.signing-') as folder:
@@ -216,6 +217,17 @@ def collect_cargo_notices(manifest, output):
     metadata = subprocess.run(['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', str(manifest)],
                               check=True, capture_output=True, text=True).stdout
     collect_notices.collect(json.loads(metadata), output)
+
+
+def strip_programs(tree, symbols):
+    """Take the function names out of the programs and keep them in `symbols`, to read a crash report with."""
+    symbols.mkdir(parents=True)
+    for path in (tree / 'mygs', tree / 'mygs-sign-in', *(tree / 'libexec' / name for name in HOST_PROGRAMS)):
+        kept = symbols / f'{path.name}.debug'
+        run(['objcopy', '--only-keep-debug', path, kept], tree)
+        run(['strip', path], tree)
+        run(['objcopy', f'--add-gnu-debuglink={kept}', path], tree)
+        path.chmod(0o755)
 
 
 def pack_notices(folder, output):
@@ -294,6 +306,10 @@ def stage(root, output, build, gamescope_runtime=None, notices=True):
     shutil.copy2(root / 'LICENSE', licenses / 'MyGS-MIT.txt')
     shutil.copy2(root / 'LICENSES.md', licenses / 'LICENSES.md')
     if notices:
+        # MyGS downloads these programs itself, so their licence and where their source is travel with it.
+        for tool, folder in components.TOOLS.items():
+            for source, name in (('LICENSE', f'{tool}.LICENSE'), ('provenance.json', f'{tool}.provenance.json')):
+                shutil.copy2(root / 'local/desktop-resources' / folder / source, licenses / name)
         with tempfile.TemporaryDirectory() as folder:
             for part, manifest in (('host', 'Cargo.toml'), ('desktop', NATIVE), ('sign-in', SIGN_IN)):
                 collect_cargo_notices(root / manifest, Path(folder) / part)
@@ -584,8 +600,10 @@ def main():
     if args.publish and build_name.endswith('-dirty'):
         parser.error('Commit the tree before publishing: the release must match a commit')
     dist = args.output or ROOT / f'local/dist/release-{version}'
-    if dist.exists():
-        parser.error(f'{dist} already exists')
+    symbols = dist.with_name(f'{dist.name}-symbols')
+    for folder in (dist, symbols):
+        if folder.exists():
+            parser.error(f'{folder} already exists')
     # Check the Gamescope runtime before the long build, with the path stage() will pick.
     runtime = streaming_bundle.discover_runtime(release_dir(ROOT) / 'myhost', args.gamescope_runtime)
     if runtime is not None:
@@ -613,6 +631,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix='.stage-', dir=dist) as work:
             tree = stage(ROOT, Path(work) / 'mygs', build_name, args.gamescope_runtime)
+            strip_programs(tree, symbols)
             build_rpm(tree, version, dist)
             build_deb(tree, version, dist)
             build_arch(tree, version, dist)
@@ -625,6 +644,7 @@ def main():
     except BaseException:
         # A half-written release folder would block the next run.
         shutil.rmtree(dist, ignore_errors=True)
+        shutil.rmtree(symbols, ignore_errors=True)
         raise
     print(f'Release files for {build_name} in {dist}')
     if args.publish:

@@ -104,11 +104,13 @@ def problems(components, resources=None):
 def build(output, components):
     """Write every part of `components` into output/<name>-<version>/ and return the entries as built."""
     os.environ.update(neutral_paths(ROOT))
-    package_steam.prepare(RESOURCES / 'steam')
-    package_steam_core.prepare(RESOURCES / 'steam-runtime')
     built = []
     for entry in components:
         name, version = entry['name'], entry['version']
+        if entry.get('sha256') and published(entry):
+            # Built again its bytes would differ, and nobody could download them under this version.
+            built.append(entry)
+            continue
         folder = output / f'{name}-{version}'
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
@@ -116,6 +118,7 @@ def build(output, components):
         entry = {key: entry[key] for key in ('store', 'name', 'version', 'arch')} | {'url': address(name, version)}
         if name in ARCHIVES:
             _, resources, inside, source = ARCHIVES[name]
+            (package_steam if name == 'steam-helper' else package_steam_core).prepare(RESOURCES / resources)
             only = package_steam.PACKAGE_FILES if name == 'steam-helper' else None
             # Before packing: a check of the packed file would find nothing.
             refuse_home_paths(p for p in (RESOURCES / resources).rglob('*') if p.is_file() and (not only or p.name in only))
