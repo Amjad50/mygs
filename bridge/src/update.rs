@@ -11,6 +11,7 @@ use std::process::Command;
 
 mod install;
 use install::Kind;
+pub(crate) use install::restart_waits;
 pub use install::{fetch_components, install, restart, status};
 
 const RELEASES: &str = "https://files.mygamestation.app/updates/releases.json";

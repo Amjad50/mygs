@@ -218,8 +218,15 @@ impl Stores {
             platform: None,
             source: None,
         };
-        match super::store_ops::queue(&self.registry, self.store_registry()?, store, request, None)
-            .await
+        match super::store_ops::queue(
+            &self.registry,
+            self.store_registry()?,
+            store,
+            request,
+            None,
+            super::store_parts::PLAN_WAIT,
+        )
+        .await
         {
             Ok(record) => {
                 super::update_play::queue_first(&self.registry, &record.id)?;
@@ -454,6 +461,7 @@ pub async fn start(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
                 &stores.registry,
                 &super::store_ops::HostStores(shared.clone()),
             );
+            super::store_parts::go_on_after_update(&registry, &stores.registry);
             // The catalogue lists the games of every store without an older cache of its own.
             let catalogue = registry.clone();
             shared

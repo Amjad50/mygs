@@ -48,7 +48,11 @@ async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Valu
     mygs_store_contract::StoreId::new(store.as_str()).map_err(anyhow::Error::from)?;
     let job = text("job").map(str::to_owned);
     match text("kind") {
-        Some("add_store") => {
+        // Any other store's support is its components (Epic's Legendary).
+        Some(kind)
+            if kind == "add_store"
+                || kind == "support" && store != crate::resolver::STEAM_STORE =>
+        {
             let added = Added::of(shared)?;
             let reason = reason(request);
             let reply =
@@ -59,7 +63,7 @@ async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Valu
             Ok(reply)
         }
         // Steam's support is its standalone core, set up by `steam.runtime.*`.
-        Some("support") if store == crate::resolver::STEAM_STORE => {
+        Some("support") => {
             // The core comes with Steam's components, so those are first.
             let added = Added::of(shared)?;
             let own = job.as_deref().is_some_and(|job| job.starts_with(CORE_JOB));

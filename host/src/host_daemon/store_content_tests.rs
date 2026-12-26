@@ -24,6 +24,23 @@ fn with(
     Added::new(Arc::new(stores), jobs, dir)
 }
 
+/// GOG alone over `dir`, with `policy`.
+fn gog_with(dir: &Path, policy: super::super::store_registry::HostPolicy) -> Added {
+    let store = mygs_store_gog::GogStore::new(
+        mygs_store_gog::GogConfig {
+            data_dir: dir.join("data/gog"),
+            gogdl: dir.join("none"),
+        },
+        Arc::new(super::super::store_registry::tests::Untouched),
+        Arc::new(super::super::store_registry::tests::Untouched),
+    );
+    let stores = StoreRegistry::new();
+    stores.register_store(Box::new(store), policy);
+    let clock = Arc::new(SystemClock);
+    let jobs = Registry::open(dir.join("jobs"), Default::default(), clock).unwrap();
+    Added::new(Arc::new(stores), Arc::new(jobs), dir)
+}
+
 fn stored(added: &Added) -> Value {
     serde_json::from_slice(&std::fs::read(&added.state).unwrap()).unwrap()
 }
@@ -493,7 +510,7 @@ async fn a_step_that_is_not_done_always_goes_on() {
     assert_eq!(code(ask(Some(&job)).unwrap_err()), codes::STORAGE_FULL);
     assert_eq!(added.bytes_needed("gog", Reason::SignIn).unwrap(), 8);
     assert!(server.from().is_empty(), "nothing was fetched");
-    // The owner's own pause in Downloads ends the step too.
+    // The owner's own pause in Downloads keeps the step and its job; a new press goes on.
     register_workers_with(
         &added,
         Arc::new(Server {
@@ -504,7 +521,129 @@ async fn a_step_that_is_not_done_always_goes_on() {
     );
     let job = ask(None).unwrap()["job"].as_str().unwrap().to_owned();
     added.jobs.pause(&job).await.unwrap();
-    assert_eq!(code(ask(Some(&job)).unwrap_err()), codes::CLIENT_REQUIRED);
+    let paused = ask(Some(&job)).unwrap();
+    assert_eq!(
+        (&paused["step"], &paused["job"]),
+        (&json!("paused"), &json!(job))
+    );
+    assert_eq!(paused["done"], false);
+    assert_eq!(ask(None).unwrap()["job"], json!(job));
+    until("it goes on", || {
+        ask(Some(&job)).unwrap()["step"] == "downloading"
+    })
+    .await;
+    added.jobs.cancel(&job, true).await.unwrap();
+}
+
+/// A server that refuses the file ends the job, unlike one that cannot be reached. A job that
+/// only waits to try again holds nothing up once nobody asks for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_download_ends_and_a_waiting_one_holds_nothing_up() {
+    struct Refuses;
+    impl Fetch for Refuses {
+        fn bytes(&self, _: &str, _: u64) -> Result<Vec<u8>> {
+            unreachable!()
+        }
+        fn file(&self, _: &str, _: &Path, _: u64) -> Result<()> {
+            Err(Refused.into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let component = tool("gog", "gogdl", "2", b"tool");
+    let list = |id: &str| match id {
+        "gog" => vec![component.clone()],
+        _ => vec![],
+    };
+    let added = with(dir.path(), Arc::new(SystemClock), &list);
+    let phase = || jobs_of(&added, "gog").pop().unwrap().phase;
+    register_workers_with(&added, Arc::new(Offline(AtomicUsize::new(0))), room);
+    added.queue_content("gog", Reason::SignIn, true).unwrap();
+    until("it waits to try again", || {
+        matches!(phase(), JobPhase::WaitingRetry { .. })
+    })
+    .await;
+    assert!(!added.jobs.someone_waits(), "nobody looks");
+    let job = jobs_of(&added, "gog").remove(0).id;
+    added.setup_step("gog", Some(&job), Reason::SignIn).unwrap();
+    assert!(added.jobs.someone_waits());
+    added.jobs.cancel(&job, true).await.unwrap();
+    register_workers_with(&added, Arc::new(Refuses), room);
+    added.queue_content("gog", Reason::SignIn, true).unwrap();
+    until("the refusal ends it", || phase() == JobPhase::Failed).await;
+}
+
+/// The clock ran ahead when an old job ended and was corrected since: the running job counts,
+/// nothing is fetched twice, and background fetching does not rest until the old time comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_clock_hides_no_running_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let component = tool("gog", "gogdl", "2", b"tool");
+    let list = |id: &str| match id {
+        "gog" => vec![component.clone()],
+        _ => vec![],
+    };
+    let clock = Arc::new(TestClock(AtomicU64::new(9000)));
+    let added = with(dir.path(), clock.clone(), &list);
+    sign_in_to_gog(dir.path());
+    added.queue_content("gog", Reason::SignIn, true).unwrap();
+    let old = jobs_of(&added, "gog").remove(0).id;
+    added.jobs.cancel(&old, true).await.unwrap();
+    clock.0.store(1000, Ordering::SeqCst);
+    added.fetch_missing(1000, None).await;
+    let unfinished = || {
+        let mut jobs = jobs_of(&added, "gog");
+        jobs.retain(|job| !job.phase.finished());
+        jobs
+    };
+    assert_eq!(unfinished().len(), 1);
+    let running = unfinished().remove(0).id;
+    for _ in 0..2 {
+        let step = added.setup_step("gog", None, Reason::SignIn).unwrap();
+        assert_eq!(step["job"], json!(running));
+    }
+    assert_eq!(unfinished().len(), 1);
+}
+
+/// Two components of one store are two jobs: how one ended stays known when the other is
+/// queued.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_component_keeps_its_own_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = [
+        tool("gog", "gogdl", "2", b"a"),
+        tool("gog", "core", "2", b"b"),
+    ];
+    let list = |id: &str| match id {
+        "gog" => parts.to_vec(),
+        _ => vec![],
+    };
+    let added = with(dir.path(), Arc::new(SystemClock), &list);
+    added.queue_content("gog", Reason::SignIn, true).unwrap();
+    let first = jobs_of(&added, "gog").remove(0).id;
+    added.jobs.cancel(&first, true).await.unwrap();
+    added
+        .queue("gog", &parts[1], Reason::GameSetup, true)
+        .unwrap();
+    let cancelled = added.jobs.get(&first).expect("its end stays known");
+    // Trying the first again does not wait for the second.
+    super::super::job_control::resubmit(&added.jobs, &cancelled).unwrap();
+}
+
+/// An installed game may start with the store's program with nobody signed in (Epic, offline).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_installed_game_gets_its_program_without_an_account() {
+    let dir = tempfile::tempdir().unwrap();
+    for installed in [false, true] {
+        let folder = dir.path().join(installed.to_string());
+        let policy = super::super::store_registry::HostPolicy {
+            content: vec![tool("gog", "gogdl", "2", b"tool")],
+            games_need_it: Some(Arc::new(move || installed)),
+            ..super::super::store_registry::contract_store_policy("gog", None)
+        };
+        let added = gog_with(&folder, policy);
+        added.fetch_missing(0, None).await;
+        assert_eq!(jobs_of(&added, "gog").len(), usize::from(installed));
+    }
 }
 
 /// After a host restart the job goes on, and what it shows is right before the first byte.
@@ -643,7 +782,8 @@ async fn only_a_store_with_an_account_fetches_by_itself() {
         jobs[0].payload["component"]["name"], "gogdl",
         "not the core"
     );
-    assert_eq!(jobs[0].payload["reason"], "update");
+    assert_eq!(jobs[0].payload["why"], "update");
+    assert!(jobs[0].payload["reason"].is_null(), "MyGS 0.53 ends it");
     assert_eq!(jobs[0].payload["automatic"], true);
     clock.0.fetch_add(REST - 1, Ordering::SeqCst);
     assert_eq!(look().await, 1, "it rests");
@@ -919,7 +1059,6 @@ async fn who_already_plays_gets_the_part_for_playing_by_itself() {
     let dir = tempfile::tempdir().unwrap();
     for plays in [false, true] {
         let folder = dir.path().join(plays.to_string());
-        let stores = Arc::new(StoreRegistry::new());
         let policy = super::super::store_registry::HostPolicy {
             content: vec![
                 tool("gog", "gogdl", "2", b"tool"),
@@ -928,18 +1067,7 @@ async fn who_already_plays_gets_the_part_for_playing_by_itself() {
             plays_here: Some(Arc::new(move || plays)),
             ..super::super::store_registry::contract_store_policy("gog", None)
         };
-        let store = mygs_store_gog::GogStore::new(
-            mygs_store_gog::GogConfig {
-                data_dir: folder.join("data/gog"),
-                gogdl: folder.join("none"),
-            },
-            Arc::new(super::super::store_registry::tests::Untouched),
-            Arc::new(super::super::store_registry::tests::Untouched),
-        );
-        stores.register_store(Box::new(store), policy);
-        let clock = Arc::new(SystemClock);
-        let jobs = Registry::open(folder.join("jobs"), Default::default(), clock).unwrap();
-        let added = Added::new(stores, Arc::new(jobs), &folder);
+        let added = gog_with(&folder, policy);
         added.fetch_missing(0, None).await;
         assert!(added.jobs.list().is_empty(), "nobody is signed in");
         sign_in_to_gog(&folder);
@@ -1031,6 +1159,7 @@ async fn a_followed_download_posts_no_notice() {
             &store,
             |_| Some(job.clone()),
             |id| added.jobs.is_watched(id),
+            |_| false,
             event,
         );
         store.list().len()

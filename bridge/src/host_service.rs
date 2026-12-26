@@ -131,6 +131,8 @@ static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const SYSTEMCTL: Duration = Duration::from_secs(30);
 /// How long a started `myhost` may take to open its control socket.
 const HOST_READY: Duration = Duration::from_secs(15);
+/// How long a host that an update replaced may take to stop.
+const HOST_STOP: Duration = Duration::from_secs(30);
 
 /// The host this app spawned without systemd, and whether it has exited (a thread reaps it).
 static SPAWNED: Mutex<Option<(u32, Arc<AtomicBool>)>> = Mutex::new(None);
@@ -201,7 +203,7 @@ async fn ensure_running_with(
     launch: impl FnOnce() -> Result<Launch>,
 ) -> Result<HostOwner> {
     let _lifecycle = LIFECYCLE.lock().await;
-    if answers().await {
+    if answers().await && !replaced_host_stopped(systemd).await {
         return Ok(if systemd.active().await {
             HostOwner::Service
         } else {
@@ -253,6 +255,34 @@ async fn ensure_running_with(
         return Ok(HostOwner::Service);
     }
     spawn_detached(launch).await
+}
+
+/// A package manager replaced MyGS while its host kept running: that host has lost the programs
+/// it was started with. It is stopped here when nothing runs or downloads; true then. Otherwise
+/// the app offers the restart that finishes an update.
+async fn replaced_host_stopped(systemd: &Systemd) -> bool {
+    let Some(pid) = crate::bridge::host_pid().await else {
+        return false;
+    };
+    let gone = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .is_ok_and(|exe| exe.to_string_lossy().ends_with(" (deleted)"));
+    if !gone {
+        return false;
+    }
+    let say = |text: &str| mygs_library::log::line("update", text);
+    match crate::bridge::restart_blocked().await {
+        Ok(None) => match stop_running(systemd, HOST_STOP).await {
+            Ok(()) => {
+                say("the host of the version before was stopped");
+                return true;
+            }
+            Err(error) => say(&format!("the replaced host did not stop: {error:#}")),
+        },
+        Ok(Some(reason)) => say(&format!("the replaced host stays for now: {reason}")),
+        Err(error) => say(&format!("the replaced host could not be asked: {error:#}")),
+    }
+    crate::update::restart_waits();
+    false
 }
 
 async fn spawn_detached(launch: Launch) -> Result<HostOwner> {
@@ -332,6 +362,11 @@ pub async fn stop(timeout: Duration) -> Result<()> {
 
 async fn stop_with(systemd: &Systemd, timeout: Duration) -> Result<()> {
     let _lifecycle = LIFECYCLE.lock().await;
+    stop_running(systemd, timeout).await
+}
+
+/// `stop` for a caller that holds `LIFECYCLE`.
+async fn stop_running(systemd: &Systemd, timeout: Duration) -> Result<()> {
     let deadline = tokio::time::Instant::now() + timeout;
     if answers().await {
         let request = crate::bridge::control_within(
@@ -736,6 +771,51 @@ sys.stdout.write(ns['host_unit_text'](home/'myhost',env))
         stop_with(&systemd, Duration::from_secs(10)).await.unwrap();
         assert!(orphan.wait().unwrap().success());
         assert!(!answers_now().await);
+    }
+
+    /// dnf, apt or pacman replaced the programs under a running host: the app starts the new one,
+    /// but never while a game runs.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn a_host_an_update_replaced_gives_way_when_nothing_runs() {
+        let f = Fixture::new();
+        let systemd = f.systemd();
+        // The stub runs on its own copy of the interpreter, which the "update" replaces.
+        let program = f.path().join("program");
+        let install = || {
+            let _ = std::fs::remove_file(&program);
+            let python = std::fs::canonicalize("/usr/bin/python3").unwrap();
+            std::fs::copy(python, &program).unwrap();
+        };
+        install();
+        let host = f.path().join("myhost");
+        let stub = std::fs::read_to_string(&host)
+            .unwrap()
+            .replacen("/usr/bin/python3", program.to_str().unwrap(), 1)
+            .replace(
+                "data=json.dumps({'ok':True,",
+                "data=json.dumps({'ok':True,'local_game_running':(root/'playing').exists(),",
+            );
+        std::fs::write(&host, stub).unwrap();
+        let start = async || {
+            ensure_running_with(&systemd, || Ok(f.launch()))
+                .await
+                .unwrap()
+        };
+        start().await;
+        let first = crate::bridge::host_pid().await.unwrap();
+        start().await;
+        assert_eq!(crate::bridge::host_pid().await, Some(first), "not replaced");
+        install();
+        std::fs::write(f.path().join("playing"), "").unwrap();
+        start().await;
+        assert_eq!(crate::bridge::host_pid().await, Some(first), "a game runs");
+        assert_eq!(crate::update::status()["step"], "restart");
+        std::fs::remove_file(f.path().join("playing")).unwrap();
+        start().await;
+        assert!(answers_now().await);
+        assert_ne!(crate::bridge::host_pid().await, Some(first));
+        stop_with(&systemd, Duration::from_secs(10)).await.unwrap();
     }
 
     #[allow(clippy::await_holding_lock)]

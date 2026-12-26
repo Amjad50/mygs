@@ -30,7 +30,7 @@ use mygs_store_contract::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Route ids, the same as in the shared route evidence. The host's launch check still names
@@ -185,6 +185,9 @@ pub struct SteamStore {
     /// The yes to the notice, given before the helper was there: it goes to the helper before
     /// the first attempt. Lost with this sign-in, whose notice then shows again.
     accepted: AtomicBool,
+    /// Raised by each Start, Cancel and choice of a method: an attempt that was still starting
+    /// then belongs to a sign-in the person has left.
+    turn: AtomicU64,
     service: SteamService,
     runtime: tokio::runtime::Handle,
     pub(super) facts: HostFacts,
@@ -775,6 +778,7 @@ impl SteamStore {
             facts,
             pending: Mutex::default(),
             accepted: Default::default(),
+            turn: Default::default(),
         }
     }
 
@@ -1223,7 +1227,13 @@ impl SteamStore {
         }
     }
 
-    fn start_attempt(&self, payload: Value, qr: bool) -> StoreResult<SignInStep> {
+    fn next_turn(&self) -> u64 {
+        self.turn.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// `turn`: the sign-in's when the step came in.
+    fn start_attempt(&self, payload: Value, qr: bool, turn: u64) -> StoreResult<SignInStep> {
+        let left = || self.turn.load(Ordering::SeqCst) != turn;
         // Until the attempt runs, the same step can be sent again.
         *lock(&self.pending) = after_failure(qr);
         if !self.service.helper_available() {
@@ -1236,11 +1246,16 @@ impl SteamStore {
             )?;
             self.accepted.store(false, Ordering::SeqCst);
         }
+        // Handing the yes over starts the helper. A name and password go no further once the
+        // person has left.
+        if left() {
+            return Err(out_of_order());
+        }
         let view = self
             .request("login.start", payload)
             .map_err(sign_in_error)?;
-        // Cancelled while Steam was asked: the attempt must not go on by itself.
-        if *lock(&self.pending) == Pending::None {
+        // Left while Steam was asked: the attempt must not go on by itself.
+        if left() {
             let _ = self.request("login.cancel", json!({"id": view["id"]}));
             return Err(out_of_order());
         }
@@ -1628,6 +1643,14 @@ impl Store for SteamStore {
     }
 
     fn sign_in_step(&self, input: SignInInput) -> StoreResult<SignInStep> {
+        let turn = if matches!(
+            input,
+            SignInInput::Start | SignInInput::Cancel | SignInInput::Choose { .. }
+        ) {
+            self.next_turn()
+        } else {
+            self.turn.load(Ordering::SeqCst)
+        };
         let pending = lock(&self.pending).clone();
         match (input, pending) {
             (SignInInput::Start, _) => {
@@ -1706,7 +1729,7 @@ impl Store for SteamStore {
                         *lock(&self.pending) = Pending::Password;
                         Ok(SignInStep::Password { username: None })
                     }
-                    SignInMethod::Qr => self.start_attempt(json!({"method": "qr"}), true),
+                    SignInMethod::Qr => self.start_attempt(json!({"method": "qr"}), true, turn),
                     SignInMethod::WebPage
                     | SignInMethod::Browser
                     | SignInMethod::BrowserCapture => {
@@ -1724,6 +1747,7 @@ impl Store for SteamStore {
                     json!({"method": "password", "username": username,
                         "password": password.expose()}),
                     false,
+                    turn,
                 ),
             (
                 SignInInput::Code { code },

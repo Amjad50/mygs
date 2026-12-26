@@ -28,7 +28,7 @@ use crate::operations::transfers::{COMPONENT, Registry, WAITED, WorkFuture, Work
 use anyhow::{Context, Result, ensure};
 use mygs_downloads::{ErrorCategory, JobError, JobKind, JobPhase, JobRecord, Outcome, Progress};
 use mygs_extension::archive::{ArchiveKind, PackageRefused, unpack};
-use mygs_extension::install::{Cancelled, Curl, Fetch, NotFound};
+use mygs_extension::install::{Cancelled, Curl, Fetch, NotFound, Refused};
 use mygs_store_contract::{Component, StoreError, codes, content, steps};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -41,6 +41,8 @@ use tokio::sync::watch;
 const VERSION: u32 = 1;
 /// The payload field naming why a store's support was queued.
 pub const REASON: &str = "reason";
+/// The same for a job the host queued by itself.
+pub const OWN_REASON: &str = "why";
 
 /// How often the host looks for components that a store with an account lacks.
 const LOOK: Duration = Duration::from_secs(60);
@@ -150,6 +152,11 @@ impl Added {
             .is_ok_and(|policy| !policy.content.is_empty())
     }
 
+    /// A component of the store is not there yet.
+    pub(crate) fn any_missing(&self, id: &str) -> bool {
+        self.has_parts(id) && !self.all_ready(id)
+    }
+
     /// Every component of the store is there; never for one that has none.
     pub(crate) fn all_ready(&self, id: &str) -> bool {
         self.stores.policy(id).is_ok_and(|policy| {
@@ -256,8 +263,11 @@ impl Added {
             return Ok(());
         }
         let (identity, _) = self.stores.declared(id)?;
-        let mut payload = json!({ REASON: reason.word(), COMPONENT: component });
+        let mut payload = json!({ COMPONENT: component });
         payload[if waited { WAITED } else { "automatic" }] = json!(true);
+        // MyGS 0.53 ends a job without a `reason` at its start. What the host queued by itself
+        // must not stay behind there after going back to it.
+        payload[if waited { REASON } else { OWN_REASON }] = json!(reason.word());
         self.jobs.submit(
             JobKind::ToolInstall,
             id,
@@ -277,7 +287,8 @@ impl Added {
         Ok(())
     }
 
-    /// The newest job of this component version.
+    /// The unfinished job of this component version, else its newest: by order, which a
+    /// corrected clock does not turn back.
     fn job(&self, id: &str, component: &Component) -> Option<JobRecord> {
         let wanted = json!(component);
         self.jobs
@@ -288,7 +299,7 @@ impl Added {
                     && job.kind == JobKind::ToolInstall
                     && job.payload[COMPONENT] == wanted
             })
-            .max_by_key(|job| (job.created, job.order))
+            .max_by_key(|job| (!job.phase.finished(), job.order))
     }
 
     /// Fetches, in the background, what the stores with an account lack of this version's
@@ -319,7 +330,8 @@ impl Added {
                         || was_here(&folder, component))
                     && !self.job(&id, component).is_some_and(|job| {
                         !job.phase.finished()
-                            || job.updated >= since
+                            // A time still to come is from before the clock was corrected.
+                            || (since..=self.jobs.now()).contains(&job.updated)
                                 && match job.phase {
                                     JobPhase::Cancelled => true,
                                     JobPhase::Failed => {
@@ -330,7 +342,10 @@ impl Added {
                                 }
                     })
             });
-            if missing.is_empty() || !super::store_ops::signed_in(self.stores.clone(), &id).await {
+            let needed = !missing.is_empty()
+                && (policy.games_need_it.as_ref().is_some_and(|needs| needs())
+                    || super::store_ops::signed_in(self.stores.clone(), &id).await);
+            if !needed {
                 continue;
             }
             for component in &missing {
@@ -429,7 +444,7 @@ impl Added {
     /// One poll of a store's support download (the sign-in's `add_store` step). The first call
     /// (no `job`) queues what is missing; later calls only follow, so a failed job stops the
     /// step instead of being queued again. An answer that is not `done` always has a job that
-    /// runs or a time it is tried again. Blocking.
+    /// runs, a time it is tried again, or says that someone paused it. Blocking.
     pub(crate) fn setup_step(&self, id: &str, job: Option<&str>, reason: Reason) -> Result<Value> {
         ensure!(
             self.builtin().iter().any(|store| store == id),
@@ -449,7 +464,7 @@ impl Added {
                 continue;
             }
             match self.job(id, component) {
-                Some(job) if !job.phase.finished() && job.phase != JobPhase::PausedByUser => {
+                Some(job) if !job.phase.finished() => {
                     // A game that starts can pause it just as the owner joins it.
                     if job.phase == JobPhase::PausedWhilePlaying {
                         self.jobs.wait_for(&job.id)?;
@@ -512,7 +527,8 @@ impl Added {
 
     /// How far `components` are together: `done_bytes`, `total_bytes`, their `progress` from 0
     /// to 1 and the `step`: `waiting`, `downloading`, `retrying` with the queue's `retry_at`
-    /// (Unix seconds), or `unpacking`, which has no progress. The bytes are those on disk, so
+    /// (Unix seconds), `paused` when someone paused it, or `unpacking`, which has no progress.
+    /// The bytes are those on disk, so
     /// they are right from the first look after a restart.
     fn progress(&self, id: &str, components: &[Component]) -> Value {
         let folder = self.content.join(id);
@@ -548,6 +564,8 @@ impl Added {
             }
         } else if retry_at.is_some() {
             "retrying"
+        } else if jobs.iter().any(|job| job.phase == JobPhase::PausedByUser) {
+            "paused"
         } else {
             "waiting"
         };
@@ -996,7 +1014,7 @@ fn job_error(error: &anyhow::Error, full: bool) -> JobError {
         (failed, Some(codes::STORAGE_FULL), FULL)
     } else if text.contains("checksum") || error.is::<PackageRefused>() {
         (failed, Some(codes::INTEGRITY), "The download is damaged")
-    } else if error.is::<NotFound>() || text.contains("curl is required") {
+    } else if error.is::<NotFound>() || error.is::<Refused>() || text.contains("curl is required") {
         (failed, None, "The download is not available")
     } else if text.contains("download failed") && !text.contains("curl: (23)") {
         (ErrorCategory::Temporary, None, "Network error")

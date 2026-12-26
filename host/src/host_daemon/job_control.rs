@@ -356,6 +356,7 @@ pub(super) fn resubmit(registry: &Registry, record: &JobRecord) -> Result<JobRec
     // One unfinished job per game, as `store_ops::queue` has it: two would work in one folder. A
     // save upload touches no game file, so it neither blocks nor waits; Steam's has the game's id.
     let upload = |job: &JobRecord| job.kind == JobKind::CloudUpload;
+    use crate::operations::transfers::component_name;
     ensure!(
         !registry.list().iter().any(|other| {
             !other.phase.finished()
@@ -363,7 +364,9 @@ pub(super) fn resubmit(registry: &Registry, record: &JobRecord) -> Result<JobRec
                 && if record.game_id.is_some() {
                     other.game_id == record.game_id && upload(other) == upload(record)
                 } else {
-                    other.kind == record.kind && other.title == record.title
+                    other.kind == record.kind
+                        && other.title == record.title
+                        && component_name(other) == component_name(record)
                 }
         }),
         "{}",

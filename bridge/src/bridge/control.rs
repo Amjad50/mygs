@@ -82,6 +82,18 @@ pub(super) async fn local_within_owner(
     limit: Duration,
     expected_pid: Option<u32>,
 ) -> Result<FeatureResponse> {
+    exchange(socket, request, limit, expected_pid)
+        .await
+        .map(|(response, _)| response)
+}
+
+/// The reply and the process that gave it.
+async fn exchange(
+    socket: &str,
+    request: Value,
+    limit: Duration,
+    expected_pid: Option<u32>,
+) -> Result<(FeatureResponse, Option<i32>)> {
     tokio::time::timeout(limit, async {
         let path = runtime()?.join(socket);
         check_socket(&path)?;
@@ -96,10 +108,19 @@ pub(super) async fn local_within_owner(
         let bytes = mss_transport::encode_control(&request)?;
         stream.write_all(&bytes).await?;
         stream.write_all(b"\n").await?;
-        read_local(&mut stream).await
+        let pid = stream.peer_cred()?.pid();
+        Ok((read_local(&mut stream).await?, pid))
     })
     .await
     .context("local service timed out")?
+}
+/// The process of the host that answers.
+pub(crate) async fn host_pid() -> Option<i32> {
+    let status = json!({"type": "status"});
+    let (_, pid) = exchange("control.sock", status, Duration::from_secs(3), None)
+        .await
+        .ok()?;
+    pid
 }
 pub(super) fn ensure_owned_peer(stream: &tokio::net::UnixStream, pid: u32) -> Result<()> {
     ensure!(

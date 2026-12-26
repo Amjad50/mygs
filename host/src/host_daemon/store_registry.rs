@@ -48,6 +48,9 @@ pub struct HostPolicy {
     /// Whether this host already has the store's own files for playing, so it needs every
     /// component without being asked. Blocking.
     pub plays_here: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Whether an installed game here starts with the first of `content`, also with nobody
+    /// signed in (Epic's Legendary, offline). Blocking.
+    pub games_need_it: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// What follows once one of `content` has arrived.
     pub component_arrived: Option<ComponentArrived>,
 }
@@ -108,6 +111,8 @@ pub struct StoreRegistry {
     /// The host's data folder, below which the stores' components are. Without it nothing
     /// waits for one.
     data_home: std::sync::OnceLock<std::path::PathBuf>,
+    /// The host's jobs, for a launch that fetches the component it needs.
+    jobs: std::sync::OnceLock<Weak<crate::operations::transfers::Registry>>,
 }
 
 impl StoreRegistry {
@@ -119,12 +124,20 @@ impl StoreRegistry {
         let _ = self.data_home.set(data_home.to_owned());
     }
 
+    pub(super) fn set_jobs(&self, jobs: &Arc<crate::operations::transfers::Registry>) {
+        let _ = self.jobs.set(Arc::downgrade(jobs));
+    }
+
+    pub(super) fn jobs(&self) -> Option<Arc<crate::operations::transfers::Registry>> {
+        self.jobs.get()?.upgrade()
+    }
+
     pub(super) fn data_home(&self) -> Option<&std::path::Path> {
         self.data_home.get().map(std::path::PathBuf::as_path)
     }
 
     /// The component the store works with, and signs in with, is not there yet.
-    pub(super) fn part_missing(&self, id: &str) -> bool {
+    pub(crate) fn part_missing(&self, id: &str) -> bool {
         let first = self
             .policy(id)
             .ok()
@@ -431,6 +444,7 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
     let handle = tokio::runtime::Handle::current();
     let registry = StoreRegistry::new();
     registry.set_data_home(&shared.options.library.data_home);
+    registry.set_jobs(shared.stores.registry());
     let arrived = super::store_parts::arrived(shared);
     let (identity, capabilities) = mygs_store_steam::SteamStore::declared();
     registry.register(
@@ -467,6 +481,7 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
             plays_here: Some(Arc::new(
                 mygs_store_steam::standalone::package::payload_installed,
             )),
+            games_need_it: None,
             component_arrived: Some(arrived.clone()),
         },
         Box::new({
@@ -519,6 +534,13 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
                 "epic",
             ),
             plays_here: None,
+            games_need_it: Some(Arc::new({
+                let root = shared.stores.root().join("epic");
+                move || {
+                    mygs_store_epic::discover_cached_library(&root)
+                        .is_ok_and(|library| library.games.iter().any(|game| game.installed))
+                }
+            })),
             component_arrived: Some(arrived),
         },
         Box::new({
