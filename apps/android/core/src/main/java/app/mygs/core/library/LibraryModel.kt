@@ -436,40 +436,51 @@ class LibraryModel(
 
  /** The typed code of the last refused install (403), read by the caller's [install] `done(false)`; null otherwise. */
  @Volatile var installRefusal:String?=null
- /** The newest install asked of each copy: a second press on a page opened again takes the place of one still asking. */
- private val installs=java.util.concurrent.ConcurrentHashMap<String,Any>()
+ /** What a Download waits for: how to answer the page that asked last. */
+ private class Install(val body:JSONObject,val launcher:String?,val asked:(LauncherNeeded)->Unit,val done:(Boolean)->Unit)
+ /** The Downloads on their way, one a copy: pressed again on a page opened anew, the same request answers that page. */
+ private val installs=java.util.concurrent.ConcurrentHashMap<String,Install>()
  /**
   * Asks [game]'s host to install it (`POST /mygs/v1/jobs/install`); [done] runs on the UI thread with whether it started. [launcher] answers the host's missing-launcher question, which [asked] gets instead of [done] when the host asks it.
-  * While the store's support is still loading there it is no failure: the host is asked again a second later, up to [SUPPORT_ASKS] times, and not during a stream or in the background.
+  * While the store's support is still loading there it is no failure: the host, which waits some seconds itself, is asked again, up to
+  * [SUPPORT_ASKS] times. A stream or the app's leaving, which close its connection, only hold it up.
   */
  fun install(game:Game,launcher:String?=null,asked:(LauncherNeeded)->Unit={},done:(Boolean)->Unit){
   val body=storeGame(game)
   if(launcher!=null)body.put("launcher",launcher)
-  val mine=Any();installs[game.copyKey]=mine
-  fun ask(left:Int){
-   if(installs[game.copyKey]!==mine)return
-   val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",body)
-   val conflict=reply?.takeIf{it.status==409}?.json()
-   if(left>0&&conflict?.optString("error")=="store-support-required")return later{ask(left-1)}
-   installs.remove(game.copyKey,mine)
-   installRefusal=reply?.takeIf{it.status==403}?.json()?.optString("error")
-   val question=conflict?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
-   if(question!=null&&launcher==null)ui{asked(question)}
-   else ui{done(reply?.status==200)}
-   // The new job shows on the page and its cover now, not at the next poll.
-   if(reply?.status==200)poll(game.hostId)
-  }
-  submit{ask(SUPPORT_ASKS)}
+  if(installs.put(game.copyKey,Install(body,launcher,asked,done))==null)waiting{askInstall(game,SUPPORT_ASKS,cut=false)}
  }
- /** Runs [block] on a worker in a second, or as soon after as the library is read again; no worker waits for it. */
+ /** [cut]: an earlier request lost its connection, and its host may have taken it all the same. */
+ private fun askInstall(game:Game,left:Int,cut:Boolean){
+  val body=installs[game.copyKey]?.body?:return
+  val started=epoch.get();val address=host(game.hostId)?.address
+  val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",body)
+  val conflict=reply?.takeIf{it.status==409}?.json()
+  val lost=reply==null&&(epoch.get()!=started||host(game.hostId)?.address!=address)
+  if(left>0&&(lost||conflict?.optString("error")=="store-support-required"))return later{askInstall(game,left-1,cut||lost)}
+  val taken=reply?.status==200||cut&&askJobs(game.hostId)?.let(::jobsOf)?.let{jobFor(game,it)}?.isFinished()==false
+  val to=installs.remove(game.copyKey)?:return
+  installRefusal=reply?.takeIf{it.status==403}?.json()?.optString("error")
+  val question=conflict?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
+  if(question!=null&&to.launcher==null)ui{to.asked(question)}
+  else ui{to.done(taken)}
+  // The new job shows on the page and its cover now, not at the next poll.
+  if(taken)poll(game.hostId)
+ }
+ /** On a thread of its own: a host holds these requests for seconds, and [work] stays free for short ones. */
+ private fun waiting(block:()->Unit){runCatching{polls.execute{runCatching(block)}}}
+ /** What [later] found the app away or a stream playing for: [resume] runs it. */
+ private val held=ArrayDeque<()->Unit>()
+ /** Runs [block] in a second, or once the library is read again. */
  private fun later(block:()->Unit){
-  runCatching{timer.schedule({if(running)submit(block) else later(block)},1,java.util.concurrent.TimeUnit.SECONDS)}
+  runCatching{timer.schedule({if(synchronized(held){running.also{if(!it)held.addLast(block)}})waiting(block)},1,java.util.concurrent.TimeUnit.SECONDS)}
  }
+ private fun releaseHeld()=synchronized(held){held.toList().also{held.clear()}}.forEach(::waiting)
 
  /** Debug preview only: fixed hosts and games, no network. */
  var frozen=false
  fun preview(fixed:List<HostView>){titleMerge?.cancel();frozen=true;views=fixed;titles=mergeTitles(fixed);titlesPending=false}
- fun resume(){if(running||frozen)return;running=true;libraryAsked.clear();val e=epoch.incrementAndGet();submit{kept?.keep(paired().map{it.id}.toSet())};loop(e);nowPlayingLoop(e)}
+ fun resume(){if(running||frozen)return;running=true;libraryAsked.clear();val e=epoch.incrementAndGet();releaseHeld();submit{kept?.keep(paired().map{it.id}.toSet())};loop(e);nowPlayingLoop(e)}
 
  /** The group's now-playing table (UI thread); null until a host served it, or when none of the online hosts serves it. */
  var nowPlaying by mutableStateOf<List<NowPlaying>?>(null);private set
@@ -737,7 +748,7 @@ class LibraryModel(
   const val NOW_PLAYING="/mygs/v1/now-playing"
   private const val BACKGROUND="background"
   const val POLL_MS=10_000L;const val ACTIVE_POLL_MS=3_000L
-  /** About ten minutes: the host itself waits some seconds for the support before each answer. */
+  /** About ten minutes. */
   private const val SUPPORT_ASKS=70
   /** A host that refuses this device: the group removed it, or the host does not count it a member. */
   val REFUSED=setOf("removed","not-member")

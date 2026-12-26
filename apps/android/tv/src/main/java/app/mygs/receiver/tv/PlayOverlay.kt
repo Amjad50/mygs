@@ -28,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,7 +110,9 @@ fun PlayOverlay(app:TvApp){
  }
  val ctx=LocalContext.current
  // The shared rows (core/panel/PlaySettings.kt) and what decides them.
- val c=PlayContext(player,app.ui.settings,app.support,app.playSettings,page=page,guide=if(player.hasPad)player::guideButton else null,keyboard={player.openKeyboard()},paste={clipboardText(ctx)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(game),layout=app.hostValues.layoutChoice(game))
+ // A controller can come and go while the overlay is open; nothing else tells of it.
+ val hasPad by produceState(player.hasPad,open){while(open){value=player.hasPad;delay(1000)}}
+ val c=PlayContext(player,app.ui.settings,app.support,app.playSettings,page=page,guide=if(hasPad)player::guideButton else null,keyboard={player.openKeyboard()},paste={clipboardText(ctx)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(game),layout=app.hostValues.layoutChoice(game))
  var prompt by rememberRestartLines(c)
  var last by remember{mutableStateOf(PlayTab.PICTURE)}
  AnimatedVisibility(open,enter=fadeIn(Motion.micro()),exit=fadeOut(Motion.micro())){

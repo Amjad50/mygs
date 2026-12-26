@@ -113,9 +113,9 @@ open class StreamPlayer(
  private var generation:Long?=null
  val input=InputCapture().apply{batteries=PadBatteries()}
  /** This device watches another device's game beside its screen (viewers-v1): picture and sound, no input. */
- var watching=false;private set
+ var watching by mutableStateOf(false);private set
  /** This stream joined beside a lead (Watch or Join): its picture always fits with bars, also once it leads. */
- var joined=false;private set
+ var joined by mutableStateOf(false);private set
  /** The screen's session id from the Watch reply: its input names it once the host says this screen leads. */
  private var watchSession:String?=null
  /** Each playing pad's own gyro and accelerometer, from its first event until it is unplugged or the stream stops. */

@@ -113,7 +113,7 @@ class LibraryPollTest {
    end.set(409)
    model.install(game){told.add(it)}
    assertEquals("another refusal is one",false,told.poll(5,TimeUnit.SECONDS));assertEquals(4,asks.get())
-   // Pressed again from a page opened anew: the first press asks no more and says nothing.
+   // Pressed again from a page opened anew: one request goes on, and that page hears of it.
    end.set(200)
    model.install(game){told.add(false)}
    assertTrue(waitFor(5000){asks.get()==5})
@@ -123,8 +123,29 @@ class LibraryPollTest {
    // Nothing is asked while a stream plays; after it, the download goes on.
    model.install(game){told.add(it)}
    assertTrue(waitFor(5000){asks.get()==7})
-   model.pause();Thread.sleep(1300);assertEquals(7,asks.get())
-   model.resume();assertEquals(true,told.poll(5,TimeUnit.SECONDS))
+   model.pause();Thread.sleep(1300);assertEquals(7,asks.get());assertNull(told.poll())
+   model.resume();assertEquals(true,told.poll(5,TimeUnit.SECONDS));assertEquals(8,asks.get())
+  }finally{model.close()}
+ }
+
+ @Test fun leaving_the_app_while_the_host_holds_a_download_is_no_failure(){
+  val a=host(1);val told=java.util.concurrent.LinkedBlockingQueue<Boolean>();val asks=AtomicInteger()
+  val holding=CountDownLatch(1);val cut=CountDownLatch(1);val taken=AtomicInteger()
+  val (model,_)=model(a){_,request->when(JSONObject(request).getString("path")){
+   // The first request is cut off with the connection; its host took it all the same, so the next one is refused.
+   "/mygs/v1/jobs/install"->if(asks.incrementAndGet()==1){holding.countDown();cut.await(5,TimeUnit.SECONDS);null} else reply(request,409,"""{"error":"install-refused"}""")
+   "/mygs/v1/jobs"->reply(request,200,if(taken.get()==1)"""{"jobs":[{"id":"j1","kind":"download","store":"steam","game_id":"1145360","phase":{"state":"running"},"category":"downloads"}]}""" else """{"jobs":[]}""")
+   "/mygs/v1/library"->reply(request,200,"""{"games":[]}""")
+   else->null
+  }}
+  val game=Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360",store="steam")
+  try{
+   model.resume();model.install(game){told.add(it)}
+   assertTrue(holding.await(5,TimeUnit.SECONDS));model.pause();taken.set(1);cut.countDown()
+   Thread.sleep(1300);assertNull("away: nothing is said",told.poll());assertEquals(1,asks.get())
+   model.resume();assertEquals("it did start",true,told.poll(5,TimeUnit.SECONDS));assertEquals(2,asks.get())
+   // A host that does not answer at all is still a failure.
+   asks.set(0);model.install(game){told.add(it)};assertEquals(false,told.poll(8,TimeUnit.SECONDS))
   }finally{model.close()}
  }
 
