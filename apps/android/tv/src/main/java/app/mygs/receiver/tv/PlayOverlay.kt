@@ -220,8 +220,9 @@ private fun Sheet(app:TvApp,c:PlayContext,start:PlayTab,onTab:(PlayTab)->Unit){
       if(player.canRestart)PanelRow(RestartWords.RESTART_GAME,onClick={if(player.menu)player.restartGame()})
       PanelRow(if(player.canClose)"Close game" else "Leave",ink=Tv.Danger,onClick={if(player.menu)player.closeGame()}){SettingIcon(R.drawable.ic_log_out,18.dp,Tv.Danger)}
      } else {
-      val all=playRows(place.tab,c)
-      val pending=pendingRestart(c)
+      val tabs=playTabs(c)
+      val all=tabs.getValue(place.tab)
+      val pending=pendingRestart(c,tabs.values.flatten())
       if(place.advanced)Section("Advanced")
       place.rows(all).forEach{row->key(row.key){
        SpecControl(row.spec)

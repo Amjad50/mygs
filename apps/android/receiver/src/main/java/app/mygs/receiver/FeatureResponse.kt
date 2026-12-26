@@ -7,9 +7,8 @@ class FeatureResponse private constructor(
  val status:Int,
  val contentType:String,
  val etag:String?,
- body:ByteArray
+ private val bytes:ByteArray
 ) {
- private val bytes=body.copyOf()
  val body:ByteArray get()=bytes.copyOf()
  companion object {
   /** Public for the tests of the modules that read replies. */

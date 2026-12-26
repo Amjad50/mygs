@@ -1,5 +1,12 @@
 package app.mygs.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.getValue
@@ -117,10 +124,7 @@ fun CoverFace(cache:ArtCache,t:Title,game:Game,job:GameJob?,offline:Boolean,px:I
   if(cover!=null){
    val filter=when{clock->GREY_DARK;grey->GREY;dimmed->FADED;else->null}
    Image(cover,t.name,Modifier.fillMaxSize().then(if(skeletonUntilDecoded)Modifier else arrivalModifier),contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low,colorFilter=filter)
-   if(clock){
-    val sweep=jobGlide((status?.percent?:0)/100f)
-    Image(cover,null,Modifier.fillMaxSize().clockwise{sweep.value},contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low,colorFilter=sweepFilter(status))
-   }
+   if(clock)Sweep(cover,status)
   } else Box(Modifier.fillMaxSize().padding(sizes.namePad),Alignment.Center){CoverText(t.name,sizes.name,maxLines=3)}
   // A job darkens the cover a little so the status in the centre reads.
   if(status!=null)Box(Modifier.fillMaxSize().background(jobScrim(clock)))
@@ -167,8 +171,7 @@ fun JobCoverArt(cover:androidx.compose.ui.graphics.ImageBitmap?,name:String,game
  Box(modifier){
   if(cover!=null){
    Image(cover,name,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low,colorFilter=if(clock)GREY_DARK else null)
-   val sweep=jobGlide((status?.percent?:0)/100f)
-   if(clock)Image(cover,null,Modifier.fillMaxSize().clockwise{sweep.value},contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low,colorFilter=sweepFilter(status))
+   if(clock)Sweep(cover,status)
   }
   if(status!=null){
    Box(Modifier.fillMaxSize().background(jobScrim(clock)))
@@ -177,14 +180,28 @@ fun JobCoverArt(cover:androidx.compose.ui.graphics.ImageBitmap?,name:String,game
  }
 }
 
+/** [cover] in its colour, swept in clockwise as far as the download has come. */
+@Composable
+private fun Sweep(cover:androidx.compose.ui.graphics.ImageBitmap,status:CoverStatus?){
+ // The sweep's end runs along the edge, fastest at the corners: four widths and heights of steps keep each about a pixel.
+ var steps by remember{mutableIntStateOf(0)}
+ val sweep=jobGlide((status?.percent?:0)/100f){steps}
+ Image(cover,null,Modifier.fillMaxSize().onSizeChanged{steps=4*(it.width+it.height)}.clockwise{sweep.value},contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low,colorFilter=sweepFilter(status))
+}
+
 /**
  * A job's fraction gliding linearly from one reading to the next over one read interval [ms]: it only heads for
- * the real value it was given, never past it. Read the state in a draw block so only the drawing repeats.
+ * the real value it was given, never past it. It moves in steps of one of [pixels] (the bar's length, 0 while unknown),
+ * so a draw block that reads it repeats only when the bar moves.
  */
 @Composable
-fun jobGlide(target:Float,ms:Int=LibraryModel.ACTIVE_POLL_MS.toInt())=
- androidx.compose.animation.core.animateFloatAsState(target.coerceIn(0f,1f),
+fun jobGlide(target:Float,ms:Int=LibraryModel.ACTIVE_POLL_MS.toInt(),pixels:()->Int):State<Float>{
+ val glide=androidx.compose.animation.core.animateFloatAsState(target.coerceIn(0f,1f),
   if(LocalLightsStill.current)androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(ms,easing=androidx.compose.animation.core.LinearEasing),label="glide")
+ return remember(glide){derivedStateOf{pixelStep(glide.value,pixels())}}
+}
+/** [fraction] at the nearest of [pixels] steps; as it is while the length is unknown. */
+internal fun pixelStep(fraction:Float,pixels:Int)=if(pixels>0)(fraction*pixels).roundToInt()/pixels.toFloat() else fraction
 
 /** Draws only the part of the content swept clockwise from 12 o'clock through [sweep] of a turn. */
 private fun Modifier.clockwise(sweep:()->Float)=drawWithContent{
@@ -274,7 +291,7 @@ private fun tagText(sizes:CoverSizes)=TextStyle(fontSize=sizes.tag,fontWeight=Fo
 /** The playing light: a green dot that breathes, like a recording light. */
 @Composable
 fun LiveDot(size:Dp,modifier:Modifier=Modifier){
- val breath by if(LocalLightsStill.current)remember{mutableFloatStateOf(1f)} else rememberInfiniteTransition(label="live").animateFloat(1f,0.3f,infiniteRepeatable(tween(700,easing=FastOutSlowInEasing),RepeatMode.Reverse),label="live")
+ val breath by lightBreath(LocalLightsStill.current,1400){1f-0.7f*FastOutSlowInEasing.transform(1f-kotlin.math.abs(2f*it-1f))}
  // Read in the layer phase: the breathing does not recompose every frame.
  Box(modifier.size(size).graphicsLayer{alpha=breath}.clip(CircleShape).background(MygsColors.Ok))
 }

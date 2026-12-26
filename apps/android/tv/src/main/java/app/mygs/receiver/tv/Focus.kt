@@ -221,7 +221,8 @@ fun Modifier.tvFocus(
    if(it.key!=Key.ButtonA)false else {
     when(it.type){
      KeyEventType.KeyDown->flags.pressed=true
-     KeyEventType.KeyUp->if(flags.pressed){flags.pressed=false;ui.cue(cue);onClick()}
+     // A cancelled release (the pad was unplugged, the window lost focus) is no press.
+     KeyEventType.KeyUp->if(flags.pressed){flags.pressed=false;if(!it.nativeKeyEvent.isCanceled){ui.cue(cue);onClick()}}
     }
     true
    }

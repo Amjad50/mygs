@@ -133,9 +133,17 @@ internal const val COPY_WAIT_MS=150L
 
 /** How long after Home starts the notifications are composed, hidden, so even the first open only flips state. */
 private const val NOTICES_AHEAD_MS=4000L
+/** No direction key for this long before they are composed ahead, looked at this often. */
+private const val KEYS_QUIET_MS=1000L
+private const val KEYS_LOOK_MS=100L
+
+/** Returns once no direction key is [held] and the last press is [KEYS_QUIET_MS] old ([sinceMove]). */
+internal suspend fun awaitKeysQuiet(held:()->Boolean,sinceMove:()->Long,wait:suspend (Long)->Unit={delay(it)}){
+ while(held()||sinceMove()<KEYS_QUIET_MS)wait(KEYS_LOOK_MS)
+}
 
 /**
- * The notifications, composed on their first open or a few seconds after Home starts, whichever comes first, and kept:
+ * The notifications, composed on their first open or a few seconds after Home starts once the direction keys rest, whichever comes first, and kept:
  * an open or a close then only flips state (round 11 on the TV: the first composition, its list and its text measure
  * were 60 to 100 ms of the open's first frame, the removal and its focus search 40 to 100 ms of the close's).
  * Reads [TvNav.noticesOpen] here alone, so nothing above recomposes for it.
@@ -144,7 +152,12 @@ private const val NOTICES_AHEAD_MS=4000L
 fun NoticeLayer(app:TvApp){
  val nav=app.nav
  val ever=remember{mutableStateOf(false)}
- LaunchedEffect(Unit){kotlinx.coroutines.withTimeoutOrNull(NOTICES_AHEAD_MS){androidx.compose.runtime.snapshotFlow{nav.noticesOpen}.first{it}};ever.value=true}
+ LaunchedEffect(Unit){androidx.compose.runtime.snapshotFlow{nav.noticesOpen}.first{it};ever.value=true}
+ LaunchedEffect(Unit){
+  delay(NOTICES_AHEAD_MS)
+  awaitKeysQuiet({app.ui.directionHeld},{android.os.SystemClock.uptimeMillis()-app.ui.lastMoveAt})
+  ever.value=true
+ }
  if(ever.value||nav.noticesOpen)NoticePanel(app)
 }
 
@@ -278,7 +291,12 @@ private fun NoticePanel(app:TvApp){
   }
  }
  // Gone with Home (a game starting): the hooks go with it, as the bar's shade does.
- DisposableEffect(Unit){nav.noticesShade={open.value};onDispose{letGo();nav.noticesShade={0f}}}
+ DisposableEffect(Unit){
+  nav.noticesShade={open.value}
+  val cover={coversScreen(nav.noticesOpen,open.value,if(frosted==null)0f else frostIn.value)}
+  nav.covers+=cover
+  onDispose{letGo();nav.noticesShade={0f};nav.covers-=cover}
+ }
 
  // Closed, the cards lie far off screen (placed, not unplaced, so their layers stay: [KeptHome]): nothing drawn or touched.
  val placed=remember{androidx.compose.runtime.derivedStateOf{nav.noticesOpen||open.value>0f}}

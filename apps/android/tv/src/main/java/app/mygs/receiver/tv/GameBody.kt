@@ -308,7 +308,8 @@ internal fun ShelfGameHead(app:TvApp,body:GameBodyState,prefix:String,shelf:Shel
   Row(Modifier.padding(top=SHELF_PAGE_TOP),horizontalArrangement=Arrangement.spacedBy(SHELF_COVER_GAP)){
    Box(shelf.place){
     ShelfHeadPart(ready,ShelfHeadPart.TITLE){
-     CoverBox(app,body.title,body.game,coverWidth,cover,big=shelf.expanded)
+     // At rest the details' cover is unseen: its ring and glide hold still.
+     LightsStill({!shelf.expanded}){CoverBox(app,body.title,body.game,coverWidth,cover,big=shelf.expanded)}
     }
    }
    Column(Modifier.weight(1f).then(info)){

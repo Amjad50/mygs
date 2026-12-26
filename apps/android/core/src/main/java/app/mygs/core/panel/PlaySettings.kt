@@ -114,20 +114,11 @@ fun padChoices(automatic:String?):List<Choice<String>> {
  * [StreamPlayer.canRestart]) and [StreamPlayer.closeGame]. A device that only watches gets its own display rows and
  * nothing that reconnects, restarts or changes the other device's game.
  */
-fun playRows(tab:PlayTab,c:PlayContext):List<PlayRow> {
- val b=RowBuilder(c)
- val rows=when(tab){
-  PlayTab.PICTURE->b.picture()
-  PlayTab.STREAM->b.stream()
-  PlayTab.SOUND->b.sound()
-  PlayTab.CONTROLS->b.controls()
-  PlayTab.INFO->b.info()
-  PlayTab.LEAVE->emptyList()
- }.sortedBy{it.advanced}
- return if(c.player.watching)rows.filter{it.key in VIEWER_ROWS} else rows
-}
+fun playRows(tab:PlayTab,c:PlayContext):List<PlayRow> =RowBuilder(c).tab(tab)
+/** Every tab's rows by tab, from one build of the Settings rows: what a redraw needing more than one tab asks for. */
+fun playTabs(c:PlayContext):Map<PlayTab,List<PlayRow>> =RowBuilder(c).let{b->PlayTab.entries.associateWith(b::tab)}
 /** Every tab's rows. */
-fun playRows(c:PlayContext):List<PlayRow> =PlayTab.entries.flatMap{playRows(it,c)}
+fun playRows(c:PlayContext):List<PlayRow> =playTabs(c).values.flatten()
 
 /**
  * [tab]'s rows a game keeps of its own ([PlayRow.game]): the game page's More menu draws these, built from the
@@ -135,7 +126,7 @@ fun playRows(c:PlayContext):List<PlayRow> =PlayTab.entries.flatMap{playRows(it,c
  */
 fun gameSettingsRows(tab:PlayTab,c:PlayContext):List<PlayRow> =playRows(tab,c).filter{it.game}
 /** The tabs with a row a game keeps of its own, in the overlay's order for the device. */
-fun gameSettingsTabs(c:PlayContext):List<PlayTab> =PlayTab.order(c.phone).filter{gameSettingsRows(it,c).isNotEmpty()}
+fun gameSettingsTabs(c:PlayContext):List<PlayTab> =playTabs(c).let{tabs->PlayTab.order(c.phone).filter{t->tabs.getValue(t).any{it.game}}}
 
 /** The rows whose saved value the running game does not use yet: each shows [RestartWords.STATUS]. */
 fun pendingRestart(c:PlayContext,rows:List<PlayRow> =playRows(c)):List<PlayRow> {
@@ -271,6 +262,18 @@ private class RowBuilder(val c:PlayContext){
   return PlayRow(if(after==null)s else s.then(after),applies,key in advancedKeys,restartKey(key,applies),game=split&&key in GameStreamSettings.ROWS)
  }
  private fun rows(vararg keys:String)=keys.mapNotNull{row(it)}
+
+ fun tab(tab:PlayTab):List<PlayRow> {
+  val rows=when(tab){
+   PlayTab.PICTURE->picture()
+   PlayTab.STREAM->stream()
+   PlayTab.SOUND->sound()
+   PlayTab.CONTROLS->controls()
+   PlayTab.INFO->info()
+   PlayTab.LEAVE->emptyList()
+  }.sortedBy{it.advanced}
+  return if(player.watching)rows.filter{it.key in VIEWER_ROWS} else rows
+ }
 
  // ---- Picture ----
  private fun standard(key:String)=c.page?.standard?.get(key)?.takeUnless{it.level=="unsupported"}

@@ -385,11 +385,11 @@ fun HomeRows(app:TvApp,lists:HomeLists){
    else{
     val row=nav.homeRow;val first=firstApp()
     // On the Games row the Shelf answers B; with no Shelf (no games, no host) B still goes up to Apps.
-    if(row==HomeRow.GAMES){app.ui.cue(Cue.BACK);nav.homeRow=HomeRow.APPS}
+    if(row==HomeRow.GAMES)nav.homeRow=HomeRow.APPS
     else when(homeBack(row,at[if(row==HomeRow.INPUTS)0 else 1])){
-     HomeBack.FIRST->{app.ui.cue(Cue.BACK);val ins=row==HomeRow.INPUTS
+     HomeBack.FIRST->{val ins=row==HomeRow.INPUTS
       scope.launch{(if(ins)inputsRow else appsRow).scrollToItem(0);refocus=if(ins)shownInputIds().firstOrNull() else first?.let{"app:$it"}}}
-     HomeBack.APPS->{app.ui.cue(Cue.BACK);scope.launch{appsRow.scrollToItem(0);refocus=first?.let{"app:$it"}}}
+     HomeBack.APPS->{scope.launch{appsRow.scrollToItem(0);refocus=first?.let{"app:$it"}}}
      HomeBack.STAY->{}
     }
    }
@@ -497,7 +497,7 @@ fun HomeRows(app:TvApp,lists:HomeLists){
          // Back is taken here, on its release: left to Android, Compose would spend it as a focus exit.
          val k=moveKey(e.nativeKeyEvent.keyCode)
          if(e.type==KeyEventType.KeyDown)when(k){
-          MoveKey.LEFT,MoveKey.RIGHT->{val order=arranged.orEmpty().map{it.pkg};launcher.changeAppOrder(moveApp(order,pkg,if((k==MoveKey.LEFT)!=rtl)-1 else 1,visible));app.ui.cue(Cue.NAVIGATE);slotApp(pkg)}
+          MoveKey.LEFT,MoveKey.RIGHT->{launcher.changeAppOrder(moveInOrder(launcher.appOrder,all.orEmpty(),pkg,if((k==MoveKey.LEFT)!=rtl)-1 else 1,visible));app.ui.cue(Cue.NAVIGATE);slotApp(pkg)}
           MoveKey.PUT->{moving=null;app.ui.cue(Cue.CONFIRM)}
           else->{}
          }

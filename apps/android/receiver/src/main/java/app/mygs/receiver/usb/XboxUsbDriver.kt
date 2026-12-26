@@ -116,8 +116,8 @@ class XboxUsbDriver(private val activity:Activity,private val input:InputCapture
  private fun close(name:String,tell:Boolean=true){
   val pad=pads.remove(name)?:return
   pad.close()
-  // Unplugged: everything it held is let go, on the screens and in the stream.
-  if(tell)pad.show(XboxReport(0,FloatArray(XBOX_AXES.size)))
+  // Unplugged: everything it held is let go, on the screens and in the stream. Cancelled, so a held B is no Back.
+  if(tell)pad.show(XboxReport(0,FloatArray(XBOX_AXES.size)),KeyEvent.FLAG_CANCELED)
   input.driverPads.remove(pad.id)
   left(pad.id)
  }
@@ -156,10 +156,10 @@ class XboxUsbDriver(private val activity:Activity,private val input:InputCapture
    if(motors!=0)send(protocol.rumble(0,0))
   }
   /** Main thread: the changes since the last report, as the events of a pad Android knows. */
-  fun show(r:XboxReport){
+  fun show(r:XboxReport,flags:Int=0){
    val now=SystemClock.uptimeMillis();val changed=r.buttons xor buttons;buttons=r.buttons
    for((bit,code) in XBOX_KEYS)if(changed shr bit and 1==1)
-    activity.dispatchKeyEvent(KeyEvent(now,now,if(r.buttons shr bit and 1==1)KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,code,0,0,id,0,0,InputDevice.SOURCE_GAMEPAD))
+    activity.dispatchKeyEvent(KeyEvent(now,now,if(r.buttons shr bit and 1==1)KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,code,0,0,id,0,flags,InputDevice.SOURCE_GAMEPAD))
    if(!r.axes.contentEquals(axes)){
     axes=r.axes.copyOf()
     val coords=MotionEvent.PointerCoords().apply{XBOX_AXES.forEachIndexed{i,axis->setAxisValue(axis,r.axes[i])}}

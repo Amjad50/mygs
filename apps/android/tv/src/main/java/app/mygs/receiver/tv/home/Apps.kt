@@ -71,6 +71,13 @@ fun moveApp(order:List<String>,pkg:String,by:Int,visible:List<String> =order):Li
  return rest
 }
 
+/**
+ * [moveApp] on the whole [saved] order: hidden apps and apps not [installed] now keep their places in it, and installed
+ * apps not in it yet join at its end, as [arrangeApps] shows them.
+ */
+fun moveInOrder(saved:List<String>,installed:List<HomeApp>,pkg:String,by:Int,visible:List<String>)=
+ moveApp((saved+arrangeApps(installed,saved,emptySet()).map{it.pkg}).distinct(),pkg,by,visible)
+
 /** What a key does to an app being moved: carry it, put it down where it is (A), or put it back where it started (B). */
 enum class MoveKey { LEFT, RIGHT, PUT, CANCEL, OTHER }
 fun moveKey(keyCode:Int)=when(keyCode){

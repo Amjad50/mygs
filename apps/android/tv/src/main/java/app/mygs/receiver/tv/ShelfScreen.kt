@@ -245,7 +245,7 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  fun onHomeRow()=nav.homeRow==HomeRow.GAMES
  // Off the Games row the info and details lie below the screen, so they record no drawing: Home shown
  // again (from a tab) drew all of them on its first frame. They draw again as the row is chosen, and stop once the
- // page has slid away from it. Read in their draw alone, so the switch recomposes nothing.
+ // page has slid away from it. Read in their draw and by their lights ([LightsStill]) alone, so the switch recomposes only the lights.
  // Read without observing: a read here would recompose the whole Shelf at the next row change.
  val drawBody=remember{mutableStateOf(androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation{onHomeRow()})}
  LaunchedEffect(Unit){snapshotFlow{nav.homeRow==HomeRow.GAMES}.collectLatest{on->
@@ -265,9 +265,9 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
   if(shelfKey(zone,ShelfInput.B,true,true) is ShelfMove.Focus){toCover();true}
   // On a cover: B goes to the first game, then up to MyGS Launcher's Apps row, or out of MyGS TV.
   else when(homeBack(HomeRow.GAMES,at[0])){
-   HomeBack.FIRST->{app.ui.cue(Cue.BACK);at[0]=0;val k=keysNow[0];sel.value=k;nav.shelfKey=k;nav.backdrop=tilesNow[0].game;row.requestScrollToItem(0);scope.launch{withFrameNanos{};runCatching{requester(k).requestFocus()}};true}
+   HomeBack.FIRST->{at[0]=0;val k=keysNow[0];sel.value=k;nav.shelfKey=k;nav.backdrop=tilesNow[0].game;row.requestScrollToItem(0);scope.launch{withFrameNanos{};runCatching{requester(k).requestFocus()}};true}
    // Home moves focus up to the Apps row ([HomeRows]).
-   else->HOME_APP&&run{app.ui.cue(Cue.BACK);nav.aboveGames();true}
+   else->HOME_APP&&run{nav.aboveGames();true}
   }
  }}
  // Out of the tools: the selected cover takes focus as the row slides back, and the Shelf keeps its Back.
@@ -418,12 +418,15 @@ app.ui.cueMove();nav.aboveGames();true}
 private fun ShelfPage(app:TvApp,page:androidx.compose.foundation.lazy.LazyListState,swap:androidx.compose.animation.core.Animatable<Float,*>,
  density:androidx.compose.ui.unit.Density,tools:()->Boolean,onHomeRow:()->Boolean,drawBody:State<Boolean>,active:State<ShelfHeadSlot?>,
  warm:State<ShelfHeadSlot?>,zone:State<ShelfZone>,morph:ShelfMorph,area:Dp,columns:Int,enter:FocusRequester,onButtons:(Boolean)->Unit){
- LazyColumn(Modifier.fillMaxSize().swapIn(swap,density).rowToolsShift(tools)
-  .focusProperties{onEnter={if(!onHomeRow())cancelFocusChange()}}.focusGroup().drawWithContent{if(drawBody.value)drawContent()},
-  state=page,contentPadding=PaddingValues(bottom=SHELF_BOTTOM),verticalArrangement=Arrangement.spacedBy(SHELF_INFO_GAP)){
-  item(key="head"){ShelfWarmHead(app,active,warm,morph,area,enter,onButtons)}
-  val b=active.value?.body?.value
-  if(b!=null)gameBodyItems(app,b,columns,morph)
+ // Undrawn, its lights hold still too.
+ LightsStill({!drawBody.value}){
+  LazyColumn(Modifier.fillMaxSize().swapIn(swap,density).rowToolsShift(tools)
+   .focusProperties{onEnter={if(!onHomeRow())cancelFocusChange()}}.focusGroup().drawWithContent{if(drawBody.value)drawContent()},
+   state=page,contentPadding=PaddingValues(bottom=SHELF_BOTTOM),verticalArrangement=Arrangement.spacedBy(SHELF_INFO_GAP)){
+   item(key="head"){ShelfWarmHead(app,active,warm,morph,area,enter,onButtons)}
+   val b=active.value?.body?.value
+   if(b!=null)gameBodyItems(app,b,columns,morph)
+  }
  }
 }
 

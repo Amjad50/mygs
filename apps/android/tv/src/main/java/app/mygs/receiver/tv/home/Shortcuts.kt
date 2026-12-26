@@ -102,6 +102,11 @@ internal fun ShortcutsOverlay(app:TvApp){
   }
   visible=true
  }
+ DisposableEffect(Unit){
+  val cover={coversScreen(app.nav.shortcutsOpen&&visible,1f,if(bitmap==null)0f else 1f)}
+  app.nav.covers+=cover
+  onDispose{app.nav.covers-=cover}
+ }
  val title=tr("Shortcuts")
  Box(Modifier.fillMaxSize().pointerInput(Unit){detectTapGestures{}}){
   if(visible){

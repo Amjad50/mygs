@@ -25,6 +25,17 @@ class DescribedSettingsTest {
  private fun run(){while(work.isNotEmpty())work.removeFirst()()}
  private fun row(id:String)=pages.groups("streaming")!!.flatMap{it.all}.single{it.key==id}
 
+ @Test fun a_reply_is_parsed_once_however_often_it_is_drawn(){
+  pages.load("streaming");run()
+  val first=pages.drawnPage("streaming")!!
+  pages.groups("streaming")
+  org.junit.Assert.assertSame(first,pages.drawnPage("streaming"))
+  // A new reply is parsed again.
+  answer={_,_->PanelReply(200,"""{"host":"Attic","page":$page}""")}
+  pages.load("streaming");run()
+  org.junit.Assert.assertNotSame(first,pages.drawnPage("streaming"))
+ }
+
  @Test fun a_read_carries_form_facts_values_and_locale(){
   assertNull(pages.groups("streaming"))
   pages.load("streaming");run()

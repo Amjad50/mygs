@@ -1,12 +1,7 @@
 package app.mygs.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import android.graphics.BlurMaskFilter
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,12 +27,25 @@ fun ringAlpha(p:Float):Float = 1f-(1f-RING_LOW)*(1f-kotlin.math.abs(2f*p-1f))
 
 /** Nobody can see the lights (a screen kept composed off screen): the ring, the [LiveDot], the [Spinner] and a job's glide hold still and ask for no frames. */
 val LocalLightsStill=androidx.compose.runtime.compositionLocalOf{false}
-
+/** [content] with its lights held while [still]; [still] is read here, so its change recomposes only the lights. */
 @Composable
-private fun ringBreath(still:Boolean):State<Float> =
- if(still)remember{mutableFloatStateOf(1f)}
- else rememberInfiniteTransition(label="ring").animateFloat(0f,1f,infiniteRepeatable(tween(RING_LOOP_MS,easing=LinearEasing),RepeatMode.Restart),label="ring")
-  .let{phase->remember(phase){androidx.compose.runtime.derivedStateOf{ringAlpha(phase.value)}}}
+fun LightsStill(still:()->Boolean,content:@Composable ()->Unit)=
+ androidx.compose.runtime.CompositionLocalProvider(LocalLightsStill provides (LocalLightsStill.current||still()),content=content)
+
+/**
+ * How often a breathing light changes: each change draws the whole window again on a TV, so a light that takes over a
+ * second to breathe steps about 30 times a second, not with every refresh.
+ */
+const val LIGHT_STEP_MS=33L
+/** The phase (0 to 1) of a loop of [loopMs] at [nowMs], held between steps. One clock for all lights, so they change in the same frames. */
+fun lightPhase(nowMs:Long,loopMs:Int):Float=(nowMs/LIGHT_STEP_MS*LIGHT_STEP_MS%loopMs)/loopMs.toFloat()
+/** A light's brightness: [at] of its loop's phase, read in the draw phase; full strength while [still]. */
+@Composable
+internal fun lightBreath(still:Boolean,loopMs:Int,at:(Float)->Float):State<Float>{
+ val light=remember(still){mutableFloatStateOf(1f)}
+ if(!still)LaunchedEffect(light,loopMs){while(true)androidx.compose.animation.core.withInfiniteAnimationFrameMillis{light.floatValue=at(lightPhase(it,loopMs))}}
+ return light
+}
 
 /**
  * A game playing on a device of the group: a 3 dp green ring on the cover's corners with an 18 dp green glow outside it,
@@ -45,7 +53,7 @@ private fun ringBreath(still:Boolean):State<Float> =
  * still at full strength under Reduce motion. Read in the draw phase: the breathing does not recompose.
  */
 fun Modifier.playingRing(radius:Dp,reducedMotion:Boolean):Modifier = composed{
- val alpha=ringBreath(reducedMotion||LocalLightsStill.current)
+ val alpha=lightBreath(reducedMotion||LocalLightsStill.current,RING_LOOP_MS,::ringAlpha)
  // Paint, mask filter and stroke are made once per size; each frame only sets the alpha.
  drawWithCache{
   val r=CornerRadius(radius.cornerPx(this,size))

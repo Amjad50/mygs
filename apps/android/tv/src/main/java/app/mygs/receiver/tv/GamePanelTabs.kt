@@ -137,7 +137,7 @@ fun GamePanel(
  var tip by remember{mutableStateOf(false)}
  LaunchedEffect(active.id,open){if(open){tip=true;kotlinx.coroutines.delay(1200);tip=false}}
  // The anchor takes focus only while parked: a focused row that leaves (Pause, once the download ends) hands it to the rows.
- PanelSheet(open,PANEL_WIDTH,{if(advanced){ui.cue(Cue.BACK);showAdvanced(false)} else onClose()},anchor,rows){
+ PanelSheet(open,PANEL_WIDTH,{if(advanced)showAdvanced(false) else onClose()},anchor,rows){
   Column(Modifier.fillMaxSize().onKeyEvent{e->
    val d=when(e.key){Key.ButtonL1,Key.ButtonL2->-1;Key.ButtonR1,Key.ButtonR2->1;else->return@onKeyEvent false}
    if(e.type==KeyEventType.KeyDown)step(d)

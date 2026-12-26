@@ -87,6 +87,8 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  private val startKeys=HeldStartKeys<()->Unit>(false)
  private val contentShown=CompletableDeferred<Unit>()
  private val servicesReady=CompletableDeferred<Unit>()
+ /** The kept hosts are read: the library can be asked for. */
+ private val hostsReady=CompletableDeferred<Unit>()
  private var matrix:StreamMatrix?=null
  private var groupAsk:GroupAskHook?=null
  private var playing=false
@@ -183,7 +185,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
     val logoGone=CompletableDeferred<Unit>()
     overlay.fadeOut(reduced){logoGone.complete(Unit)}
     logoGone.await()
-    reveal.showHome(reduced)
+    reveal.showHome(reduced,appsRow=lists!=null)
     app.homePresented=true
     StartLog.once("reveal-end")
     startKeys.release{it()}
@@ -240,7 +242,6 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  private fun startAfterFrame(){
   val model=app.model
   val start=app.launcherReveal
-  val hostsReady=CompletableDeferred<Unit>()
   lifecycleScope.launch{
    model.restoreKept()
    // Sample hosts, games and questions, only in builds with test hooks.
@@ -252,9 +253,10 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    app.snapshotReady=true
   }
   lifecycleScope.launch{
-   snapshotFlow{app.homePresented}.first{it}
    hostsReady.await()
+   // Asked during the reveal: the answers wait for servicesReady.
    if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))resumeLibrary()
+   snapshotFlow{app.homePresented}.first{it}
    start.keptRowsShown.await()
    startServices()
   }
@@ -444,7 +446,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onStart(){
   super.onStart()
   if(servicesStarted)startVisibleServices()
-  else if(app.homePresented&&app.snapshotReady)resumeLibrary()
+  else if(hostsReady.isCompleted)resumeLibrary()
  }
  private fun resumeLibrary(){
   if(!playing){

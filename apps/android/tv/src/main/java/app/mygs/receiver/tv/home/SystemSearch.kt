@@ -120,7 +120,9 @@ fun SystemSearch(app:TvApp){
  androidx.compose.runtime.DisposableEffect(Unit){
   val hook={back()}
   nav.closeSearch=hook
-  onDispose{if(nav.closeSearch===hook)nav.closeSearch=null;nav.searchScope=SearchScope.ALL;nav.windowFocus++}
+  val cover={coversScreen(nav.searchOpen,open.value)}
+  nav.covers+=cover
+  onDispose{nav.covers-=cover;if(nav.closeSearch===hook)nav.closeSearch=null;nav.searchScope=SearchScope.ALL;nav.windowFocus++}
  }
  androidx.compose.runtime.LaunchedEffect(Unit){androidx.compose.runtime.withFrameNanos{};runCatching{field.requestFocus()}}
  /** Focus [to], the first item of a row, with the row back at its start; false when there is no such row. */
@@ -152,6 +154,8 @@ fun SystemSearch(app:TvApp){
  androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()
   .graphicsLayer{
    val t=open.value;alpha=t
+   // Before anything is typed the field is all there is, and it fades as one in its own small layer: no screen-sized buffer.
+   if(query.text.isEmpty())compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
    // One scale for both sides, moving from the opener's centre to the screen's: it grows, it does not morph.
    if(from!=null&&size.width>0f){
     val s0=(from.width/size.width).coerceIn(0.1f,1f)
@@ -163,7 +167,9 @@ fun SystemSearch(app:TvApp){
   // Full width, so result rows run on to the screen's edges; the field, titles and rows start at the content start.
   androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical=36.dp),
    verticalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)){
-   androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.padding(horizontal=start).fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(Tv.ControlRadius))
+   androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.padding(horizontal=start).fillMaxWidth()
+    .graphicsLayer{if(open.value<1f)compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.Offscreen}
+    .clip(androidx.compose.foundation.shape.RoundedCornerShape(Tv.ControlRadius))
     .background(if(fieldFocused)Tv.Accent.copy(alpha=ROW_TINT) else Tv.Raised).padding(horizontal=18.dp,vertical=12.dp),
     verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)){
     androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_search),null,androidx.compose.ui.Modifier.size(20.dp),colorFilter=androidx.compose.ui.graphics.ColorFilter.tint(if(fieldFocused)Tv.Foreground else Tv.Muted))

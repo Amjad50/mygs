@@ -161,6 +161,9 @@ class TvNav(private val home:Boolean=HOME_APP) {
  val shortcutsScroll=androidx.compose.foundation.ScrollState(0)
  /** How far the cards are in (0 to 1), read in the bar's layer alone; set by the cards while they are composed. */
  var noticesShade by mutableStateOf<()->Float>({0f})
+ /** What lies over the whole screen (the search, the notifications, Shortcuts): each true while it hides all of it ([coversScreen]). */
+ internal val covers=androidx.compose.runtime.mutableStateListOf<()->Boolean>()
+ internal fun covered()=covers.any{it()}
  /** The system search (X, or Search in the bar) is open over the screen. */
  var searchOpen by mutableStateOf(false)
  /** A settings row the system search chose (category id, row key); Settings opens on it once. */
@@ -208,6 +211,7 @@ class TvNav(private val home:Boolean=HOME_APP) {
  val overlayOpen get()=panelOpen||searchOpen||noticesOpen||shortcutsOpen
  /** The search or the notifications are open: B closes them before any screen's [onBack] answers. */
  var closeSearch:(()->Unit)?=null
+ /** One Back. Its caller plays the cue; the hooks it reaches never do. */
  fun goBack():Boolean{
   if(shortcutsOpen){shortcutsOpen=false;return true}
   return closeSearch?.let{it();true}?:(onBack?.invoke()==true||back())
@@ -495,7 +499,8 @@ fun TvRoot(app:TvApp){
     // The controller under test never gets here: the activity reads it, and swallows the rest of the hold that ends the test.
     Key.ButtonB->{
      if(down){if(e.nativeKeyEvent.repeatCount==0)bDown[0]=true}
-     else if(bDown[0]){bDown[0]=false;app.ui.cue(Cue.BACK);if(!nav.goBack())app.exit()}
+     // A release Android cancelled (the window lost focus) or an unplugged pad's is no Back.
+     else if(bDown[0]){bDown[0]=false;if(!e.nativeKeyEvent.isCanceled){app.ui.cue(Cue.BACK);if(!nav.goBack())app.exit()}}
      true
     }
     Key.ButtonX->{
@@ -534,7 +539,8 @@ fun TvRoot(app:TvApp){
    androidx.compose.runtime.CompositionLocalProvider(LocalFrost provides frost,LocalHomeFrost provides homeFrost,
     LocalNotices provides notices,LocalStartEffects provides effects){
    Box(Modifier.fillMaxSize()){
-   Box(Modifier.fillMaxSize().then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
+   // Fully covered, it draws nothing. At alpha 0 its layers stay recorded, so the first frame of the close only shows them.
+   Box(Modifier.fillMaxSize().graphicsLayer{if(nav.covered())alpha=0f}.then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
    Box(Modifier.fillMaxSize().then(homeFrost.run{Modifier.backdropFrost()})){Backdrop(app)}
    Column(Modifier.fillMaxSize().padding(start=Tv.SafeX,end=Tv.SafeX,top=Tv.SafeY)){
     val top=nav.top
@@ -594,6 +600,12 @@ private fun OverlayFocusReturn(nav:TvNav){
  }
 }
 
+/**
+ * Whether what lies over the screen hides all of it: open, all the way in ([progress] 1), and drawn on an opaque ground
+ * ([frost], how far its frosted copy is in: a failed copy leaves a dim the screen shows through).
+ */
+internal fun coversScreen(open:Boolean,progress:Float,frost:Float=1f)=open&&progress>=1f&&frost>=1f
+
 /** Whether X opens the Launcher's search on this page. */
 internal fun xSearches(top:Route,homeRow:HomeRow)=top is Route.Home&&(top.tab!=Tab.LIBRARY||homeRow!=HomeRow.GAMES)
 
@@ -636,7 +648,9 @@ private fun KeptHome(app:TvApp,shown:Boolean,motion:()->PageMotion){
  }
  val now=androidx.compose.runtime.rememberUpdatedState(shown)
  val placed=remember{androidx.compose.runtime.derivedStateOf{keptHomePlaced(now.value,fade.value)}}
- CompositionLocalProvider(LocalPageHidden provides remember{{!now.value}},LocalLightsStill provides !placed.value){
+ // Off screen, or fully under an open layer, its lights ask for no frames.
+ val still by remember{androidx.compose.runtime.derivedStateOf{!placed.value||app.nav.covered()}}
+ CompositionLocalProvider(LocalPageHidden provides remember{{!now.value}},LocalLightsStill provides still){
   Box(Modifier.fillMaxSize().layout{m,c->val p=m.measure(c);layout(p.width,p.height){
    // Hidden, it is placed far off screen, not left unplaced: Compose releases an unplaced node's layers, so showing it
    // again recorded every one anew (round 3: one 324 ms frame). Off both axes, so no focus beam from the page reaches it.
