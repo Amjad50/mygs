@@ -855,6 +855,7 @@
   <item>@string/s_start</item>
   <item>@string/s_move_player</item>
   <item>@string/s_open_settings</item>
+  <item>@string/s_open_android_settings</item>
   <item>@string/s_open_game_details</item>
   <item>@string/s_open_game_menu</item>
   <item>@string/s_play_or_open_game</item>

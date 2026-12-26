@@ -885,6 +885,7 @@
  <string name="s_start">Start</string>
  <string name="s_move_player">Move player</string>
  <string name="s_open_settings">Open Settings</string>
+ <string name="s_open_android_settings">Open Android settings</string>
  <string name="s_open_game_details">Open game details</string>
  <string name="s_open_game_menu">Open game menu</string>
  <string name="s_play_or_open_game">Play or open game</string>

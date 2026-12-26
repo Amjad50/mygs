@@ -13,6 +13,7 @@ class ShortcutsTest {
   }
   expect("Home","Toggle Shortcuts",REMOTE_MENU)
   expect("Home","Open Settings",START)
+  expect("Home","Open Android settings",REMOTE_MENU,hold=true)
   expect("Home","Open Shortcuts",SELECT,hold=true)
   expect("Home","Toggle Notifications",SELECT)
   expect("Home","Search outside Games",X)
@@ -48,9 +49,9 @@ class ShortcutsTest {
   }
  }
 
- /** MyGS TV has the same shortcuts without the apps and inputs. */
- @Test fun mygsTvDropsOnlyTheAppsAndInputs(){
+ /** MyGS TV has the same shortcuts without the apps and inputs and Android's settings. */
+ @Test fun mygsTvDropsOnlyWhatTheHomeAppAdds(){
   fun keys(home:Boolean)=shortcuts(home).associate{it.title to it.shortcuts}
-  assertEquals(keys(true)-"Apps and inputs"-"Home"+("Library" to keys(true).getValue("Home")),keys(false))
+  assertEquals(keys(true)-"Apps and inputs"-"Home"+("Library" to keys(true).getValue("Home").filter{it.action!="Open Android settings"}),keys(false))
  }
 }
