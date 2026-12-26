@@ -151,7 +151,24 @@ pub(crate) fn automatic(record: &JobRecord) -> bool {
     record.payload["automatic"] == true
 }
 
+/// The payload flag of a job the owner sits and waits for, such as a store's support while
+/// signing in. It runs also while a game does, and a retry never waits long.
+pub(crate) const WAITED: &str = "signIn";
+
+/// The payload field with the store component a job fetches (`store_content`). Such a job is
+/// small and runs beside the download slots.
+pub(crate) const COMPONENT: &str = "component";
+/// The longest wait, in seconds, before a job the owner waits for is tried again.
+const WAITED_RETRY: u64 = 15;
+
+pub(crate) fn waited(record: &JobRecord) -> bool {
+    record.payload[WAITED] == true
+}
+
 fn counts_as_download(record: &JobRecord) -> bool {
+    if record.payload[COMPONENT].is_object() {
+        return false;
+    }
     match record.kind {
         JobKind::Extension => record
             .extension
@@ -434,7 +451,7 @@ impl State {
                         !extension_is_exclusive(job) && job.admission.pauses_while_playing
                     })
             }
-            kind => self.pause_transfers && transfer(kind),
+            kind => self.pause_transfers && transfer(kind) && !waited(record),
         }
     }
 
@@ -1103,6 +1120,44 @@ impl Registry {
         }
         self.0.schedule();
         Ok(())
+    }
+    /// The owner now waits for this job, which may have started in the background: it goes on
+    /// at once if it was paused or waited to try again.
+    pub fn wait_for(&self, id: &str) -> Result<()> {
+        {
+            let mut state = jobs::lock(&self.0.state);
+            let record = state.records.get(id).context("Job was not found")?;
+            if record.phase.finished() {
+                return Ok(());
+            }
+            let paused = matches!(
+                record.phase,
+                JobPhase::PausedByUser | JobPhase::PausedWhilePlaying | JobPhase::NeedsOwner { .. }
+            );
+            self.0.update(&mut state, id, |r| {
+                r.payload["automatic"] = false.into();
+                r.payload[WAITED] = true.into();
+                if paused {
+                    set_phase(r, JobPhase::Queued);
+                }
+            })?;
+            // Its run ends the wait and is queued again in its place.
+            let order = state.records[id].order;
+            if matches!(state.records[id].phase, JobPhase::WaitingRetry { .. })
+                && let Some(run) = state.runs.get_mut(id)
+            {
+                run.capacity_pause = Some(order);
+                run.stop.send_replace(true);
+            }
+        }
+        self.0.schedule();
+        Ok(())
+    }
+    /// Someone waits for an unfinished job: nothing else should start by itself now.
+    pub(crate) fn someone_waits(&self) -> bool {
+        jobs::lock(&self.0.state).records.values().any(|record| {
+            waited(record) && !record.phase.finished() && record.phase != JobPhase::PausedByUser
+        })
     }
     /// Completes only after the worker returned. Without `keep_data` the
     /// worker is then asked to remove partial data.
@@ -2240,7 +2295,10 @@ impl Shared {
                         stalled = true;
                         let _ = self.events.send(JobEvent::Stalled(id.clone()));
                     }
-                    let wait = retry_delay(&error, attempt, self.clock.jitter());
+                    let mut wait = retry_delay(&error, attempt, self.clock.jitter());
+                    if self.record(&id).is_some_and(|r| waited(&r)) {
+                        wait = wait.min(WAITED_RETRY);
+                    }
                     attempt = attempt.saturating_add(1);
                     let reason = retry_reason(&error.message, wait);
                     let waiting = self.update_with(&mut jobs::lock(&self.state), &id, false, |r| {

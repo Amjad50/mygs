@@ -80,7 +80,7 @@ fn failed_key(record: &JobRecord) -> String {
 
 /// A store's support download the owner accepted at sign-in.
 fn sign_in_support(record: &JobRecord) -> bool {
-    record.kind == JobKind::ToolInstall && record.payload[super::store_content::SIGN_IN] == true
+    record.kind == JobKind::ToolInstall && crate::operations::transfers::waited(record)
 }
 
 fn support_failed_key(record: &JobRecord) -> String {
@@ -238,6 +238,10 @@ pub fn on_job_event(
         }
         JobEvent::Stalled(id) => {
             let Some(record) = lookup(id) else { return };
+            // Nobody waits for what MyGS does by itself.
+            if crate::operations::transfers::automatic(&record) {
+                return;
+            }
             // Steam Cloud retries are quiet: the entry uploads by itself later.
             if record.kind == JobKind::CloudUpload
                 && record.store == crate::operations::cloud_upload::STORE

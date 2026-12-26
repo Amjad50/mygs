@@ -306,7 +306,7 @@ pub(crate) fn run(
     let (mut guardian, mut child) = spawn(&mut command).map_err(|e| {
         error(
             codes::ENVIRONMENT_REQUIRED,
-            "GOG support is missing. Reinstall MyGS",
+            "GOG support is not downloaded yet",
         )
         .with_detail(format!("gogdl could not start: {e}"))
     })?;

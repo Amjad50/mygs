@@ -89,10 +89,14 @@ struct Connection {
     pending: Mutex<BTreeMap<String, Pending>>,
     alive: AtomicBool,
 }
+/// Where the helper is now.
+pub(crate) type Program = Arc<dyn Fn() -> PathBuf + Send + Sync>;
+pub(crate) const MISSING_HELPER: &str = "Steam support is not downloaded yet";
 #[derive(Clone)]
 pub(crate) struct Helper {
     root: PathBuf,
-    executable: PathBuf,
+    /// Asked at each start: the helper may arrive while the host runs.
+    executable: Program,
     connection: Arc<tokio::sync::Mutex<Option<Arc<Connection>>>>,
     sequence: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
@@ -102,7 +106,7 @@ pub(crate) enum Transfer {
     Paused,
 }
 impl Helper {
-    pub fn new(root: PathBuf, executable: PathBuf) -> Self {
+    pub fn new(root: PathBuf, executable: Program) -> Self {
         Self {
             root,
             executable,
@@ -113,9 +117,9 @@ impl Helper {
     }
     pub fn available(&self) -> bool {
         use std::os::unix::fs::PermissionsExt;
-        self.executable.is_absolute()
-            && self
-                .executable
+        let executable = (self.executable)();
+        executable.is_absolute()
+            && executable
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     }
@@ -132,11 +136,12 @@ impl Helper {
         if let Some(c) = guard.as_ref().filter(|c| c.alive.load(Ordering::Acquire)) {
             return Ok(c.clone());
         }
+        let executable = (self.executable)();
         ensure!(
-            self.executable.is_absolute() && self.executable.is_file(),
-            "Steam support is unavailable. Reinstall MyGS"
+            executable.is_absolute() && executable.is_file(),
+            MISSING_HELPER
         );
-        let mut command = Command::new(&self.executable);
+        let mut command = Command::new(&executable);
         command
             .env("MYGS_STEAM_ROOT", &self.root)
             .stdin(std::process::Stdio::piped())
@@ -553,6 +558,9 @@ pub(crate) fn job_error(
 mod tests {
     use super::*;
     use mygs_downloads::ErrorCategory as C;
+    fn at(path: PathBuf) -> Program {
+        Arc::new(move || path.clone())
+    }
     fn helper_error(code: Option<&str>, raw: &str) -> anyhow::Error {
         anyhow::Error::new(HelperFailure {
             raw: raw.into(),
@@ -703,7 +711,7 @@ for line in sys.stdin:
  print(json.dumps({'id':req['id'],'ok':False,'error_code':req['operation'],'error':'private-canary-token-not-a-message','retry_after':req['payload'].get('retry_after')}),flush=True)
 "#).unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-        let helper = Helper::new(root.path().into(), script);
+        let helper = Helper::new(root.path().into(), at(script));
         for (code, action) in [
             ("language_unavailable", "language"),
             ("credential_store_unavailable", "keyring"),
@@ -750,7 +758,7 @@ for line in sys.stdin:
         let exe = d.path().join("blocked.py");
         fs::write(&exe, "#!/usr/bin/python3\nimport time\ntime.sleep(10)\n").unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
-        let helper = Helper::new(d.path().into(), exe);
+        let helper = Helper::new(d.path().into(), at(exe));
         let result = tokio::time::timeout(Duration::from_secs(1), async {
             for _ in 0..4 {
                 if helper
@@ -784,7 +792,7 @@ for line in sys.stdin:
         let exe = d.path().join("idle.py");
         fs::write(&exe, "#!/usr/bin/python3\nimport time\ntime.sleep(30)\n").unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
-        let helper = Helper::new(d.path().into(), exe);
+        let helper = Helper::new(d.path().into(), at(exe));
         let handle = runtime.handle().clone();
         let started = helper.clone();
         let c = runtime
@@ -804,7 +812,7 @@ for line in sys.stdin:
     #[tokio::test]
     async fn oversized_request_is_rejected_before_starting_a_helper() {
         let d = tempfile::tempdir().unwrap();
-        let helper = Helper::new(d.path().into(), d.path().join("does-not-exist"));
+        let helper = Helper::new(d.path().into(), at(d.path().join("does-not-exist")));
         let error = helper
             .call("login.start", json!({"password":"x".repeat(70000)}))
             .await

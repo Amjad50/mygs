@@ -399,7 +399,7 @@ fn installs_plan_like_the_older_epic_install() {
     assert_eq!(account.state, AccountState::Unavailable);
     assert_eq!(
         account.message.as_deref(),
-        Some("Epic Games support unavailable. Reinstall MyGS.")
+        Some("Epic Games support is not downloaded yet.")
     );
     assert!(account.name.is_none());
     let missing = f.store.plan_install(&request).unwrap_err();

@@ -27,28 +27,6 @@ pub use vault::{SecretService, Vault};
 /// The folder this store's games install into inside a game location.
 pub const GAMES_FOLDER: &str = "GOG";
 
-/// What adding GOG downloads: heroic-gogdl 1.4.0 (commit `6c6ef53f`), GPL-3.0, run as
-/// a separate program.
-pub fn content() -> mygs_store_contract::StoreContent {
-    let assets = [
-        (
-            "x86_64",
-            "https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.0/gogdl_linux_x86_64",
-            "2aa2b59c83d3bfbe7b60ead91c6297b263b5d1e6c233a04b7409bafe26738f02",
-        ),
-        (
-            "aarch64",
-            "https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.0/gogdl_linux_arm64",
-            "3df71cb07603b5d17fd914c96d17e4b381fad5a5705dc7dd3e3ff7a3856c6cc3",
-        ),
-    ];
-    mygs_store_contract::StoreContent::Tools(
-        mygs_store_contract::content::pinned_for_arch("gogdl", "1.4.0", 64 << 20, &assets)
-            .into_iter()
-            .collect(),
-    )
-}
-
 /// A GOG product id: digits only, so it is safe in a path.
 pub(crate) fn valid_id(id: &str) -> bool {
     (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
