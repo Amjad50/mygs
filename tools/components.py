@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -169,6 +170,11 @@ def publish(output, components):
         # gh refuses a tag that exists, so a published part is never replaced.
         subprocess.run(['gh', 'release', 'create', tag, '--repo', REPOSITORY, '--title', f"{entry['name']} {entry['version']}",
                         '--notes', 'Downloaded by MyGS when a store needs it.', *sorted(map(str, folder.iterdir()))], check=True)
+    # GitHub serves a new file from everywhere only after some seconds.
+    for _ in range(12):
+        if all(map(published, components)):
+            return
+        time.sleep(10)
     refuse_unpublished(components)
 
 
