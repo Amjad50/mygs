@@ -276,12 +276,14 @@ pub fn configure_helpers(app_dir: &Path, resources: Option<&Path>) {
 /// How long a forwarded store operation may take on the host.
 pub(super) fn forward_timeout(op: &str) -> Duration {
     Duration::from_secs(
+        // Steam gives a large library four minutes.
+        if op == "store.sync" {
+            300
         // A sign-in step can wait on the store (Epic answers a poll after up to 30 s), and
-        // a sync or an import reads the whole library.
-        if matches!(
+        // an import reads the whole library.
+        } else if matches!(
             op,
             "store.sign-in"
-                | "store.sync"
                 | "store.import"
                 | "compatibility.storage"
                 | "compatibility.storage.remove"

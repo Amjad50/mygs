@@ -575,10 +575,6 @@ async fn an_old_version_goes_after_the_new_one_is_in_use() {
         added.available().unwrap()["stores"][0]["content"],
         "missing"
     );
-    assert!(sign_in_waits(
-        &folder,
-        &added.stores.policy("gog").unwrap().content
-    ));
     added.remove_old();
     assert_eq!(names(&folder), [new.partial().as_str(), "gogdl", "gogdl-1"]);
 
@@ -757,10 +753,9 @@ async fn a_sign_in_joins_the_running_download_and_goes_ahead() {
     assert_eq!(phases(), [JobPhase::Running, JobPhase::Queued]);
     let folder = added.content.join("gog");
     let content = list("gog");
-    assert!(sign_in_waits(&folder, &content));
+    assert!(!content[0].ready(&folder));
     go.store(true, Ordering::SeqCst);
     until("the helper is there", || content[0].ready(&folder)).await;
-    assert!(!sign_in_waits(&folder, &content), "signing in can go on");
     let store = added.available().unwrap()["stores"][0].clone();
     let parts: Vec<_> = store["components"]
         .as_array()
@@ -915,6 +910,44 @@ async fn an_update_brings_its_components_before_the_restart() {
     std::fs::write(&file, "{").unwrap();
     assert!(newer_list(&file).is_err());
     assert!(newer_list(&dir.path().join("none")).is_err());
+}
+
+/// An older MyGS had the part for playing in its package: where the store's own files for
+/// playing are, it is fetched without being asked, once someone is signed in.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_already_plays_gets_the_part_for_playing_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    for plays in [false, true] {
+        let folder = dir.path().join(plays.to_string());
+        let stores = Arc::new(StoreRegistry::new());
+        let policy = super::super::store_registry::HostPolicy {
+            content: vec![
+                tool("gog", "gogdl", "2", b"tool"),
+                tool("gog", "core", "2", b"tool"),
+            ],
+            plays_here: Some(Arc::new(move || plays)),
+            ..super::super::store_registry::contract_store_policy("gog", None)
+        };
+        let store = mygs_store_gog::GogStore::new(
+            mygs_store_gog::GogConfig {
+                data_dir: folder.join("data/gog"),
+                gogdl: folder.join("none"),
+            },
+            Arc::new(super::super::store_registry::tests::Untouched),
+            Arc::new(super::super::store_registry::tests::Untouched),
+        );
+        stores.register_store(Box::new(store), policy);
+        let clock = Arc::new(SystemClock);
+        let jobs = Registry::open(folder.join("jobs"), Default::default(), clock).unwrap();
+        let added = Added::new(stores, Arc::new(jobs), &folder);
+        added.fetch_missing(0, None).await;
+        assert!(added.jobs.list().is_empty(), "nobody is signed in");
+        sign_in_to_gog(&folder);
+        added.fetch_missing(0, None).await;
+        let jobs = jobs_of(&added, "gog");
+        assert_eq!(jobs.len(), if plays { 2 } else { 1 });
+        assert!(jobs.iter().all(|job| job.payload["automatic"] == true));
+    }
 }
 
 /// The store hears of a component once, after its folder is in place. What it could not deal

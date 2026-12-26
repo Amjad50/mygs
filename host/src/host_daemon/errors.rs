@@ -1,7 +1,8 @@
 //! Typed error replies of the control socket.
 //!
 //! A typed failure is
-//! `{"ok":false,"message":"<sentence>","error":{"category","code","message"}}`, with the
+//! `{"ok":false,"message":"<sentence>","error":{"category","code","message","retry_after"?}}`
+//! (`retry_after` in seconds, when the store says how long to wait), with the
 //! launch-time `choice` beside it when the store gives one. `message` repeats the sentence at
 //! the top level, so a reader that takes `error` as a string (an older desktop or a remote
 //! host) falls back to it. A store's `detail` is never sent; it goes to the log, redacted.
@@ -19,6 +20,9 @@ pub(crate) fn typed_reply(error: &StoreError, message: &str, choice: Option<Valu
         "message": message,
         "error": {"category": error.category, "code": error.code, "message": message},
     });
+    if let Some(seconds) = error.retry_after {
+        reply["error"]["retry_after"] = json!(seconds);
+    }
     if let Some(choice) = choice {
         reply["choice"] = choice;
     }

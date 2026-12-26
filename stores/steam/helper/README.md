@@ -112,6 +112,11 @@ Steam connections and release advisory locks.
 | `cancel` | `{request_id}` | `{cancelled:boolean}` |
 | `uninstall` | `{appId}` | `{uninstalled:true,preserved_saves:true}` |
 
+A login state `error` has an `error_code`: `signin_rejected` for the account, password or
+Steam Guard code, `request_failed` for a lost connection, `rate_limited` with `retry_after`
+in seconds when it is known. Without a code Steam gave another answer. A refused
+`login.submit` answers with the same codes.
+
 `steam_id`, `display_name` and `error` are nullable in status. Authentication means
 an active authenticated Steam connection with its ownership cache populated.
 

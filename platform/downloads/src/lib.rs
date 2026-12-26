@@ -496,6 +496,9 @@ struct Entry {
     started: u64,
     auto_order: Option<u64>,
     pending: Option<u64>,
+    /// Waits for every game to end, whatever "Pause while gaming" says.
+    #[serde(default)]
+    only_idle: bool,
     #[serde(skip)]
     attached: bool,
     #[serde(skip)]
@@ -552,7 +555,8 @@ impl Inner {
     }
     /// Automatic work waits while gaming whatever "Pause while gaming" says.
     fn gaming_holds(&self, e: &Entry) -> bool {
-        self.gaming && (self.settings.pause_while_gaming || e.kind == RequestKind::Automatic)
+        self.gaming
+            && (self.settings.pause_while_gaming || e.only_idle || e.kind == RequestKind::Automatic)
     }
     fn held(&self, e: &Entry) -> bool {
         e.manual
@@ -810,6 +814,7 @@ impl Scheduler {
                     started: 0,
                     auto_order: None,
                     pending: (kind == RequestKind::User).then_some(order),
+                    only_idle: false,
                     attached: true,
                     active: false,
                     selected: false,
@@ -849,6 +854,14 @@ impl Scheduler {
     pub fn set_gaming(&self, gaming: bool) -> Result<()> {
         self.change(|inner| {
             inner.gaming = gaming;
+            Ok(())
+        })
+    }
+    /// For work the host started itself that the automatic updates setting does not hold.
+    pub fn only_while_idle(&self, key: &JobKey) -> Result<()> {
+        self.change(|inner| {
+            let i = inner.index(key)?;
+            inner.entries[i].only_idle = true;
             Ok(())
         })
     }

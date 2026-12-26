@@ -52,6 +52,8 @@ const REST: u64 = 10 * 60;
 pub enum Reason {
     GameSetup,
     SignIn,
+    /// A game's own download needs the component the store works with.
+    GameFiles,
     /// By the host itself: a store with an account lacks a component of this version.
     Update,
 }
@@ -61,6 +63,7 @@ impl Reason {
         match self {
             Self::GameSetup => "game-setup",
             Self::SignIn => "sign-in",
+            Self::GameFiles => "game-files",
             Self::Update => "update",
         }
     }
@@ -89,28 +92,12 @@ pub fn not_added() -> StoreError {
     )
 }
 
-/// `store-support-required`: a sign-in before the store's pinned tools are downloaded.
-pub fn support_required() -> StoreError {
-    StoreError::new(
-        ErrorCategory::Conflict,
-        codes::STORE_SUPPORT_REQUIRED,
-        "Download this store's support to sign in",
-    )
-}
-
-/// The components `reason` waits for: a sign-in needs only the first of the list.
+/// The components `reason` waits for: a sign-in and a game's files need only the first.
 fn needed(content: &[Component], reason: Reason) -> &[Component] {
     match reason {
-        Reason::SignIn => &content[..content.len().min(1)],
+        Reason::SignIn | Reason::GameFiles => &content[..content.len().min(1)],
         Reason::GameSetup | Reason::Update => content,
     }
-}
-
-/// The component the store's sign-in needs is not in `folder` yet.
-pub(crate) fn sign_in_waits(folder: &Path, content: &[Component]) -> bool {
-    needed(content, Reason::SignIn)
-        .iter()
-        .any(|component| !component.ready(folder))
 }
 
 /// The folder a store's downloaded content lives in.
@@ -143,6 +130,32 @@ impl Added {
             shared.stores.registry().clone(),
             &shared.options.library.data_home,
         ))
+    }
+
+    /// For a registry that knows its host's data folder.
+    pub(crate) fn in_registry(stores: Arc<StoreRegistry>, jobs: Arc<Registry>) -> Option<Self> {
+        let data_home = stores.data_home()?.to_owned();
+        Some(Self::new(stores, jobs, &data_home))
+    }
+
+    pub(crate) fn is_first(&self, id: &str, name: &str) -> bool {
+        self.stores
+            .policy(id)
+            .is_ok_and(|policy| policy.content.first().is_some_and(|c| c.name == name))
+    }
+
+    pub(crate) fn has_parts(&self, id: &str) -> bool {
+        self.stores
+            .policy(id)
+            .is_ok_and(|policy| !policy.content.is_empty())
+    }
+
+    /// Every component of the store is there; never for one that has none.
+    pub(crate) fn all_ready(&self, id: &str) -> bool {
+        self.stores.policy(id).is_ok_and(|policy| {
+            let folder = self.content.join(id);
+            !policy.content.is_empty() && policy.content.iter().all(|c| c.ready(&folder))
+        })
     }
 
     /// The built-in stores, in registration order.
@@ -224,7 +237,6 @@ impl Added {
 
     /// Queues, in the background, what the store needs to play beyond its sign-in (Steam's
     /// core).
-    #[allow(dead_code)] // No caller yet: when to fetch it early is an open choice.
     pub(crate) fn prepare_to_play(&self, id: &str) -> Result<()> {
         self.queue_content(id, Reason::GameSetup, false)
     }
@@ -281,7 +293,8 @@ impl Added {
 
     /// Fetches, in the background, what the stores with an account lack of this version's
     /// components, or of the `newer` list. What only playing needs comes only where a version
-    /// of it was before. A store without an account starts nothing. What failed since `since`
+    /// of it was before, or where the store's own files for playing are (an older MyGS brought
+    /// its part in its package). A store without an account starts nothing. What failed since `since`
     /// (this host's start) rests for `REST`; what the owner cancelled, or what came wrong,
     /// waits for the next start.
     pub(crate) async fn fetch_missing(&self, since: u64, newer: Option<&[Component]>) {
@@ -297,9 +310,13 @@ impl Added {
             let mut missing = newer.unwrap_or(&policy.content).to_vec();
             missing.retain(|component| component.store == id);
             let signs_in = missing.first().map(|first| first.name.clone());
+            let plays = missing.iter().any(|component| !component.ready(&folder))
+                && policy.plays_here.as_ref().is_some_and(|plays| plays());
             missing.retain(|component| {
                 !component.ready(&folder)
-                    && (Some(&component.name) == signs_in.as_ref() || was_here(&folder, component))
+                    && (Some(&component.name) == signs_in.as_ref()
+                        || plays
+                        || was_here(&folder, component))
                     && !self.job(&id, component).is_some_and(|job| {
                         !job.phase.finished()
                             || job.updated >= since

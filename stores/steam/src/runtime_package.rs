@@ -109,6 +109,13 @@ pub(crate) fn require_payload(config: &RuntimeConfig) -> Result<()> {
     Ok(())
 }
 
+/// Valve's own files are in place, whether or not MyGS's part of the core is.
+pub fn payload_installed() -> bool {
+    config_from_environment()
+        .and_then(|config| require_payload(&config))
+        .is_ok()
+}
+
 /// The standalone core can run on this machine: its program and its payload files are here.
 pub fn core_installed() -> bool {
     RuntimeConfig::from_env()
@@ -242,6 +249,11 @@ pub async fn page_status() -> Value {
 /// core into MyGS-owned data, copies verified native tools, and checks every file.
 pub async fn setup() -> Result<Value> {
     queue::setup().await
+}
+
+/// The same set-up started by the host itself: it runs only while no game does.
+pub async fn setup_in_background() -> Result<Value> {
+    queue::setup_in_background().await
 }
 
 /// Copies this MyGS build's native tools into an installed core whose tools are stale,
