@@ -5,6 +5,9 @@
 set -eu
 
 links=https://get.mygamestation.app/info
+# The package repository, and the SHA-256 of the key that signs it. Without one there is no repository yet.
+repo=https://repo.mygamestation.app
+key=
 work=
 # "installed", or "updated" once a MyGS is found here.
 done=installed
@@ -73,6 +76,64 @@ drivers() {
 	echo lib32-mesa
 }
 
+# Whether this system could get MyGS with its own updates, but does not yet.
+no_repository() {
+	[ -n "$key" ] || return 1
+	case $system in
+		arch) ! pacman-conf --repo mygs >/dev/null 2>&1 ;;
+		fedora) [ ! -e /etc/yum.repos.d/mygs.repo ] ;;
+		ubuntu) [ ! -e /etc/apt/sources.list.d/mygs.sources ] ;;
+		linux) return 1 ;;
+	esac
+}
+put() { as_root mkdir -p "${1%/*}" && as_root tee "$1" >/dev/null && as_root chmod 644 "$1"; }
+add_repository() {
+	fetch "$repo/mygs.asc" >"$work/mygs.asc" && printf '%s  %s\n' "$key" "$work/mygs.asc" | sha256sum -c --quiet >/dev/null 2>&1 || return 1
+	case $system in
+		arch)
+			signer=$(gpg --homedir "$work" --show-keys --with-colons "$work/mygs.asc" 2>/dev/null | awk -F: '/^fpr/ { print $10; exit }')
+			[ -n "$signer" ] && as_root pacman-key --add "$work/mygs.asc" >/dev/null 2>&1 &&
+				as_root pacman-key --lsign-key "$signer" >/dev/null 2>&1 || return 1
+			printf '\n[mygs]\nSigLevel = Required\nServer = %s/arch/$arch\n' "$repo" | as_root tee -a /etc/pacman.conf >/dev/null
+			;;
+		fedora)
+			put /etc/pki/rpm-gpg/RPM-GPG-KEY-mygs <"$work/mygs.asc" && put /etc/yum.repos.d/mygs.repo <<-END
+				[mygs]
+				name=MyGS
+				baseurl=$repo/fedora/x86_64
+				enabled=1
+				gpgcheck=1
+				repo_gpgcheck=1
+				gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-mygs
+				metadata_expire=6h
+			END
+			;;
+		ubuntu)
+			put /etc/apt/keyrings/mygs.asc <"$work/mygs.asc" && put /etc/apt/sources.list.d/mygs.sources <<-END
+				Types: deb
+				URIs: $repo/ubuntu
+				Suites: ./
+				Architectures: amd64
+				Signed-By: /etc/apt/keyrings/mygs.asc
+			END
+			;;
+	esac
+}
+repository() {
+	if add_repository; then
+		say 'New versions of MyGS now come with the updates of your system.'
+	else
+		say 'The MyGS repository was not added. MyGS itself is fine and still updates from the app.'
+	fi
+}
+workplace() {
+	work=$(mktemp -d "${TMPDIR:-/var/tmp}/mygs-install.XXXXXXXX")
+	trap 'rm -rf "$work"' EXIT
+	trap 'exit 1' HUP INT TERM
+	# apt reads the package as its own user.
+	chmod 755 "$work"
+}
+
 firewall() {
 	if command -v firewall-cmd >/dev/null && systemctl -q is-active firewalld 2>/dev/null; then
 		echo firewalld
@@ -101,6 +162,7 @@ plan() {
 		ubuntu) say '  - turn on 32-bit packages, and install it with apt, with the libraries it needs' ;;
 		linux) say "  - install it for your user only, in ~/.local/opt/mygs-desktop" ;;
 	esac
+	! no_repository || say '  - add the MyGS repository, so MyGS updates together with your system'
 	[ "$system" = linux ] || [ -z "$wall" ] || say '  - let your other devices reach MyGS through the firewall (UDP 48189 and 48190)'
 	[ "$system" = linux ] || [ "$(id -u)" = 0 ] || say 'It asks for your password for the system changes.'
 }
@@ -176,6 +238,12 @@ main() {
 	if [ -n "$old" ]; then
 		if at_least "$old" "$version"; then
 			say "MyGS $old is installed, and that is the newest version."
+			if no_repository; then
+				say 'This adds the MyGS repository, so MyGS updates together with your system.'
+				agreed
+				workplace
+				repository
+			fi
 			exit 0
 		fi
 		done=updated
@@ -184,16 +252,13 @@ main() {
 	plan
 	agreed
 
-	work=$(mktemp -d "${TMPDIR:-/var/tmp}/mygs-install.XXXXXXXX")
-	trap 'rm -rf "$work"' EXIT
-	trap 'exit 1' HUP INT TERM
-	# apt reads the package as its own user.
-	chmod 755 "$work"
+	workplace
 	say "Downloading $file"
 	download "$url" >"$work/$file" || fail 'The download did not finish. Try again.'
 	printf '%s  %s\n' "$sum" "$work/$file" | sha256sum -c --quiet >/dev/null 2>&1 || fail 'The download is damaged. Try again.'
 	"install_$system"
 	[ "$system" = linux ] || [ -z "$wall" ] || open_firewall
+	! no_repository || repository
 	if [ -z "$old" ]; then
 		say "MyGS $version is installed. Open MyGS from the menu."
 	elif pgrep -x mygs >/dev/null 2>&1; then
