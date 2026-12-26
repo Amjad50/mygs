@@ -290,6 +290,7 @@ pub(crate) fn view<'a>(app: &'a App, question: &'a Question, shown: bool) -> Ele
         icon: None,
         body: Some(body.into()),
         error: None,
+        sent: None,
         answers: choices(app, question),
         prefix: "",
         close: press(DISMISS),

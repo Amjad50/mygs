@@ -183,7 +183,7 @@ fn refresh(app: &App) -> Element<'_, Message> {
         app.status_line()
     };
     let press = Message::Chrome(Chrome::Refresh);
-    let icon: Element<'_, Message> = if app.refreshing {
+    let icon: Element<'_, Message> = if app.refreshing || !app.accounts.stores.syncing.is_empty() {
         crate::ui::loading::spinner(tokens::CHROME_ICON, palette.muted, 0.)
     } else {
         let strength = if free { 1. } else { tokens::DISABLED };

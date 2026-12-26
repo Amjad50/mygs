@@ -126,6 +126,8 @@ pub struct SignIn {
     pub store: String,
     /// The store's current step; `None` before the first answer or once stopped.
     pub step: Option<Value>,
+    /// The step that was left for one the store still prepares; an error leads back to it.
+    left: Option<Value>,
     /// The methods the store offered; the first one starts, the others are switches.
     pub methods: Vec<String>,
     pub busy: bool,
@@ -138,6 +140,11 @@ pub struct SignIn {
 }
 
 impl SignIn {
+    /// Shows at once that the next step is on its way.
+    fn leave(&mut self) {
+        self.left = self.step.take();
+    }
+
     fn step_is(&self, name: &str) -> bool {
         self.step.as_ref().is_some_and(|s| s["step"] == name)
     }
@@ -269,6 +276,16 @@ impl Stores {
         connected.iter().map(|id| self.sync(id, false)).collect()
     }
 
+    /// The status line while libraries sync: the first store's name, and how many more.
+    pub fn syncing_line(&self) -> Option<String> {
+        let mut all = self.entries.iter().filter(|e| self.syncing.contains(&e.id));
+        let line = tr_with("Syncing {name} library", &[("name", &all.next()?.name)]);
+        Some(match all.count() {
+            0 => line,
+            more => format!("{line} +{more}"),
+        })
+    }
+
     /// The stores with accounts, in the host's order (`accountStores`).
     pub fn account_stores(&self) -> Vec<&Entry> {
         self.entries
@@ -357,11 +374,18 @@ impl Stores {
             .as_ref()
             .map_or(Value::Null, |s| s["version"].clone());
         signin.noticed = true;
+        signin.leave();
         self.send(json!({"input": "accept", "version": version}))
     }
 
     /// A method switch (`chooseMethod`).
     pub fn choose(&mut self, method: &str) -> Vec<Request> {
+        // A code to scan takes the store a while; the forms are there at once.
+        if method == "qr"
+            && let Some(signin) = self.sign_in.as_mut().filter(|s| s.step.is_some())
+        {
+            signin.leave();
+        }
         self.send(json!({"input": "choose", "method": method}))
     }
 
@@ -553,7 +577,9 @@ impl Stores {
         let Some(signin) = self.sign_in.as_mut() else {
             return;
         };
+        signin.left = None;
         if step["step"] == "choose" {
+            signin.step = None;
             signin.methods = step["methods"]
                 .as_array()
                 .into_iter()
@@ -574,10 +600,11 @@ impl Stores {
             out.requests.push(Self::cancel_on_store(id));
             return;
         }
-        // A driven browser starts at once; the window opens at once when it was asked for.
+        // A driven browser starts at once; the window when it was asked for, or is the only way.
+        let asked = std::mem::take(&mut signin.open_window) || signin.methods.is_empty();
         let start = match step["step"].as_str() {
             Some("browser_capture") => Some("browser_capture"),
-            Some("web_page") if std::mem::take(&mut signin.open_window) => Some("web_page"),
+            Some("web_page") if asked => Some("web_page"),
             _ => None,
         };
         signin.step = Some(step);
@@ -664,6 +691,10 @@ impl Stores {
                     Err(error) => {
                         if let Some(signin) = self.sign_in.as_mut() {
                             signin.error = message(&error);
+                            if let Some(left) = signin.left.take() {
+                                signin.step = Some(left);
+                                return out;
+                            }
                             // A failed poll ended the attempt on the store: stop polling and
                             // offer Try again. `busy` means the attempt still runs.
                             if (signin.step_is("qr") || signin.step_is("waiting"))
@@ -1087,7 +1118,8 @@ pub fn sign_in_view(signin: Option<&SignIn>) -> (usize, View) {
     }
     if web_flow(signin) {
         return match s.web.as_ref().map(|w| w["state"].clone()) {
-            Some(state) if state == "exchanging" => (1, View::Exchanging),
+            // Connected: the account is read, then the window closes.
+            Some(state) if state == "exchanging" || state == "connected" => (1, View::Exchanging),
             Some(state) if state == "waiting" => (1, View::WebWaiting),
             _ if s.busy => (0, View::Opening),
             _ => (0, View::Open),
@@ -1377,13 +1409,13 @@ pub mod tests {
     fn a_web_sign_in_opens_the_window_and_finishes_when_it_connects() {
         let mut stores = loaded();
         let r = stores.begin_sign_in("web");
-        step(
+        // The store has no other way, so its window opens by itself.
+        let out = step(
             &mut stores,
             r,
             json!({"step": "web_page", "url": "https://sign-in.example.test/", "finish_prefix": "https://localhost/finished"}),
         );
-        assert_eq!(sign_in_view(stores.sign_in.as_ref()), (0, View::Open));
-        let r = stores.open_web();
+        let r = out.requests;
         assert_eq!(r[0].op, "store.web-sign-in.start");
         assert_eq!(r[0].payload, json!({"store": "web", "name": "Web Store"}));
         assert_eq!(sign_in_view(stores.sign_in.as_ref()), (0, View::Opening));
@@ -1400,6 +1432,11 @@ pub mod tests {
             0.0,
         );
         assert_eq!(ops(&out.requests), ["store.account"]);
+        assert_eq!(
+            sign_in_view(stores.sign_in.as_ref()),
+            (1, View::Exchanging),
+            "it does not offer the window again"
+        );
         let out = stores.reply(
             out.requests[0].then.clone(),
             Ok(json!({"state": "connected", "name": "Web"})),
@@ -1456,8 +1493,7 @@ pub mod tests {
         // A window that opens after Cancel is closed.
         let mut stores = loaded();
         let r = stores.begin_sign_in("web");
-        step(&mut stores, r, json!({"step": "web_page"}));
-        let r = stores.open_web();
+        let r = step(&mut stores, r, json!({"step": "web_page"})).requests;
         stores.cancel_sign_in();
         let out = stores.reply(
             r[0].then.clone(),

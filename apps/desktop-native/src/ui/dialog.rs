@@ -50,6 +50,9 @@ pub struct Window<'a, M> {
     pub body: Option<Element<'a, M>>,
     /// Why the last answer failed. It stands above the answers and does not scroll away.
     pub error: Option<String>,
+    /// What was sent and is not answered yet: beside the answers, where it does not scroll away
+    /// and moves nothing.
+    pub sent: Option<String>,
     /// In the order they stand (`state::dialogs::answers`); `layer` takes the same list. A
     /// locked one takes no press.
     pub answers: Vec<Choice>,
@@ -170,6 +173,16 @@ impl<'a, M: Clone + 'static> Window<'a, M> {
                 column(buttons).spacing(tokens::SPACE_3).into()
             } else {
                 row(buttons).spacing(tokens::SPACE_3).into()
+            };
+            let line: Element<'a, M> = match self.sent {
+                Some(words) => row![
+                    super::loading::waiting(words, p),
+                    Space::new().width(Length::Fill),
+                    line
+                ]
+                .align_y(iced::Alignment::Center)
+                .into(),
+                None => line,
             };
             let line = container(line).width(Length::Fill).align_x(if centred {
                 iced::alignment::Horizontal::Center
@@ -774,6 +787,7 @@ mod window_tests {
             icon: None,
             body: Some(Space::new().height(high).into()),
             error: None,
+            sent: None,
             answers,
             prefix: "a:",
             close: "close".into(),

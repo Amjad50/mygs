@@ -264,6 +264,8 @@ pub(crate) struct Sheet {
     pub icon: Option<&'static str>,
     pub body: Vec<Part>,
     pub error: Option<String>,
+    /// See `Window::sent`.
+    pub sent: Option<String>,
     pub answers: Vec<Choice>,
     /// What the answers' focus keys begin with.
     pub prefix: &'static str,
@@ -520,6 +522,7 @@ fn window<'a>(
         icon: sheet.icon,
         body,
         error: sheet.error,
+        sent: sheet.sent,
         answers: sheet.answers,
         prefix: sheet.prefix,
         close,

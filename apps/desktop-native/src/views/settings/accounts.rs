@@ -74,6 +74,21 @@ pub struct Typed {
     pub code: String,
 }
 
+impl Typed {
+    /// The store has answered what was sent. It stays only after an error that was not about
+    /// it, such as a lost connection; a rejected password keeps the name.
+    fn answered(&mut self, result: &Result<Value, Value>) {
+        match result {
+            Ok(_) => *self = Self::default(),
+            Err(error) if error["code"] == "signin-rejected" => {
+                self.password.clear();
+                self.code.clear();
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 impl std::fmt::Debug for Typed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Typed")
@@ -84,7 +99,8 @@ impl std::fmt::Debug for Typed {
 #[derive(Default)]
 pub struct AccountsPage {
     support: Option<support::Support>,
-    available: Vec<Value>,
+    /// What the host said of the stores' support; `None` until it has answered.
+    available: Option<Vec<Value>>,
     pub stores: Stores,
     /// The store whose menu, sign-out question or sign-in is open.
     pub menu: Option<String>,
@@ -183,11 +199,14 @@ fn keep_pictures(app: &mut App) {
 
 /// The store list and accounts, read once at start (`stores.start`).
 pub fn boot(app: &mut App) -> Task<Message> {
-    run(app.accounts.stores.load())
+    Task::batch([run(app.accounts.stores.load()), support::available()])
 }
 
 /// The title bar's Refresh: every connected store syncs its library.
 pub fn refresh(app: &mut App) -> Task<Message> {
+    if !app.accounts.stores.loaded {
+        return boot(app);
+    }
     run(app.accounts.stores.sync_connected())
 }
 
@@ -340,7 +359,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     match msg {
         Msg::Available(result) => {
             if let Ok(v) = result {
-                app.accounts.available = v["stores"].as_array().cloned().unwrap_or_default();
+                app.accounts.available = v["stores"].as_array().cloned();
             }
             Task::none()
         }
@@ -364,6 +383,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                     .unwrap_or("unknown");
                 mygs_library::log::line("native", &format!("store request failed error={code}"));
             }
+            if matches!(&then, Then::Step(_, at) if *at == app.accounts.stores.revision()) {
+                app.accounts.typed.answered(&result);
+            }
+            let failed = result.is_err();
             let out = app.accounts.stores.reply(then, result, now_secs());
             if signed_out {
                 app.accounts.confirm = None;
@@ -373,10 +396,18 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             }
             let mut tasks = vec![run(out.requests)];
             if out.refresh {
+                // The games of a first sync are read now: still no empty library.
+                app.library.loading |=
+                    app.library.games.is_empty() && !app.library.hosts().is_empty();
                 tasks.push(crate::views::library::read_hosts(app, false));
             }
             if let Some(status) = out.status {
                 app.accounts.stores.notice = status;
+            }
+            let notice = std::mem::take(&mut app.accounts.stores.notice);
+            if !notice.is_empty() {
+                let until = std::time::Instant::now() + Duration::from_secs(4);
+                app.connection = Some((notice, !failed, until));
             }
             if out.show_window {
                 // The sign-in window had the focus; the app's comes back as it was (`window.show`).
@@ -444,6 +475,13 @@ pub fn sync(app: &mut App) -> Task<Message> {
         app.accounts.confirm = None;
     }
     settle(app);
+    if app.route.modal.is_empty()
+        && app.focus.focused.as_deref() == Some("library-empty")
+        && crate::views::library::waiting(app)
+    {
+        // The first sync put placeholders where its button was.
+        crate::views::library::restore_focus(app);
+    }
     if opening {
         Task::batch([run(requests), support::available()])
     } else {
@@ -620,12 +658,6 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
     }
 }
 
-/// The status line's word for the last account change (`stores.notice`).
-pub fn notice(app: &App) -> Option<String> {
-    let notice = &app.accounts.stores.notice;
-    (!notice.is_empty()).then(|| notice.clone())
-}
-
 impl std::fmt::Debug for Msg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::mem::discriminant(self).fmt(f)
@@ -635,6 +667,7 @@ impl std::fmt::Debug for Msg {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::app::Section;
     use crate::input::InputMode;
     use crate::state::stores::tests::{list, menu_page};
     use serde_json::json;
@@ -785,6 +818,47 @@ pub(crate) mod tests {
         pad(&mut app, "confirm");
         assert!(app.route.modal.is_empty(), "the list closes and it runs");
         assert_eq!(focused(&app), ADD);
+    }
+
+    #[test]
+    fn the_empty_library_signs_in_and_shows_placeholders_until_the_first_games() {
+        let mut app = bar();
+        let library = |app: &mut App, games: Value| {
+            let read = json!({"online": true, "games": games});
+            let msg = crate::views::library::Msg::Read("local".into(), Ok(read));
+            let _ = app.update(Message::Library(msg));
+        };
+        let says = |app: &App, words: &str| {
+            let all = crate::test_support::texts(app.view());
+            all.iter().any(|w| w == words)
+        };
+        library(&mut app, json!([]));
+        assert!(says(&app, "No games yet"));
+        crate::views::library::restore_focus(&mut app);
+        assert_eq!(focused(&app), "library-empty");
+        pad(&mut app, "confirm");
+        assert_eq!(app.route.modal, CHOOSE);
+        pad(&mut app, "back");
+        assert_eq!(focused(&app), "library-empty", "Back leads back to it");
+        pad(&mut app, "confirm");
+        pad(&mut app, "confirm");
+        let then = Then::Step("test".into(), app.accounts.stores.revision());
+        let account = json!({"state": "connected", "name": "Sam"});
+        reply(&mut app, then, json!({"step": "done", "account": account}));
+        assert!(app.route.modal.is_empty());
+        assert!(!says(&app, "No games yet"));
+        assert_eq!(focused(&app), Section::Library.focus_key());
+        assert_eq!(app.status_line(), "Test Store account connected");
+        let until = app.connection.as_ref().unwrap().2;
+        assert!(until <= std::time::Instant::now() + Duration::from_secs(4));
+        let _ = app.update(Message::Tick(until));
+        assert_eq!(app.status_line(), "Syncing Test Store library");
+        // The sync has ended and its games are being read.
+        reply(&mut app, Then::Sync("test".into()), json!({}));
+        assert!(!says(&app, "No games yet"));
+        assert_ne!(app.status_line(), "Syncing Test Store library");
+        library(&mut app, json!([]));
+        assert!(says(&app, "No games yet"), "nothing was in it");
     }
 
     #[test]

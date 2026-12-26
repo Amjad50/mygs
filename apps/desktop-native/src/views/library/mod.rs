@@ -540,6 +540,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Empty(EmptyAction::StartAgain) => {
             app.load = crate::app::Load::Waiting;
             app.library.start_failed = false;
+            app.library.host_down = false;
             app.library.loading = true;
             restore_focus(app);
             return App::start();
@@ -555,6 +556,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 app.library.filters.favorites = false;
                 restore_focus(app);
                 return settle(app);
+            }
+            EmptyAction::SignIn => {
+                let task = crate::views::settings::accounts::show(app);
+                app.route.focus_before = Some("library-empty".into());
+                return task;
             }
             EmptyAction::PairDevice => app.go(Section::Devices),
         },
@@ -627,12 +633,25 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     Task::none()
 }
 
+/// The first games are still on their way: placeholders stand in their place.
+pub fn waiting(app: &App) -> bool {
+    let library = &app.library;
+    library.games.is_empty()
+        && (library.loading || library.starting || !app.accounts.stores.syncing.is_empty())
+}
+
+fn empty_state(app: &App) -> crate::state::library::EmptyState {
+    use crate::views::settings::accounts;
+    let sign_in = !accounts::known(app) || accounts::more(app);
+    app.library.empty_state(favorites(app), sign_in)
+}
+
 /// Focus back on the shelf (`restoreFocus`): the focused game's tile, else the open section.
 pub fn restore_focus(app: &mut App) {
     let shelf = shelf(app);
     match app.library.focused_in(&shelf) {
         Some(at) => app.focus.focus(tile_key(&shelf[at])),
-        None if !app.library.loading => app.focus.focus("library-empty"),
+        None if !waiting(app) => app.focus.focus("library-empty"),
         None => app.focus.focus(app.route.section.focus_key()),
     }
 }
@@ -698,7 +717,7 @@ pub fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
         SEARCH_ID => Msg::SearchFocus,
         "library-filters" | "filters-close" => Msg::ToggleFilters,
         "filters-reset" => Msg::ResetFilters,
-        "library-empty" => Msg::Empty(app.library.empty_state(favorites(app)).on),
+        "library-empty" => Msg::Empty(empty_state(app).on),
         "shelf-more" => Msg::More(app.library.focused.clone()?),
         "shelf-favorite" => Msg::Mark(app.library.focused.clone()?, Mark::Favorite),
         "shelf-main" => Msg::Main(app.library.focused.clone()?),
@@ -910,7 +929,9 @@ pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, Grou
     // Entering the shelf lands on the focused game's tile.
     let focused = app.library.focused_in(&shelf);
     let entry = |item: Item, current: bool| if current { item.current() } else { item };
-    if shelf.is_empty() {
+    if waiting(app) {
+        // Placeholders take no press.
+    } else if shelf.is_empty() {
         items.push(Item::new(
             "library-empty",
             Rect::new(width / 2.0, body + tokens::SPACE_12, button, button),
@@ -981,10 +1002,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
 fn content(app: &App) -> Element<'_, Message> {
     let palette = tokens::DARK;
     let shelf = shelf(app);
-    let body: Element<'_, Message> = if app.library.loading && app.library.games.is_empty() {
+    let body: Element<'_, Message> = if waiting(app) {
         placeholders(app)
     } else if shelf.is_empty() && !embedded(app) {
-        let state = app.library.empty_state(favorites(app));
+        let state = empty_state(app);
         let action = Message::Library(Msg::Empty(state.on.clone()));
         container(empty::empty(
             state.icon,

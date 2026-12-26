@@ -33,7 +33,18 @@ pub(super) fn views(app: &App) -> Vec<stores::AccountView> {
     let a = &app.accounts;
     let mut views = a.stores.account_views();
     for view in &mut views {
-        let Some(info) = a.available.iter().find(|v| v["id"] == view.store) else {
+        // Until the host has said how the support stands it counts as one to fetch: nothing is
+        // wrong yet, and a press leads on.
+        let unread = json!({"content": "missing"});
+        let info = match &a.available {
+            Some(all) => all.iter().find(|v| v["id"] == view.store),
+            None => {
+                let account = a.stores.accounts.get(&view.store);
+                let out = account.is_some_and(|v| v["state"] == "unavailable");
+                (out && !view.signed_in).then_some(&unread)
+            }
+        };
+        let Some(info) = info else {
             continue;
         };
         let content = info["content"].as_str().unwrap_or_default();
@@ -152,6 +163,7 @@ pub(super) fn polling(app: &App) -> bool {
                 .accounts
                 .available
                 .iter()
+                .flatten()
                 .any(|s| s["content"] == "downloading"))
 }
 pub(super) fn sheet(app: &App) -> Option<Sheet> {
@@ -185,6 +197,25 @@ pub(super) fn sheet(app: &App) -> Option<Sheet> {
         },
         ..Default::default()
     })
+}
+
+#[test]
+fn a_store_counts_as_one_to_sign_in_to_until_its_support_is_known() {
+    let mut app = tests::bar();
+    let gone = "Test support unavailable. Reinstall MyGS.";
+    let state = json!({"state": "unavailable", "message": gone});
+    tests::reply(&mut app, Then::Account("test".into()), state);
+    let row = |app: &App| {
+        let view = views(app).into_iter().find(|v| v.store == "test").unwrap();
+        (view.problem, view.connect && !view.connect_disabled)
+    };
+    assert_eq!(row(&app), (String::new(), true));
+    let failed = Err(json!({"message": "no answer"}));
+    let _ = update(&mut app, Msg::Available(failed));
+    assert_eq!(row(&app), (String::new(), true), "still not known");
+    let ready = json!({"stores": [{"id": "test", "content": "ready"}]});
+    let _ = update(&mut app, Msg::Available(Ok(ready)));
+    assert_eq!(row(&app), (gone.to_owned(), false));
 }
 
 #[test]

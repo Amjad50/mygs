@@ -102,14 +102,15 @@ The rules for every screen of MyGS on desktop, phone and TV. The principles behi
 4. The safe answer is "Cancel", except "Later" for a waiting restart and "Not now" for a game that has ended. When the action itself is a cancel, the safe answer never says "Cancel": for a download "Keep downloading", filled and focused, then "Cancel download" in red; for other work "Keep going", then "Cancel move", "Cancel import" and so on. The word "job" never shows. A question from a host keeps its own words and order; the host puts the safe answer first. A window that only informs has one button, "Close".
 5. With a pointer, hover is a light tint on buttons, rows and cards. Growth and glow mean focus only, so two things never look focused at once. Game covers keep their hover.
 6. The game panel, Variants and other side sheets close on a click outside, by rule 2.
-7. All windows come and go in one way: what is behind (its dim; the desktop does not blur it) and the window leave together. With reduced motion both only fade.
+7. What was sent and is not answered yet shows as a small spinner and a word ("Signing in") at the start of the line of answers, so that it is seen in a small window too and nothing moves. The form stays filled in until the answer comes.
+8. All windows come and go in one way: what is behind (its dim; the desktop does not blur it) and the window leave together. With reduced motion both only fade.
 
 ## 7. States
 
 | State | Standard |
 | --- | --- |
 | Loading | Keep the layout; show placeholders in place; keep focus on a defined control; never focus the page body. |
-| Empty | One short line and the one useful action (for example Install a game, Find devices). |
+| Empty | One short line and the one useful action (for example Install a game, Find devices). A library without games offers Sign in; it shows placeholders, never "No games yet", while this device's host starts and while a first library sync runs. |
 | Error | Say what failed in plain words, on the item; offer the single fix. Diagnostics are a secondary action. |
 | Success | Quiet: the item's status changes; no banner unless it finished in the background. |
 | Offline | The item is greyed with an Offline status; details stay usable; actions that need the connection are absent or explain why in the footer. |

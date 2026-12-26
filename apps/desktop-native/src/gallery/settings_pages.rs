@@ -403,6 +403,24 @@ pub const SCENES: &[Scene] = &[
     Scene("settings/sign-in-password", "asz", |r| {
         begin(r, "steam", &[json!({"step": "password", "username": null})]);
     }),
+    // Sign in was pressed and the store has not answered.
+    Scene("settings/sign-in-password-sent", "as", |r| {
+        let methods = json!({"step": "choose", "methods": ["password", "qr"]});
+        begin(r, "steam", &[methods, json!({"step": "password"})]);
+        for (field, words) in [
+            (accounts::Field::User, "robin"),
+            (accounts::Field::Password, "made-up"),
+        ] {
+            r.send(Message::Accounts(accounts::Msg::Typed(field, words.into())));
+        }
+        r.app.focus.focus("signin:submit");
+        r.pad("confirm");
+    }),
+    // Continue was pressed: the code's place, before the code.
+    Scene("settings/sign-in-preparing", "as", |r| {
+        let methods = json!({"step": "choose", "methods": ["qr", "password"]});
+        begin(r, "steam", &[notice(), methods]);
+    }),
     Scene("settings/sign-in-password-wrong", "", |r| {
         begin(
             r,

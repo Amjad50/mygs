@@ -2,7 +2,8 @@
 //! Code requests stay within sign-in, and web handoffs use a single prompt.
 //! B and Cancel stop the sign-in on the store;
 //! a finished sign-in closes the dialog by itself. A web page opens in the sign-in window
-//! (`sign_in_helper.rs`). The password goes to the store once, on Sign in, and is cleared.
+//! (`sign_in_helper.rs`). What was typed stays in the form until the store has answered it, and
+//! is wiped then (`accounts::Typed`).
 use crate::app::{App, Message};
 use crate::i18n::{later, tr, tr_with};
 use crate::state::dialogs::{answers, choice};
@@ -255,13 +256,10 @@ pub fn submit(app: &mut App, field: Field) -> Task<Message> {
             operation::focus(PASSWORD)
         }
         Field::Password => {
-            let typed = std::mem::take(&mut app.accounts.typed);
+            let typed = &app.accounts.typed;
             run(app.accounts.stores.password(&typed.user, &typed.password))
         }
-        Field::Code => {
-            let code = std::mem::take(&mut app.accounts.typed.code);
-            run(app.accounts.stores.code(&code))
-        }
+        Field::Code => run(app.accounts.stores.code(&app.accounts.typed.code)),
     }
 }
 
@@ -312,18 +310,18 @@ pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
     match key {
         CANCEL => cancel(app),
         CONTINUE => {
-            let req = stores.accept();
-            if !req.is_empty() && agreement(app).is_some() {
-                app.focus.focus(AGREEMENT)
-            }
-            run(req)
+            let sent = run(stores.accept());
+            Task::batch([sent, settle(app)])
         }
         RETRY => {
             app.accounts.shown = None;
             run(stores.begin_sign_in(&store))
         }
         USE_PASSWORD => run(stores.choose("password")),
-        USE_QR => run(stores.choose("qr")),
+        USE_QR => {
+            let sent = run(stores.choose("qr"));
+            Task::batch([sent, settle(app)])
+        }
         USE_BROWSER => run(stores.choose("browser")),
         USE_WINDOW => run(stores.use_window()),
         CAPTURE_AGAIN => run(stores.retry_capture()),
@@ -507,6 +505,8 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
         title: named(later("Sign in to {name}")),
         body: steps.into_iter().chain([stage]).collect(),
         error: error.filter(|words| !words.is_empty()),
+        sent: (busy && matches!(shown, View::Password | View::Code))
+            .then(|| tr("Signing in").to_owned()),
         answers,
         close: Some(CANCEL),
         once: Some(CODE),
@@ -532,6 +532,81 @@ mod tests {
         reply(app, then, value);
     }
 
+    fn fail(app: &mut App, store: &str, code: &str) {
+        let then = Then::Step(store.into(), app_revision(app));
+        let error = Err(json!({"code": code, "message": "It did not work"}));
+        let _ = app.update(Message::Accounts(Msg::Reply(then, error)));
+    }
+
+    /// The password form, filled in and sent.
+    fn sent() -> App {
+        let mut app = app();
+        open(&mut app);
+        let methods = json!({"step": "choose", "methods": ["password", "qr"]});
+        step(&mut app, "test", methods);
+        step(&mut app, "test", json!({"step": "password"}));
+        for (field, words) in [
+            (Field::User, "owner"),
+            (Field::Password, "fixture-password"),
+        ] {
+            let _ = app.update(Message::Accounts(Msg::Typed(field, words.into())));
+        }
+        let _ = app.update(Message::Accounts(Msg::Submit(Field::Password)));
+        app
+    }
+
+    #[test]
+    fn what_was_typed_stays_until_the_store_has_answered_and_is_wiped_then() {
+        let typed = |app: &App| {
+            let typed = &app.accounts.typed;
+            (typed.user.clone(), typed.password.clone())
+        };
+        let (name, password) = ("owner".to_owned(), "fixture-password".to_owned());
+        let mut app = sent();
+        assert!(busy(&app));
+        assert_eq!(typed(&app), (name.clone(), password.clone()));
+        let words = crate::test_support::texts(app.view());
+        assert!(words.iter().any(|w| w == "Signing in"), "{words:?}");
+        assert!(!format!("{app:?}", app = app.accounts.typed).contains("fixture"));
+        // Not about the password: the form is whole again.
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app).1, View::Password);
+        assert_eq!(typed(&app), (name.clone(), password));
+        let _ = app.update(Message::Accounts(Msg::Submit(Field::Password)));
+        fail(&mut app, "test", "signin-rejected");
+        assert_eq!(typed(&app), (name, String::new()));
+        for leave in [
+            |app: &mut App| {
+                step(
+                    app,
+                    "test",
+                    json!({"step": "waiting", "message": "Approve"}),
+                )
+            },
+            |app: &mut App| drop(app.update(Message::Navigate(InputMode::Controller, "back"))),
+            |app: &mut App| drop(confirm(app, CANCEL)),
+        ] {
+            let mut app = sent();
+            leave(&mut app);
+            if app.discarding.is_none() {
+                assert_eq!(typed(&app), Default::default());
+            }
+        }
+    }
+
+    #[test]
+    fn use_qr_code_says_at_once_that_the_code_is_on_its_way() {
+        let mut app = app();
+        open(&mut app);
+        let methods = json!({"step": "choose", "methods": ["password", "qr"]});
+        step(&mut app, "test", methods);
+        step(&mut app, "test", json!({"step": "password"}));
+        let _ = confirm(&mut app, USE_QR);
+        assert_eq!(view_of(&app).1, View::Loading);
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app).1, View::Password, "back to the form");
+    }
+
     fn app_revision(app: &mut App) -> u64 {
         app.accounts.stores.revision()
     }
@@ -542,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_notice_acceptance_keeps_its_agreement_accessible() {
+    fn continue_shows_the_next_step_at_once_and_an_error_brings_the_notice_back() {
         let mut app = app();
         open(&mut app);
         step(
@@ -555,7 +630,18 @@ mod tests {
         assert_eq!(keys(&app), answers);
         let _ = confirm(&mut app, CONTINUE);
         assert!(busy(&app));
-        assert_eq!(app.focus.focused.as_deref(), Some(AGREEMENT));
+        assert_eq!(view_of(&app), (1, View::Loading));
+        assert_eq!(app.focus.focused.as_deref(), Some(CANCEL));
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app), (0, View::Notice));
+        assert_eq!(app.focus.focused.as_deref(), Some(CONTINUE));
+        // The store's choice does not bring the notice back while its first way loads.
+        let _ = confirm(&mut app, CONTINUE);
+        let methods = json!({"step": "choose", "methods": ["qr", "password"]});
+        step(&mut app, "test", methods);
+        assert_eq!(view_of(&app), (1, View::Loading));
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app), (1, View::Idle));
         let _ = confirm(&mut app, CANCEL);
         assert!(app.route.modal.is_empty() && agreement(&app).is_none());
     }
@@ -598,15 +684,15 @@ mod tests {
             "Enter moves to the password"
         );
         let _ = app.update(Message::Accounts(Msg::Submit(Field::Password)));
-        assert!(
-            app.accounts.typed.password.is_empty(),
-            "the password is not kept"
-        );
         assert!(busy(&app));
         step(
             &mut app,
             "test",
             json!({"step": "code", "kind": "email", "hint": null}),
+        );
+        assert!(
+            app.accounts.typed.password.is_empty(),
+            "the password is not kept"
         );
         assert_eq!(app.focus.focused.as_deref(), Some(CODE));
         assert_eq!(step_labels(&app), ["Consent", "Sign in"]);
@@ -635,10 +721,23 @@ mod tests {
             "web",
             json!({"step": "web_page", "url": "https://sign-in.example.test/", "finish_prefix": "https://localhost/done"}),
         );
+        // The store has no other way: its window opens by itself, once.
+        assert_eq!(view_of(&app).1, View::Opening);
+        let revision = app_revision(&mut app);
+        reply(
+            &mut app,
+            Then::WebStarted(revision),
+            json!({"id": "w0", "state": "waiting"}),
+        );
+        reply(
+            &mut app,
+            Then::WebStatus(revision),
+            json!({"id": "w0", "state": "cancelled"}),
+        );
+        assert_eq!(view_of(&app), (0, View::Open));
         assert_eq!(app.focus.focused.as_deref(), Some(OPEN));
         let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
         assert_eq!(view_of(&app).1, View::Opening);
-        let revision = app_revision(&mut app);
         reply(
             &mut app,
             Then::WebStarted(revision),
@@ -688,6 +787,11 @@ mod tests {
         )));
         let _ = app.update(Message::Accounts(Msg::Submit(Field::Code)));
         assert!(busy(&app));
+        step(
+            &mut app,
+            "web",
+            json!({"step": "waiting", "message": "Wait"}),
+        );
         assert!(app.accounts.typed.code.is_empty(), "the code is not kept");
     }
 
