@@ -30,7 +30,7 @@ impl Feed {
 
     /// The last change heard of, unless a read is still wanted or waits its turn again.
     pub(super) fn settled(&self) -> Option<u64> {
-        let done = self.wanted.is_none() && self.reading.is_none() && self.wait == 0;
+        let done = !self.busy && self.wanted.is_none() && self.reading.is_none() && self.wait == 0;
         self.seq.filter(|_| done)
     }
 

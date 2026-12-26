@@ -185,6 +185,8 @@ pub struct App {
     pub window_size: iced::Size,
     /// The shelf's scroll position per section, kept while a game page is open.
     pub shelf_scroll: HashMap<String, (f32, f32)>,
+    /// This message takes the shelf to its scroll position itself.
+    pub(crate) scroll_told: bool,
     grid_focus: HashMap<String, String>,
     detached_search: bool,
     /// The tile a game page was opened from, focused again on Back.
@@ -291,6 +293,7 @@ impl Default for App {
             covers: Covers::default(),
             window_size: crate::window::SIZE,
             shelf_scroll: HashMap::new(),
+            scroll_told: false,
             grid_focus: HashMap::new(),
             detached_search: false,
             screen_return: None,
@@ -420,7 +423,9 @@ impl App {
         #[cfg(test)]
         let at = None;
         if let Message::Accessibility(event) = message {
-            return self.accessibility_event(event);
+            let task = self.accessibility_event(event);
+            keys::follow(self);
+            return task;
         }
         let active = self.accessibility.active;
         let refresh = active && !message.is_frame();
@@ -521,12 +526,18 @@ impl App {
         let receiver = devices_view::receiver(self, &message);
         let device_action = devices_view::destination(self, &message);
         let back = library_view::host_back(self, &message);
+        let page = self.route.selected.is_some() && !library_view::embedded(self);
         let before = self.open_window();
         let pressed = windows::pressed(&message);
         let task = self.handle(message);
         // What opens after this line came by itself.
         let opened = pressed && self.window_open();
         library_view::sync_route(self);
+        if page && self.route.on_shelf() && !std::mem::take(&mut self.scroll_told) {
+            // The list is drawn anew, from its start, and nothing takes it to where it was.
+            self.shelf_scroll.remove(&self.route.section.focus_key());
+        }
+        self.scroll_told = false;
         if old != self.route.section {
             self.input.hovered = None;
             let direction =
@@ -607,7 +618,7 @@ impl App {
         }
         shell::bar::sync(self, at);
         self.follow_rest();
-        keys::POINTING.store(self.input.mode == InputMode::Mouse, Ordering::Relaxed);
+        keys::follow(self);
         task
     }
 

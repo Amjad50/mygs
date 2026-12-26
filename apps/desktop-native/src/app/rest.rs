@@ -7,6 +7,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 const EVERY: Duration = Duration::from_secs(5);
+/// How long the answers are waited for: news of this host must not wait for a device that left.
+const LIMIT: Duration = Duration::from_secs(2);
 
 /// What the heartbeat asks by itself: this host's changes after this one, and these hosts' jobs.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,17 +35,17 @@ impl Hash for Rest {
     }
 }
 
-/// An answer to the heartbeat, or a frame: nothing that the next answers could be about.
+/// An answer that the app took in, or a frame: nothing that the next answers could be about.
 fn routine(message: &Message) -> bool {
     use crate::state::{downloads::Then as Job, notices::Then as Notice};
     use library_view::Msg::Changes;
     match message {
         Message::Heartbeat | Message::Tick(_) => true,
         _ if message.is_frame() => true,
-        Message::Library(Changes(_)) => true,
-        Message::Downloads(downloads_view::Msg::Reply(Job::Listed(_), _)) => true,
-        Message::Notifications(notifications_view::Msg::Activity(..)) => true,
-        Message::Notifications(notifications_view::Msg::Reply(then, _)) => {
+        Message::Library(Changes(Ok(_))) => true,
+        Message::Downloads(downloads_view::Msg::Reply(Job::Listed(_), Ok(_))) => true,
+        Message::Notifications(notifications_view::Msg::Activity(_, Some(_), _)) => true,
+        Message::Notifications(notifications_view::Msg::Reply(then, Ok(_))) => {
             matches!(then, Notice::Listed | Notice::Pending)
         }
         _ => false,
@@ -66,11 +68,14 @@ impl Rest {
         let rest = self.clone();
         iced::stream::channel(1, async move |mut out: Sender<Message>| {
             let mut beat = Beat::default();
+            let mut clock = tokio::time::interval(EVERY);
+            clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            clock.tick().await;
             loop {
-                tokio::time::sleep(EVERY).await;
+                clock.tick().await;
                 let (events, still) = rest.now();
                 let answers = match still.clone() {
-                    Some(questions) => within(EVERY, questions.ask()).await,
+                    Some(questions) => within(LIMIT, questions.ask()).await,
                     None => None,
                 };
                 if beat.is_news(events, still, answers) {
@@ -120,7 +125,19 @@ impl Questions {
         ];
         let jobs = self.jobs.into_iter().map(|host| ("jobs.list", host));
         let calls = fixed.into_iter().chain(jobs);
-        iced::futures::future::join_all(calls.map(|(op, payload)| bridge::call(op, payload))).await
+        let calls = calls.map(|(op, payload)| bridge::call(op, payload));
+        let mut answers = iced::futures::future::join_all(calls).await;
+        answers.iter_mut().for_each(without_free_space);
+        answers
+    }
+}
+
+/// Each write to the games' disk changes it, and only the Downloads page shows it.
+fn without_free_space(answer: &mut Result<Value, Value>) {
+    if let Ok(Value::Object(jobs)) = answer
+        && let Some(Value::Object(summary)) = jobs.get_mut("summary")
+    {
+        summary.remove("free_space");
     }
 }
 
@@ -136,6 +153,8 @@ fn still(app: &App) -> Option<Questions> {
         && app.palette.is_none()
         && app.game.launch.is_none()
         && app.notification.is_none()
+        && app.play_link.is_none()
+        && app.notices.answered()
         && !app.notifications_open
         && app.asks.none()
         && library.local_available
@@ -255,8 +274,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_device_that_does_not_answer_holds_up_nothing() {
         let told = async { vec![Ok(json!(1))] };
-        assert_eq!(within(EVERY, told).await, Some(vec![Ok(json!(1))]));
-        assert_eq!(within(EVERY, std::future::pending()).await, None);
+        assert_eq!(within(LIMIT, told).await, Some(vec![Ok(json!(1))]));
+        assert_eq!(within(LIMIT, std::future::pending()).await, None);
         let mut beat = Beat::default();
         let asked = || {
             Some(Questions {
@@ -265,6 +284,28 @@ mod tests {
             })
         };
         assert!(beat.is_news(1, asked(), None) && beat.is_news(1, asked(), None));
+    }
+
+    #[test]
+    fn a_read_that_failed_or_is_still_out_is_made_up_for() {
+        let mut app = app();
+        answer(&mut app);
+        let before = app.rest.now().0;
+        drop(app.update(Message::Heartbeat));
+        assert_eq!(app.rest.now().1, None, "its reads are out");
+        let lost = library_view::Msg::Changes(Err(json!("offline")));
+        drop(app.update(Message::Library(lost)));
+        assert_ne!(app.rest.now().0, before);
+    }
+
+    #[test]
+    fn a_disk_that_fills_up_is_no_news() {
+        let told =
+            |free: u64| Ok(json!({"jobs": [], "summary": {"free_space": free, "active": 0}}));
+        let [mut one, mut two] = [told(1), told(2)];
+        without_free_space(&mut one);
+        without_free_space(&mut two);
+        assert!(one == two && one == Ok(json!({"jobs": [], "summary": {"active": 0}})));
     }
 
     #[test]

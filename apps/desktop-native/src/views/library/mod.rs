@@ -18,6 +18,7 @@ mod grid;
 pub(crate) mod logo;
 pub use glide::{ShelfMotion, frame as glide_frame};
 pub mod header;
+mod keep;
 use crate::i18n::{tr, tr_with};
 use grid::{grid, placeholders, tile_view};
 mod shelf;
@@ -864,17 +865,20 @@ fn slide(app: &mut App, key: &str, place: bool) -> Task<Message> {
     }
     app.glide = (x != offset.x || y != offset.y)
         .then(|| crate::ui::scroll::Scroll::library(AbsoluteOffset { x, y }, offset));
+    app.scroll_told = app.glide.is_some();
     Task::none()
 }
 
 pub fn scroll_frame(app: &mut App, offset: AbsoluteOffset) -> Task<Message> {
+    app.scroll_told = true;
     app.shelf_scroll
         .insert(app.route.section.focus_key(), (offset.x, offset.y));
     operation::scroll_to(SHELF_ID, offset)
 }
 
 /// Back on the shelf: the row is where it was before the page opened.
-pub fn restore_scroll(app: &App) -> Task<Message> {
+pub fn restore_scroll(app: &mut App) -> Task<Message> {
+    app.scroll_told = true;
     match app.shelf_scroll.get(&app.route.section.focus_key()) {
         Some(&(x, y)) => operation::scroll_to(SHELF_ID, AbsoluteOffset { x, y }),
         None => Task::none(),

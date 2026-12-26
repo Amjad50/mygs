@@ -389,6 +389,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 }
                 _ => {}
             }
+            if outside && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. })) {
+                // What the pointer left on the page hears of it with the next frame only.
+                shell.request_redraw();
+            }
             // A drag that began on the card ends wherever the pointer is let go.
             let ends = matches!(
                 event,

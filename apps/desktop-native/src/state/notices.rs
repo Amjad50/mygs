@@ -520,6 +520,11 @@ impl Notices {
             }
         }
     }
+    /// No read of the poll is out.
+    pub fn answered(&self) -> bool {
+        self.monitor.is_none() && !self.polling
+    }
+
     /// Every poll reads the list and the notifications the host held back.
     pub fn poll(&mut self) -> Vec<Request> {
         if self.polling {

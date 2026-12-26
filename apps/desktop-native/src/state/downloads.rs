@@ -1075,10 +1075,10 @@ impl Downloads {
         active_job_count(&download_jobs(&self.local.jobs))
     }
 
-    /// Nothing here moves on by itself: no job, no answer to one, and no set-up that waits.
+    /// Nothing here moves on by itself: no job, no read, and no set-up that waits.
     pub fn quiet(&self) -> bool {
         let mut jobs = self.local.jobs.iter().chain(&self.remote);
-        self.runtime.is_none() && jobs.all(Job::finished)
+        self.runtime.is_none() && self.reading.is_empty() && jobs.all(Job::finished)
     }
 
     /// One read per host, skipping a host whose read is still out: this host's whole list,

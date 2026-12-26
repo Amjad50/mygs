@@ -256,13 +256,12 @@ pub(super) fn view<'a>(app: &'a App, titles: &[Title]) -> Element<'a, Message> {
     let pitch = w + tokens::SHELF_GAP;
     let length = inset + titles.len() as f32 * pitch + app.window_size.width - w;
     let reach = grid::Reach::new(app, scrolled(app).0, app.window_size.width, length);
+    let ready = keep::ready((scrolled(app).0 / pitch) as usize, titles.len());
     let covers = titles.iter().enumerate().map(|(i, t)| {
         let chosen = t.key == title.key;
         if !chosen && !reach.holds(inset + i as f32 * pitch, w, std::slice::from_ref(t)) {
-            return Space::new()
-                .width(w)
-                .height(grid::tile_height(app, t, w))
-                .into();
+            let size = iced::Size::new(w, grid::tile_height(app, t, w));
+            return keep::place(app, std::slice::from_ref(t), i, &ready, size);
         }
         let sharp = ui::motion::Effect::Sharp;
         ui::motion::animate(

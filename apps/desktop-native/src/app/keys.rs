@@ -59,7 +59,11 @@ pub fn key_message(
 }
 
 /// The input mode is the mouse's already, as of the last update.
-pub(super) static POINTING: AtomicBool = AtomicBool::new(false);
+static POINTING: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn follow(app: &App) {
+    POINTING.store(app.input.mode == InputMode::Mouse, Ordering::Relaxed);
+}
 
 pub(super) fn on_event(
     event: Event,

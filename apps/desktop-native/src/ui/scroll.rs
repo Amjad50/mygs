@@ -323,7 +323,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Barred<'_, M> {
                         bar.held = Some(if inside { part } else { 0.5 });
                     }
                 }
-                mouse::Event::ButtonReleased(mouse::Button::Left) => bar.held = None,
+                mouse::Event::ButtonReleased(mouse::Button::Left) => {
+                    if bar.held.take().is_some() {
+                        shell.request_redraw();
+                    }
+                }
                 _ => {}
             }
             if let (Some(held), Some(at)) = (bar.held, cursor.position()) {

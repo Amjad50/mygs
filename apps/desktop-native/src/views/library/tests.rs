@@ -1,4 +1,4 @@
-use crate::app::{App, Message};
+use crate::app::{App, Message, Section};
 use crate::input::InputMode;
 use crate::state::titles::Mark;
 use serde_json::json;
@@ -702,4 +702,25 @@ fn only_tiles_near_the_window_are_built_and_nothing_looks_different() {
             boxes(true)
         );
     }
+}
+
+/// Back takes the grid to where it was. Any other way back draws it from its start, and the
+/// covers there are the ones to build.
+#[test]
+fn a_grid_that_starts_anew_forgets_how_far_it_was_scrolled() {
+    let key = || Section::Library.focus_key();
+    let scrolled = |way: Message| {
+        let mut app = app_with_games();
+        app.shelf_scroll.insert(key(), (0., 5_000.));
+        let open = Msg::Open("local:beta".into());
+        drop(app.update(Message::Library(open)));
+        assert!(app.route.selected.is_some());
+        assert_eq!(app.shelf_scroll.get(&key()), Some(&(0., 5_000.)));
+        drop(app.update(way));
+        assert!(app.route.on_shelf());
+        app.shelf_scroll.get(&key()).copied()
+    };
+    assert_eq!(scrolled(Message::Open(Section::Library)), None);
+    let back = Message::Navigate(InputMode::Controller, "back");
+    assert_eq!(scrolled(back), Some((0., 5_000.)));
 }

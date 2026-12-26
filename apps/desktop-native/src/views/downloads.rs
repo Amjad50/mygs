@@ -95,13 +95,13 @@ pub(super) fn answer(app: &mut App, row: &str, file: Option<&str>) -> Option<Tas
     (!requests.is_empty()).then(|| run(requests))
 }
 
-/// Reads every host's list (at start, on the page and on the poll).
 /// What `read` asks of each host.
 pub fn questions(app: &App) -> Vec<serde_json::Value> {
     let hosts = hosts(app);
     hosts.iter().map(|host| downloads::question(host)).collect()
 }
 
+/// Reads every host's list (at start, on the page and on the poll).
 pub fn read(app: &mut App) -> Task<Message> {
     let hosts = hosts(app);
     run(app.downloads.read(&hosts))
