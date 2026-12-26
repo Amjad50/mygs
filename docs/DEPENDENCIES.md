@@ -55,6 +55,9 @@ Each of the downloaded tools is checked against a pinned SHA-256, and a package 
 - **UMU** (GPL-3.0), to start Proton outside Steam.
 - **Valve's Steam client core and Scout runtime:** from Valve's own servers, checked against Valve's manifest. They are
   proprietary, belong to Valve and are not part of MyGS. MyGS asks for consent before the first download.
+- **Store support** (Legendary, gogdl, nile, the Steam helper and the Steam core service), when a store needs it, from
+  [the components repository](https://github.com/my-game-station/components). `stores/components.json` names the version,
+  size and SHA-256 of each file; one that does not match is not used.
 - **Extensions and recompiled games:** only what you install, from their own repositories.
 - **Controller facts** from [PCGamingWiki](https://www.pcgamingwiki.com/) (CC BY-NC-SA 3.0), only when `MYGS_PCGAMINGWIKI=1` is set.
 
