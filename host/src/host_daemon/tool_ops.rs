@@ -22,10 +22,20 @@ pub(super) fn schedule_tool_updates(shared: &Arc<Shared>) {
     }
     last.insert(manager.root().to_owned(), now);
     let quiet = shared.hosting.quiet.clone();
+    let jobs = shared.stores.registry().clone();
     tokio::spawn(async move {
         quiet.wait().await;
+        no_one_waits(&jobs).await;
         let _ = manager.queue_automatic_updates().await;
     });
+}
+
+/// Until nobody waits for a download, such as a store's support while signing in: tools that
+/// come by themselves do not share its line.
+pub(super) async fn no_one_waits(jobs: &crate::operations::transfers::Registry) {
+    while jobs.someone_waits() {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
 }
 
 /// Legendary is packaged with MyGS, never a user-managed runtime.

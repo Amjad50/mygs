@@ -178,8 +178,8 @@ def main():
     (pc/'vulkan.pc').write_text(text)
     if not(build/'meson-private/coredata.dat').exists():
         run(meson,'setup',build,source,f'--prefix={prefix}','--buildtype=release','-Dpipewire=enabled','-Dinput_emulation=enabled','-Denable_openvr_support=false','-Denable_gamescope_wsi_layer=true','-Denable_tests=false','-Ddrm_backend=enabled','-Dbenchmark=disabled','-Dwlroots:werror=false',f'-Dc_args=-I{deps}/include',f'-Dcpp_args=-I{deps}/include',env=env)
-    # Reconfigure old private build directories previously built without WSI.
-    run(meson,'configure',build,'-Denable_gamescope_wsi_layer=true',f'-Dc_link_args={RPATH_LINK}',f'-Dcpp_link_args={RPATH_LINK}',f"-Dmygs_test_hooks={'true' if args.test_hooks else 'false'}",env=env)
+    # Reconfigure old private build directories. MyGS takes PNG pictures only; AVIF would bring three video encoders.
+    run(meson,'configure',build,'-Denable_gamescope_wsi_layer=true','-Davif_screenshots=disabled',f'-Dc_link_args={RPATH_LINK}',f'-Dcpp_link_args={RPATH_LINK}',f"-Dmygs_test_hooks={'true' if args.test_hooks else 'false'}",env=env)
     family=output('uname','-m')
     run('ninja','-C',build,f'-j{args.jobs}','src/gamescope','src/gamescopereaper','src/gamescopectl',f'layer/libVkLayer_FROG_gamescope_wsi_{family}.so',env=env)
     stage_runtime(source,build,prefix)

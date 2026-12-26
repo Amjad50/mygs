@@ -73,11 +73,34 @@ which goes to a paired host's install route (`POST /mygs/v1/jobs/install {store,
 | store.sign-out | {store} | {}; the app adds `clientPlaying` (starting or receiving a game), which a store that needs an idle host refuses; an open web sign-in window closes first |
 | store.library / store.sync | {store} | the store's games / {} |
 | store.install / update / verify / repair / uninstall / import | {store,game,location?,platform?,source?} | {id,kind,store,game,title,phase}; the host queue applies the store's own limit and refusals |
+| stores.available | {} | {stores:[{id,name,icon,added,content,step,progress,done_bytes,total_bytes,retry_at?,job,components}]}; `content` is none, ready, missing, downloading or failed. It and the progress speak of the component the sign-in needs; `components` has {name,content,needed_for:sign-in\|play} and the progress of each |
+| setup.step | {store,kind,reason?,job?} | one poll of a set-up step, see below |
 | page.get | {hostId,game or extension or store} | the viewer's page description. Store-wide pages are local owner only |
 | page.set | {hostId,game or extension or store,section,revision,values} | the refreshed description after a section write |
 | page.run | {hostId,game or extension or store,item} | the refreshed description and an optional message. A paired device can run the game buttons its host permits. The bridge checks the owner description before opening the official Steam client for an advertised desktop command |
 | store.web-sign-in.start | {store,name} | sign-in window attempt {id,state,expires_at,error}; the bridge asks the host for the `web_page` step and opens it |
 | store.web-sign-in.status / .cancel | {id} | the attempt / cancel and drain it |
+
+`setup.step` with `kind` `add_store` brings the store's own programs: with `reason` `sign-in`
+only what signing in needs, else everything. The first call has no `job` and starts the
+download or joins the one that runs. The app calls again about once a second with the `job`
+it got. Every reply counts only what this step waits for:
+
+| Field | Meaning |
+| --- | --- |
+| done | true: everything is there, and no other field is sent |
+| job | the job to pass in the next call |
+| step | `waiting` (starts in a moment), `downloading`, `retrying` (the network is away) or `unpacking` (every byte is here; checking and unpacking have no count) |
+| progress | 0 to 1 over all bytes; null while unpacking |
+| done_bytes, total_bytes | the bytes on disk and the bytes in all, also right after a restart |
+| retry_at | only with `retrying`: when the host tries again, in Unix seconds, at most 15 s ahead |
+
+A step that is not `done` always goes on by itself. When it cannot, the call fails with a
+code: `store-support-failed` (the file is missing or came wrong twice), `storage-full` (checked
+before the first byte; `choice` is {choice:`free_space`,bytes_needed}) or `client-required`
+(someone paused or cancelled it). While a step is polled the host posts no notice about its
+job. With `kind` `support` (Steam only) the same fields come first for Steam's programs, then
+{done,job,progress} of Valve's own files.
 
 A `web_page` step's window may go only where its `navigation` says (the page's own HTTPS
 origins, any public HTTPS host when `public_https`, popups on `popup_domains`). The window
@@ -93,7 +116,7 @@ Steam-specific launch and owner operations retain their names, including
 `steam.runtime.*` and `steam.native-saves.*`. Store settings, languages, tools and
 installed copies come from the page descriptions.
 
-Epic operations run in the host through the packaged Legendary helper. Credentials,
+Epic operations run in the host through the Legendary of its store component. Credentials,
 login codes, launch recipes and downloads never cross a paired-host route.
 
 | Operation | Payload | Result |
@@ -105,12 +128,12 @@ login codes, launch recipes and downloads never cross a paired-host route.
 
 Library entries use `source: "epicgames"`, `source_id: <app_name>` and SHA-256 of
 `epicgames:<app_name>` as their stable game ID. Owned, uninstalled titles stay in
-the library with `launch_ready:false`. Legendary is packaged with MyGS; the desktop
+the library with `launch_ready:false`. Legendary is a store component of MyGS; the desktop
 refuses its manual install/update/removal operations. External runtimes retain their
 upstream licenses.
 
 Steam operations also accept only an absent or `local` hostId. Rust supervises
-the packaged `mygs-steam-helper` with bounded newline-delimited JSON stdin/stdout;
+the `mygs-steam-helper` with bounded newline-delimited JSON stdin/stdout;
 credentials and tokens never cross a paired-host route or appear in results,
 arguments or diagnostics. Default private state is `$XDG_CONFIG_HOME/mygs/steam`
 or `~/.config/mygs/steam`. The helper uses that root through `MYGS_STEAM_ROOT`.

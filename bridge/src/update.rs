@@ -11,7 +11,7 @@ use std::process::Command;
 
 mod install;
 use install::Kind;
-pub use install::{install, restart, status};
+pub use install::{fetch_components, install, restart, status};
 
 const RELEASES: &str = "https://files.mygamestation.app/updates/releases.json";
 /// Where a release's files are. The list cannot name another place, so whoever controls only the

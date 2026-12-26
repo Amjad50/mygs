@@ -68,11 +68,16 @@ pub(super) fn config_from_environment() -> Result<RuntimeConfig> {
     let data = dirs.data()?;
     let managed = mygs_library::layout::data(data).join("steam");
     Ok(RuntimeConfig {
-        binary: override_path(
-            std::env::var_os("MYGS_STEAM_RUNTIME_BINARY"),
+        binary: match mygs_store_contract::content::program(
             "MYGS_STEAM_RUNTIME_BINARY",
-        )?
-        .unwrap_or(discover_binary(&std::env::current_exe()?, home)),
+            data,
+            "steam",
+            "steam-runtime/mygs-steam-runtime",
+            &[],
+        ) {
+            Some(binary) => binary,
+            None => discover_binary(&std::env::current_exe()?, home),
+        },
         root: runtime_root(data)?,
         home: override_path(
             std::env::var_os("MYGS_STEAM_RUNTIME_HOME"),
@@ -104,10 +109,13 @@ pub(crate) fn require_payload(config: &RuntimeConfig) -> Result<()> {
     Ok(())
 }
 
-/// The standalone core is installed on this machine (its payload files are in place).
+/// The standalone core can run on this machine: its program and its payload files are here.
 pub fn core_installed() -> bool {
     RuntimeConfig::from_env()
-        .and_then(|config| require_payload(&config))
+        .and_then(|config| {
+            super::Runtime::validate_binary(&config)?;
+            require_payload(&config)
+        })
         .is_ok()
 }
 

@@ -23,6 +23,11 @@ moves in [design](design.md).
   Session secrets are kept in the desktop's Secret Service.
 - MyGS uses each store's own services with your own account and respects what you own. It does not sell anything.
 - Steam games run with or without the Steam app open.
+- MyGS does not carry what each store needs to work: it downloads this support when you sign in, after asking. The
+  download goes ahead of games, goes on after a lost connection or a restart, and shows how far it is. For stores you use,
+  a new version is fetched in the background, never while you play, and after an update of MyGS before its restart if
+  there is time.
+- Games that the Steam app installed are listed and start through it without any of this.
 
 ## Downloads and storage
 

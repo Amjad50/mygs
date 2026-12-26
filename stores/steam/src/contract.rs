@@ -978,9 +978,9 @@ impl SteamStore {
         let metadata = crate::credentials::read_metadata(self.root())
             .ok()
             .flatten();
+        let available = self.service.helper_available();
         // Signed out, the answer comes from local files; the helper is not started.
         if metadata.is_none() {
-            let available = self.service.helper_available();
             return Ok(Account {
                 state: if available {
                     AccountState::SignedOut
@@ -989,8 +989,7 @@ impl SteamStore {
                 },
                 name: None,
                 avatar: None,
-                message: (!available)
-                    .then(|| "Steam support unavailable. Reinstall MyGS.".to_owned()),
+                message: (!available).then(|| format!("{}.", crate::process::MISSING_HELPER)),
                 synced_at: self.synced_at(),
                 waiting: false,
             });
@@ -999,6 +998,17 @@ impl SteamStore {
         let kept = metadata.as_ref().and_then(|m| {
             crate::avatar::kept(self.root(), &mygs_library::log::account(&m.steam_id))
         });
+        // Signed in, and the helper is still on its way: nothing to ask yet.
+        if !available {
+            return Ok(Account {
+                state: AccountState::Offline,
+                name: metadata.map(|m| m.account_name),
+                avatar: kept,
+                message: None,
+                synced_at: self.synced_at(),
+                waiting: false,
+            });
+        }
         let status = match self.block(self.service.account_status()) {
             Ok(status) => status,
             Err(cause) => {
