@@ -707,7 +707,7 @@ pub(super) async fn watch_receiver_startup<R: tokio::io::AsyncRead + Unpin + Sen
             tokio::spawn(watch_receiver_output(output, report));
         }
         Err(error) => {
-            let cleanup = stop_child(true).await;
+            let cleanup = stop_receiver().await;
             if let Ok(mut status) = report.lock() {
                 status.phase = "failed".into();
                 status.refusal = error.downcast_ref::<TypedError>().cloned();
@@ -1020,7 +1020,7 @@ pub(super) async fn start_receiver(mut command: Command, keys: &[u8]) -> Result<
         }
         Err(error) => {
             // Reap this exact child; a rejected launch is not a running receiver.
-            let cleanup = stop_child(true).await;
+            let cleanup = stop_receiver().await;
             let message = if let Ok(mut report) = report.lock() {
                 let message = if error.to_string()
                     == "receiver exited before launch acknowledgement"
@@ -1049,87 +1049,43 @@ pub(super) async fn start_receiver(mut command: Command, keys: &[u8]) -> Result<
 }
 /// Allows the host's shutdown deadline and time for the process to exit.
 pub const BACKEND_STOP: Duration = Duration::from_secs(115);
-// Management reads can warm the backend without the dispatch mutation gate.
-// Keep Child ownership stable across every host start/stop entry point.
+// Management reads can start the host without the dispatch mutation gate.
 pub(super) static BACKEND_LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-pub(super) async fn stop_child(receiver: bool) -> Result<()> {
-    let _backend_lifecycle = if receiver {
-        None
-    } else {
-        Some(BACKEND_LIFECYCLE.lock().await)
+/// Stops the receiver, if one runs, and waits until it has exited.
+pub(super) async fn stop_receiver() -> Result<()> {
+    let Some(mut child) = lock()?.receiver.take() else {
+        return Ok(());
     };
-    let child = {
-        let mut s = lock()?;
-        if receiver {
-            s.receiver.take()
-        } else {
-            s.backend.take()
+    if let Ok(mut report) = lock()?.receiver_report.lock() {
+        report.phase = "stopping".into();
+    }
+    let result: Result<std::process::ExitStatus> = async {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
         }
-    };
-    if let Some(mut child) = child {
-        if receiver && let Ok(mut report) = lock()?.receiver_report.lock() {
-            report.phase = "stopping".into();
+        let pid = child.id().context("missing child PID")?;
+        let signalled = unsafe { libc::kill(pid as i32, libc::SIGINT) };
+        ensure!(signalled == 0, "could not signal owned child");
+        tokio::time::timeout(Duration::from_secs(20), child.wait())
+            .await
+            .context("owned process has not acknowledged shutdown; retry")?
+            .map_err(Into::into)
+    }
+    .await;
+    match result {
+        Ok(status) => {
+            if let Ok(mut report) = lock()?.receiver_report.lock() {
+                report.phase = "stopped".into();
+                report.exit_code = status.code();
+            }
+            note_receiver_running(false);
+            Ok(())
         }
-        let result: Result<std::process::ExitStatus> = async {
-            if let Some(status) = child.try_wait()? {
-                return Ok(status);
-            }
-            if !receiver {
-                // The host stops its sessions, hosting and adapters, then exits.
-                // `shutdown` has its own deadline; a failed request
-                // falls through to SIGTERM, which the host handles the same way.
-                if owned_control(
-                    "shutdown",
-                    child.id().context("missing child PID")?,
-                    Duration::from_secs(30),
-                )
-                .await
-                .is_ok()
-                    && let Ok(status) = tokio::time::timeout(BACKEND_STOP, child.wait()).await
-                {
-                    return status.map_err(Into::into);
-                }
-            }
-            let pid = child.id().context("missing child PID")?;
-            let signalled = unsafe {
-                libc::kill(
-                    pid as i32,
-                    if receiver {
-                        libc::SIGINT
-                    } else {
-                        libc::SIGTERM
-                    },
-                )
-            };
-            ensure!(signalled == 0, "could not signal owned child");
-            tokio::time::timeout(Duration::from_secs(20), child.wait())
-                .await
-                .context("owned process has not acknowledged shutdown; retry")?
-                .map_err(Into::into)
-        }
-        .await;
-        match result {
-            Ok(status) => {
-                if receiver && let Ok(mut report) = lock()?.receiver_report.lock() {
-                    report.phase = "stopped".into();
-                    report.exit_code = status.code();
-                }
-                if receiver {
-                    note_receiver_running(false);
-                }
-            }
-            Err(error) => {
-                let mut s = lock()?;
-                if receiver {
-                    s.receiver = Some(child)
-                } else {
-                    s.backend = Some(child)
-                };
-                return Err(error);
-            }
+        Err(error) => {
+            lock()?.receiver = Some(child);
+            Err(error)
         }
     }
-    Ok(())
 }
 pub(super) fn executable_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;

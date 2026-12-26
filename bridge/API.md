@@ -40,7 +40,7 @@ the same family.
 | discovery | {} | discovery array |
 | receiver.start (removed) | | when `myclient` exits with 78 (the host refused this device as `removed` or `not-member`) the error starts with `device-revoked:` and the app clears its group |
 | backend.renew | {} | {ok:true}; the app calls it once before `bootstrap`: a running host that an update replaced is stopped and the new one started when nothing runs or downloads, else `app.update-status` says `restart`. Starts no host where none runs |
-| backend.start / backend.stop | {} / {afterGame?:boolean} | {ok:true,stop_after_game?}; only stop owned backend, Start cancels a pending stop |
+| backend.start / backend.stop | {} / {afterGame?:boolean} | {ok:true,stop_after_game?}; Stop turns hosting off, or with afterGame stops the host once its game ends; Start cancels a pending stop |
 | app.update-check | {channel} | {version,page,inPlace} for a newer release, else {}. `inPlace`: the release has a file for the way this MyGS was installed |
 | app.update-install | {version} | {ok:true} once it is installed or ready for the restart. Errors are codes (`update-download-failed`, `update-damaged`, `update-save-failed`, `update-not-allowed`, `update-no-permission`, `update-install-failed`, `update-failed`) |
 | app.update-status | {} | {step:"download",percent?} or {step:"install"} while an install runs; {step:"restart"} when a new version is in place and `app.update-restart` finishes it, also after a package manager installed it while a game or download ran; else null |

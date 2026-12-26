@@ -165,7 +165,6 @@ struct ReceiverReport {
 }
 struct State {
     store: Store,
-    backend: Option<Child>,
     receiver: Option<Child>,
     receiver_report: Arc<Mutex<ReceiverReport>>,
     /// In-stream Stats overlay toggles saved so far; the desktop applies a poll once per count.
@@ -207,7 +206,6 @@ fn state() -> Result<&'static Mutex<State>> {
     let store = read_store()?;
     let _ = STATE.set(Mutex::new(State {
         store,
-        backend: None,
         receiver: None,
         receiver_report: Arc::new(Mutex::new(ReceiverReport::default())),
         stats_overlay_events: 0,
@@ -1241,7 +1239,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             continue_here(game, options, take_over_source(&p)?).await
         }
         "receiver.disconnect" => {
-            stop_child(true).await?;
+            stop_receiver().await?;
             Ok(json!({"ok":true}))
         }
         "controllers.join" => controller_join::join(&p).await,
@@ -1282,10 +1280,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
                 }
                 return control(json!({}), "hosting.disable").await;
             }
-            let Ok(pid) = owned_backend_pid() else {
-                return control(json!({}), "stop-after-game").await;
-            };
-            owned_control("stop-after-game", pid, Duration::from_secs(30)).await
+            control(json!({}), "stop-after-game").await
         }
         "shutdown" => {
             // App-only shutdown leaves management operations with their owner.
@@ -1293,7 +1288,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
                 require_idle_host().await?;
             }
             // Quitting the desktop leaves the host running.
-            stop_child(true).await?;
+            stop_receiver().await?;
             shutdown_web_sign_in();
             Ok(json!({"ok":true}))
         }
