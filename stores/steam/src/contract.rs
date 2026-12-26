@@ -185,7 +185,7 @@ pub struct SteamStore {
     /// The yes to the notice, given before the helper was there: it goes to the helper before
     /// the first attempt. Lost with this sign-in, whose notice then shows again.
     accepted: AtomicBool,
-    /// Raised by each Start, Cancel and choice of a method: an attempt that was still starting
+    /// Raised by each Start, Cancel, sign-out and choice of a method: an attempt that was still starting
     /// then belongs to a sign-in the person has left.
     turn: AtomicU64,
     service: SteamService,
@@ -1773,6 +1773,7 @@ impl Store for SteamStore {
     }
 
     fn sign_out(&self) -> StoreResult<()> {
+        self.next_turn();
         self.drop_attempt();
         self.request("logout", json!({}))?;
         // Signing out stops what the sign-in started.

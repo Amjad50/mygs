@@ -332,8 +332,7 @@ fn superseded<'a>(
             continue;
         };
         match latest.get(&key) {
-            // By order, which a corrected clock does not turn back.
-            Some(kept) if kept.order >= record.order => {
+            Some(kept) if (kept.updated, kept.order) >= (record.updated, record.order) => {
                 older.push(record.id.clone());
             }
             Some(kept) => {
@@ -1018,7 +1017,8 @@ impl Registry {
     }
 
     /// Queues again a store's jobs that failed with `code`, unless newer work for the same
-    /// game took their place. Never an uninstall: the game may have been installed again since.
+    /// game took their place: one job per game, the newest. Never an uninstall: the game may
+    /// have been installed again since.
     pub fn requeue_failed(&self, store: &str, code: &str) {
         self.requeue_failed_if(store, |r| r.last_error_code.as_deref() == Some(code));
     }
@@ -1026,7 +1026,7 @@ impl Registry {
     pub(crate) fn requeue_failed_if(&self, store: &str, back: impl Fn(&JobRecord) -> bool) {
         {
             let mut state = jobs::lock(&self.0.state);
-            let failed: Vec<JobRecord> = state
+            let mut failed: Vec<JobRecord> = state
                 .records
                 .values()
                 .filter(|r| {
@@ -1037,8 +1037,16 @@ impl Registry {
                 })
                 .cloned()
                 .collect();
+            failed.sort_by_key(|record| std::cmp::Reverse(record.order));
             for record in failed {
-                if job_key(&record).is_some_and(|key| state.key_reserved(key)) {
+                let game_busy = record.game_id.is_some()
+                    && state.records.values().any(|other| {
+                        !other.phase.finished()
+                            && other.store == record.store
+                            && other.game_id == record.game_id
+                            && other.kind != JobKind::CloudUpload
+                    });
+                if game_busy || job_key(&record).is_some_and(|key| state.key_reserved(key)) {
                     continue;
                 }
                 if let Err(error) = self.0.update(&mut state, &record.id, |r| {

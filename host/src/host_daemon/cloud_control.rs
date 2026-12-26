@@ -49,9 +49,6 @@ fn submit_failed_epic(shared: &Arc<Shared>) {
     }
 }
 
-/// How long an upload waits for Steam's components before it is tried all the same.
-const CORE_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
 fn core_missing(shared: &Shared) -> bool {
     super::store_content::Added::of(shared)
         .is_ok_and(|added| added.any_missing(crate::resolver::STEAM_STORE))
@@ -89,9 +86,8 @@ pub fn start(shared: &Arc<Shared>) {
                 .upgrade()
                 .ok_or_else(|| anyhow::anyhow!("The host is stopping"))?;
             // One left from before a restart: right after an update the core is still coming.
-            let since = std::time::Instant::now();
-            while core_missing(&shared) && since.elapsed() < CORE_WAIT && !*stop.borrow() {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if core_missing(&shared) {
+                return Err(cloud_upload::CoreComing.into());
             }
             let context = super::operations::HeadlessContext(shared);
             crate::operations::cloud::retry_by_id(&context, &id, stop).await

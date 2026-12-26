@@ -66,6 +66,16 @@ async fn wait(
         if step["done"] == true {
             return Ok(true);
         }
+        // Whoever paused it decides when it goes on: a game's job does not keep its place in the
+        // queue for that, and is started again like any stopped one.
+        if step["step"] == "paused" {
+            return Err(StoreError::new(
+                ErrorCategory::Conflict,
+                codes::CLIENT_REQUIRED,
+                "The store's support download is paused",
+            )
+            .into());
+        }
         job = step["job"].as_str().map(str::to_owned);
         tokio::time::sleep(LOOK).await;
     }
@@ -178,7 +188,11 @@ impl Worker for AfterPart {
 /// At host start: the package update to the first version without the stores' programs took them
 /// from the host that still ran, which failed what it had queued. Those jobs go on here, and
 /// wait for the component like any other.
+///
+/// What failed longer ago than `RECENT` was left alone by the owner.
 pub(super) fn go_on_after_update(stores: &StoreRegistry, jobs: &Registry) {
+    const RECENT: u64 = 7 * 24 * 60 * 60;
+    let since = jobs.now().saturating_sub(RECENT);
     for id in stores.all_ids() {
         let store = id.as_str();
         if stores
@@ -187,6 +201,7 @@ pub(super) fn go_on_after_update(stores: &StoreRegistry, jobs: &Registry) {
         {
             jobs.requeue_failed_if(store, |job| {
                 needs_part(job.kind)
+                    && job.updated >= since
                     && job
                         .status
                         .trim_end_matches('.')

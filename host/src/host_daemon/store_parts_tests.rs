@@ -324,3 +324,54 @@ async fn downloads_an_update_broke_go_on() {
     assert_eq!(ran.load(Ordering::SeqCst), 1);
     assert_eq!(added.jobs.get(&jobs[1]).unwrap().phase, JobPhase::Failed);
 }
+
+/// Of several jobs of one game that the update broke only the newest goes on: two would work in
+/// one folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_job_of_a_game_goes_on_after_an_update() {
+    struct Broke;
+    impl Worker for Broke {
+        fn start(
+            &self,
+            _: &JobRecord,
+            _: watch::Sender<Progress>,
+            _: watch::Receiver<bool>,
+        ) -> WorkFuture {
+            let why = "GOG support is missing. Reinstall MyGS";
+            let error = StoreError::new(ErrorCategory::Conflict, "environment-required", why);
+            Box::pin(async move { Err(error.into()) })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let added = added(dir.path());
+    let phase = |id: &str| added.jobs.get(id).unwrap().phase;
+    let mut jobs = vec![];
+    for kind in [JobKind::Verify, JobKind::Update] {
+        added.jobs.register_worker("gog", kind, Arc::new(Broke));
+        let game = Some("gog:1".into());
+        let job = added.jobs.submit(kind, "gog", game, None, None, json!({}));
+        jobs.push(job.unwrap().id);
+        until("it fails", || phase(&jobs[jobs.len() - 1]).finished()).await;
+    }
+    for kind in [JobKind::Verify, JobKind::Update] {
+        added.jobs.register_worker("gog", kind, Arc::new(Endless));
+    }
+    go_on_after_update(&added.stores, &added.jobs);
+    assert_eq!(phase(&jobs[0]), JobPhase::Failed);
+    assert!(!phase(&jobs[1]).finished());
+    added.jobs.cancel(&jobs[1], true).await.unwrap();
+}
+
+/// Somebody paused the store's support: a game's job says so instead of keeping its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_component_ends_the_wait_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = added(dir.path());
+    let (waited, ()) = tokio::join!(wait(&added, "gog", false, || false), async {
+        until("it is asked for", || parts(&added).len() == 1).await;
+        added.jobs.pause(&parts(&added)[0].id).await.unwrap();
+    });
+    let error = waited.unwrap_err();
+    let code = &error.downcast_ref::<StoreError>().unwrap().code;
+    assert_eq!(code, codes::CLIENT_REQUIRED);
+}

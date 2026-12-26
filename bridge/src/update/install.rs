@@ -2,6 +2,7 @@
 //! `status` meanwhile; `restart` finishes it. Failures are codes; the causes go to the log.
 use super::*;
 use mygs_library::{home, layout};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -115,15 +116,17 @@ static STEP: Mutex<Value> = Mutex::new(Value::Null);
 /// in place and MyGS must restart to use it, or null.
 pub fn status() -> Value {
     let step = lock(&STEP).clone();
-    if step.is_null() && lock(&READY).is_some() {
+    if step.is_null() && (lock(&READY).is_some() || WAITS.load(Ordering::SeqCst)) {
         return json!({"step": "restart"});
     }
     step
 }
 
 /// A package manager installed a version whose host could not take over yet.
-pub(crate) fn restart_waits() {
-    lock(&READY).get_or_insert(None);
+static WAITS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn restart_waits(waits: bool) {
+    WAITS.store(waits, Ordering::SeqCst);
 }
 
 /// What `restart` still has to do: set once an install went well. A tar's unpacked download goes
@@ -325,7 +328,9 @@ async fn ask_for_components(list: Option<PathBuf>, limit: Duration) {
 /// Quits MyGS with its tray and host and starts the new version, from a process of its own.
 /// Refused with the reason while a game or a download runs.
 pub async fn restart() -> Result<Value> {
-    let unpacked = lock(&READY).clone().context("update-restart-failed")?;
+    let waits = WAITS.load(Ordering::SeqCst).then_some(None);
+    let ready = lock(&READY).clone().or(waits);
+    let unpacked = ready.context("update-restart-failed")?;
     let blocked = crate::bridge::restart_blocked().await;
     if let Some(reason) = blocked.context("update-restart-failed")? {
         bail!(reason);
