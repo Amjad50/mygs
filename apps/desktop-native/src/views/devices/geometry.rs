@@ -230,7 +230,7 @@ pub(super) fn layout(app: &App) -> Vec<(String, Rect, &'static str)> {
 
 /// The page's focus items. Back on the info page is for the pointer only.
 pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, GroupInfo>) {
-    for (order, (name, layout)) in [
+    for (order, (name, layout)) in (1..).zip([
         ("group-actions", Layout::Row),
         ("joined", Layout::Row),
         ("pads", Layout::Grid),
@@ -247,17 +247,8 @@ pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, Grou
         ("back", Layout::Row),
         ("actions", Layout::Row),
         ("stream", Layout::Grid),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        groups.insert(
-            name.into(),
-            GroupInfo {
-                layout,
-                order: order as i32 + 1,
-            },
-        );
+    ]) {
+        groups.insert(name.into(), GroupInfo { layout, order });
     }
     for (key, rect, group) in layout(app) {
         let item = Item::new(key.clone(), rect).in_group(group);

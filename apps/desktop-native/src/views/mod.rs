@@ -25,11 +25,24 @@ fn option_at(app: &crate::app::App, prefix: &str) -> Option<usize> {
     key.parse().ok()
 }
 
+/// The open window goes, and focus is back where it was before.
+fn leave_window(app: &mut crate::app::App) {
+    app.route.modal.clear();
+    if let Some(key) = app.route.focus_before.take() {
+        app.focus.focus(key);
+    }
+}
+
 /// A control the pointer can land focus on. Rows come and go by themselves here, so a press is
 /// for this key alone, whatever stands in its place at the release.
 fn hot<'a>(content: iced::Element<'a, Message>, key: &str) -> iced::Element<'a, Message> {
-    let control = iced::widget::mouse_area(crate::ui::found(key, content))
+    crate::ui::motion::entry(key, pointed(crate::ui::found(key, content), key))
+}
+
+/// Says when the pointer comes to `control` and when it leaves.
+fn pointed<'a>(control: iced::Element<'a, Message>, key: &str) -> iced::Element<'a, Message> {
+    iced::widget::mouse_area(control)
         .on_enter(Message::Hover(key.to_owned()))
-        .on_exit(Message::Unhover(key.to_owned()));
-    crate::ui::motion::entry(key, control)
+        .on_exit(Message::Unhover(key.to_owned()))
+        .into()
 }

@@ -98,16 +98,15 @@ pub(in super::super) fn view<'a>(
         .align_y(iced::Alignment::Center)
         .spacing(tokens::SPACE_4);
     if local {
-        bar = bar.push(hot(
-            ui::button::action(
-                tr("Close game").into(),
-                Some("square"),
-                Look::Danger,
-                lit(app, CLOSE),
-                p,
-                Some(press(CLOSE)),
-            ),
+        let (words, look) = (tr("Close game"), Look::Danger);
+        bar = bar.push(action_button(
+            app,
             CLOSE,
+            words,
+            Some("square"),
+            look,
+            true,
+            p,
         ));
     }
     Some(

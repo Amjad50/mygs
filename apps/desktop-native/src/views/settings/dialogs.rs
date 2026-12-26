@@ -74,15 +74,20 @@ pub(super) fn open(app: &mut App, key: &str, focus: &str) {
     app.route.open_modal(MODAL, Some(key.to_owned()));
     focus_first(app, focus);
     app.input.hovered = None;
-    app.settings_page.dialog_error = None;
-    app.settings_page.inspected = None;
-    app.settings_page.recomp = None;
     app.settings_page.confirm_extension_data = false;
-    app.settings_page.allow_code = false;
-    app.settings_page.tag = None;
-    app.settings_page.choose_channel = false;
-    app.settings_page.release_list = Value::Null;
-    app.settings_page.dialog_epoch += 1;
+    forget(app);
+}
+/// What the last dialog read or chose. An answer still on its way is for no dialog any more.
+fn forget(app: &mut App) {
+    let page = &mut app.settings_page;
+    page.dialog_error = None;
+    page.inspected = None;
+    page.recomp = None;
+    page.allow_code = false;
+    page.tag = None;
+    page.choose_channel = false;
+    page.release_list = Value::Null;
+    page.dialog_epoch += 1;
 }
 /// The dialog, or its next step, opens on `key`.
 pub(super) fn focus_first(app: &mut App, key: &str) {
@@ -112,27 +117,17 @@ pub(super) fn close(app: &mut App) -> bool {
         return false;
     }
     app.typing = None;
-    app.route.modal.clear();
+    crate::views::leave_window(app);
     app.settings_page.dialog_busy = false;
     app.settings_page.checking_host = false;
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
     app.settings_page
         .pages
         .secrets
         .0
         .retain(|id, _| !id.starts_with(connect::FIELD));
     app.settings_page.connect_error = None;
-    app.settings_page.recomp = None;
     app.settings_page.pages.secrets.0.remove(FIRST);
-    app.settings_page.inspected = None;
-    app.settings_page.allow_code = false;
-    app.settings_page.tag = None;
-    app.settings_page.choose_channel = false;
-    app.settings_page.release_list = Value::Null;
-    app.settings_page.dialog_error = None;
-    app.settings_page.dialog_epoch += 1;
+    forget(app);
     ext_sources::closed(app);
     true
 }
@@ -315,6 +310,17 @@ pub(super) fn reply(app: &mut App, epoch: u64, op: &str, r: Result<Value, Value>
     }
     run(reads)
 }
+/// The question about the line `line` was answered with yes: it is closed, and its action runs.
+fn agreed(app: &mut App, category: &'static str, line: &str) -> Task<Message> {
+    close(app);
+    let pages = &mut app.settings_page.pages;
+    pages.armed = Some(line.into());
+    run(pages.press(category, line))
+}
+fn removable(app: &App, storage: &str) -> bool {
+    let mut stored = app.settings_page.pages.compat.storage.iter();
+    stored.any(|i| i["canRemove"] == true && i["id"] == storage)
+}
 pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
     if let Some(task) = recomp_changes::activate(app, key) {
         return Some(task);
@@ -370,41 +376,24 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
             return Some(Task::none());
         }
         if (id.starts_with(REMOVE_LOCATION) || id.starts_with(DELETE_COPY)) && key == OK {
-            let line = id.strip_prefix(pages::PAGE)?.to_owned();
-            close(app);
-            app.settings_page.pages.armed = Some(line.clone());
-            return Some(run(app.settings_page.pages.press("Downloads", &line)));
+            return Some(agreed(app, "Downloads", id.strip_prefix(pages::PAGE)?));
         }
         if let Some(row) = runtime::removal(app, &id)
             && key == OK
         {
-            close(app);
-            app.settings_page.pages.armed = Some(row.key.clone());
-            return Some(run(app
-                .settings_page
-                .pages
-                .press("Compatibility", &row.key)));
+            return Some(agreed(app, "Compatibility", &row.key));
         }
         if let Some(line) = id
             .strip_prefix(pages::PAGE)
             .filter(|l| l.starts_with("src:clear:"))
             && key == OK
         {
-            close(app);
-            app.settings_page.pages.armed = Some(line.into());
-            return Some(run(app.settings_page.pages.press("Game information", line)));
+            return Some(agreed(app, "Game information", line));
         }
         if let Some(storage) = id.strip_prefix("settings:page:storage:")
             && key == OK
         {
-            if app
-                .settings_page
-                .pages
-                .compat
-                .storage
-                .iter()
-                .any(|i| i["canRemove"] == true && i["id"] == storage)
-            {
+            if removable(app, storage) {
                 return Some(request(
                     app,
                     "compatibility.storage.remove",
@@ -414,11 +403,7 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
             return Some(Task::none());
         }
         if key == OK && release_question(app, &id).is_some() {
-            let line = id.strip_prefix(pages::PAGE)?;
-            close(app);
-            let pages = &mut app.settings_page.pages;
-            pages.armed = Some(line.into());
-            return Some(run(pages.press("Extensions", line)));
+            return Some(agreed(app, "Extensions", id.strip_prefix(pages::PAGE)?));
         }
         if id.starts_with(store_panel::PREFIX) && key == OK {
             close(app);
@@ -480,14 +465,7 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
             .is_some_and(|l| l.enabled)
         || key
             .strip_prefix("settings:page:storage:")
-            .is_some_and(|storage| {
-                app.settings_page
-                    .pages
-                    .compat
-                    .storage
-                    .iter()
-                    .any(|i| i["canRemove"] == true && i["id"] == storage)
-            })
+            .is_some_and(|storage| removable(app, storage))
     {
         open(app, key, OK);
         return Some(Task::none());

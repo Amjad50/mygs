@@ -179,6 +179,10 @@ fn host(d: &Device) -> Option<&str> {
         d.host_ids.first().map(String::as_str)
     }
 }
+fn leave_button<'a>(app: &App, key: &str, p: Palette) -> Element<'a, Message> {
+    let look = Look::Secondary;
+    action_button(app, key, tr("Leave"), Some("unplug"), look, true, p)
+}
 /// The panel's controls with their boxes, from `y` down, where the page goes on after it.
 pub(in super::super) fn place(
     app: &App,
@@ -222,11 +226,7 @@ pub(in super::super) fn place(
     }
     if let Some(label) = p.action(h, r) {
         *y += tokens::SPACE_5;
-        let look = if p.joined() == Some(h) {
-            Look::Secondary
-        } else {
-            Look::Primary
-        };
+        let look = Look::main(p.joined() != Some(h));
         let wide = ui::button::width(label, true, look);
         let rect = Rect::new(left, *y, wide, tokens::BUTTON_HEIGHT);
         out.push((JOIN.into(), rect, "session-actions"));
@@ -288,7 +288,6 @@ pub(in super::super) fn joined(app: &App, p: Palette) -> Option<Element<'_, Mess
         later("Controller connected to {game} on {host}")
     };
     let words = tr_with(words, &[("game", &game), ("host", &host)]);
-    let key = "devices:unjoin";
     Some(
         container(
             row![
@@ -299,17 +298,7 @@ pub(in super::super) fn joined(app: &App, p: Palette) -> Option<Element<'_, Mess
                     ..ui::line::Line::around(game, &words)
                 })
                 .width(Length::Fill),
-                hot(
-                    ui::button::plain(
-                        tr("Leave").into(),
-                        Some("unplug"),
-                        false,
-                        lit(app, key),
-                        p,
-                        press(key)
-                    ),
-                    key
-                )
+                leave_button(app, "devices:unjoin", p)
             ]
             .spacing(tokens::SPACE_3)
             .align_y(iced::Alignment::Center),
@@ -380,17 +369,7 @@ pub(in super::super) fn panel<'a>(
         .align_y(iced::Alignment::Center);
         if frees(h, r, player) && j.picked.is_none() {
             let k = format!("devinfo:free:{id}");
-            line = line.spacing(tokens::SPACE_2).push(hot(
-                ui::button::plain(
-                    tr("Leave").into(),
-                    Some("unplug"),
-                    false,
-                    lit(app, &k),
-                    p,
-                    press(&k),
-                ),
-                &k,
-            ));
+            line = line.spacing(tokens::SPACE_2).push(leave_button(app, &k, p));
         }
         let original = seats_now.iter().position(|seat| seat == id).unwrap_or(i);
         let offset = j
@@ -426,17 +405,11 @@ pub(in super::super) fn panel<'a>(
         let leaves = j.joined() == Some(h);
         panel = panel.push(Space::new().height(tokens::SPACE_5));
         // Leave takes the place of Join under one key: a press for one is not for the other.
-        let action = hot(
-            ui::button::plain(
-                label.into(),
-                Some(if leaves { "unplug" } else { "gamepad-2" }),
-                !leaves,
-                lit(app, JOIN),
-                p,
-                press(JOIN),
-            ),
-            JOIN,
-        );
+        let action = if leaves {
+            leave_button(app, JOIN, p)
+        } else {
+            action_button(app, JOIN, label, Some("gamepad-2"), Look::Primary, true, p)
+        };
         panel = panel.push(ui::motion::entry(label, action));
     } else if order.len() >= seats(r) {
         panel = panel

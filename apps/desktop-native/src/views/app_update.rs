@@ -193,11 +193,7 @@ pub fn buttons(app: &App, about: bool) -> Vec<(&'static str, String, f32)> {
 }
 
 fn look_of(key: &str) -> Look {
-    if key == MAIN {
-        Look::Primary
-    } else {
-        Look::Secondary
-    }
+    Look::main(key == MAIN)
 }
 
 /// The buttons side by side; `prefix` is the screen's.

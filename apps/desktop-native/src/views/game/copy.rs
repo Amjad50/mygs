@@ -140,14 +140,7 @@ pub(super) fn reply(
             app.focus.focus(key.to_owned());
         }
         Err(error) => {
-            let code = error["code"]
-                .as_str()
-                .filter(|s| {
-                    s.len() <= 80
-                        && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                })
-                .unwrap_or("unclassified");
+            let code = code(&error);
             mygs_library::log::line("native", &format!("installation import failed: {code}"));
             copy.error = Some(match code {
                 "not-enough-space" => tr("Not enough space"),

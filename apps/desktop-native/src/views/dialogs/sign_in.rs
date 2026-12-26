@@ -53,24 +53,19 @@ fn current(app: &App) -> Option<&stores::SignIn> {
         .filter(|s| s.store == store)
 }
 
-fn agreement(app: &App) -> Option<(&str, &str)> {
+/// The page a step offers to open in the browser, if it is one of the steps `of`.
+fn link<'a>(app: &'a App, of: &[&str]) -> Option<(&'a str, &'a str)> {
     let step = current(app)?.step.as_ref()?;
     let link = &step["link"];
-    let label = link["label"].as_str()?;
+    let label = link["label"].as_str().filter(|label| !label.is_empty())?;
     let url = link["url"].as_str()?;
-    (step["step"] == "notice" && !label.is_empty() && url.starts_with("https://"))
-        .then_some((label, url))
+    (of.iter().any(|of| step["step"] == *of) && url.starts_with("https://")).then_some((label, url))
 }
-/// The page a code or QR step asks the owner to open in their browser.
+fn agreement(app: &App) -> Option<(&str, &str)> {
+    link(app, &["notice"])
+}
 fn code_link(app: &App) -> Option<(&str, &str)> {
-    let step = current(app)?.step.as_ref()?;
-    let link = &step["link"];
-    let label = link["label"].as_str()?;
-    let url = link["url"].as_str()?;
-    ((step["step"] == "code" || step["step"] == "qr")
-        && !label.is_empty()
-        && url.starts_with("https://"))
-    .then_some((label, url))
+    link(app, &["code", "qr"])
 }
 
 /// A store that also signs in on its page offers that window beside its QR code.
@@ -196,14 +191,9 @@ pub fn settle(app: &mut App) -> Task<Message> {
             .get(&store)
             .map(|a| a["state"].clone());
         if state.is_some_and(|s| s == "connected" || s == "offline") {
-            app.accounts.signing_in = None;
-            app.accounts.typed = accounts::Typed::default();
-            app.accounts.qr = None;
+            app.accounts.forget_sign_in();
             if app.route.modal == SIGN_IN {
-                app.route.modal.clear();
-                if let Some(key) = app.route.focus_before.take() {
-                    app.focus.focus(key);
-                }
+                crate::views::leave_window(app);
             }
         }
         return Task::none();
@@ -219,11 +209,8 @@ pub fn settle(app: &mut App) -> Task<Message> {
                 .accounts
                 .qr
                 .as_ref()
-                .is_none_or(|(known, _)| *known != p) =>
-        {
-            app.accounts.qr = ui::qr::sign_in(&p).map(|data| (p, data));
-        }
-        Some(_) => {}
+                .is_some_and(|(known, _)| *known == p) => {}
+        Some(p) => app.accounts.qr = ui::qr::sign_in(&p).map(|data| (p, data)),
         None => app.accounts.qr = None,
     }
     let (_, view) = view_of(app);
@@ -245,14 +232,9 @@ pub fn settle(app: &mut App) -> Task<Message> {
 }
 
 fn cancel(app: &mut App) -> Task<Message> {
-    app.accounts.signing_in = None;
-    app.accounts.typed = accounts::Typed::default();
-    app.accounts.qr = None;
+    app.accounts.forget_sign_in();
     let requests = app.accounts.stores.cancel_sign_in();
-    app.route.modal.clear();
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
+    crate::views::leave_window(app);
     run(requests)
 }
 
@@ -286,9 +268,13 @@ pub(crate) fn send_form(app: &mut App) -> Task<Message> {
     })
 }
 
-/// The link of a code or QR step, opened in the owner's browser.
+/// The link of a step, opened in the owner's browser.
 fn link_request(app: &App, key: &str) -> Option<stores::Request> {
-    let (_, url) = code_link(app).filter(|_| key == LINK)?;
+    let (_, url) = match key {
+        AGREEMENT => agreement(app),
+        LINK => code_link(app),
+        _ => None,
+    }?;
     Some(stores::Request {
         op: "app.open-url",
         payload: serde_json::json!({"url":url}),
@@ -297,15 +283,6 @@ fn link_request(app: &App, key: &str) -> Option<stores::Request> {
 }
 
 pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
-    if key == AGREEMENT
-        && let Some((_, url)) = agreement(app)
-    {
-        return run(vec![stores::Request {
-            op: "app.open-url",
-            payload: serde_json::json!({"url":url}),
-            then: stores::Then::Ignore,
-        }]);
-    }
     if let Some(open) = link_request(app, key) {
         return run(vec![open]);
     }

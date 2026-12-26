@@ -357,19 +357,8 @@ pub(super) fn readonly_view<'a>(
                 .into_iter()
                 .flatten()
                 .map(|card| ui::cards::Entry {
-                    name: card["label"].as_str().unwrap_or_default().into(),
-                    description: card["description"].as_str().unwrap_or_default().into(),
-                    tier: match card["tier"].as_str() {
-                        Some("platinum") => Some(ui::cards::Tier::Platinum),
-                        Some("gold") => Some(ui::cards::Tier::Gold),
-                        Some("silver") => Some(ui::cards::Tier::Silver),
-                        Some("bronze") => Some(ui::cards::Tier::Bronze),
-                        _ => None,
-                    },
-                    hidden: card["hidden"] == true,
-                    unlocked: card["unlocked"] == true,
                     date: card["unlocked_at"].as_str().map(str::to_owned),
-                    art: None,
+                    ..ui::cards::Entry::of(card)
                 })
                 .collect::<Vec<_>>();
             Some(ui::cards::cards(

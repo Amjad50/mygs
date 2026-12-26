@@ -55,6 +55,25 @@ pub struct Entry {
     pub art: Option<image::Handle>,
 }
 impl Entry {
+    /// A card as an extension or a store sends it, without its date and picture.
+    pub fn of(card: &serde_json::Value) -> Self {
+        let words = |key: &str| card[key].as_str().unwrap_or_default().to_owned();
+        Self {
+            name: words("label"),
+            description: words("description"),
+            tier: match card["tier"].as_str() {
+                Some("bronze") => Some(Tier::Bronze),
+                Some("silver") => Some(Tier::Silver),
+                Some("gold") => Some(Tier::Gold),
+                Some("platinum") => Some(Tier::Platinum),
+                _ => None,
+            },
+            hidden: card["hidden"] == true,
+            unlocked: card["unlocked"] == true,
+            date: None,
+            art: None,
+        }
+    }
     fn words(&self) -> (&str, &str) {
         if self.hidden && !self.unlocked {
             (tr("Hidden"), tr("Keep playing to reveal it."))
