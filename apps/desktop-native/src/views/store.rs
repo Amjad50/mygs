@@ -676,7 +676,7 @@ fn layout(app: &App) -> Vec<(String, Rect, &'static str)> {
 }
 
 pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, GroupInfo>) {
-    for (order, (name, layout)) in [
+    for (order, (name, layout)) in (1..).zip([
         ("extstore-bar", Layout::Row),
         ("extstore-categories", Layout::Row),
         ("extstore-grid", Layout::Grid),
@@ -684,11 +684,7 @@ pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, Grou
         ("extstore-recomps", Layout::Grid),
         ("extstore-ways", Layout::Row),
         ("extstore-details", Layout::List),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let order = order as i32 + 1;
+    ]) {
         groups.insert(name.into(), GroupInfo { layout, order });
     }
     items.extend(layout(app).into_iter().map(|(key, rect, group)| {
