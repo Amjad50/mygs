@@ -141,6 +141,8 @@ fn isolate_runtime_environment() {
     ONCE.call_once(|| {
         let base = std::env::temp_dir().join(format!("mygs-steam-contract-{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
+        // It exists, so it is taken, and it cannot run.
+        fs::write(base.join("mygs-steam-runtime"), "").unwrap();
         // SAFETY: runs once before any store of this binary exists, so nothing reads the
         // environment concurrently.
         unsafe {

@@ -345,7 +345,7 @@ impl Runtime {
             config.binary.is_absolute()
                 && config.binary.is_file()
                 && config.binary.metadata()?.permissions().mode() & 0o111 != 0,
-            "Standalone Steam runtime helper is unavailable. Reinstall MyGS"
+            crate::process::MISSING_HELPER
         );
         Ok(())
     }

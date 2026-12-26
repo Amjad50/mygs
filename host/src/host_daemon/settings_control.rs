@@ -912,10 +912,14 @@ impl PreparedWrite {
                 .await;
                 // A "Latest <family>" main with no build of its own downloads its newest now.
                 if written.is_ok() {
-                    let (tools, quiet) =
-                        (shared.stores.tools.clone(), shared.hosting.quiet.clone());
+                    let (tools, quiet, jobs) = (
+                        shared.stores.tools.clone(),
+                        shared.hosting.quiet.clone(),
+                        shared.stores.registry().clone(),
+                    );
                     tokio::spawn(async move {
                         quiet.wait().await;
+                        super::tool_ops::no_one_waits(&jobs).await;
                         tools.queue_automatic_updates().await
                     });
                 }

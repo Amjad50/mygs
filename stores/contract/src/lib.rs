@@ -30,7 +30,7 @@ pub use account::{
     SignInStep, WebNavigation,
 };
 pub use cloud::{CloudCapability, CloudChoice, CloudRequest, CloudSide, CloudState};
-pub use content::{PinnedTool, StoreContent};
+pub use content::Component;
 pub use error::{ErrorCategory, StoreError, StoreResult};
 pub use evidence::{
     Evidence, EvidenceRecord, EvidenceStore, GameEvidence, GameRouteEvidence, LastRoute,

@@ -1383,7 +1383,12 @@ async fn bundled_helper_takes_precedence_over_legacy_override() {
     let missing = EpicService::with_bundled_helper(root, dir.path().join("missing-package-helper"));
     let status = missing.request("status", json!({})).await.unwrap();
     assert_eq!(status["available"], false);
-    assert!(status["error"].as_str().unwrap().contains("Reinstall MyGS"));
+    assert!(
+        status["error"]
+            .as_str()
+            .unwrap()
+            .contains("not downloaded yet")
+    );
 }
 
 #[tokio::test]
