@@ -1,6 +1,5 @@
 package app.mygs.receiver.tv
 
-import android.app.Activity
 import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -8,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,27 +26,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import app.mygs.core.art.*
 import app.mygs.core.stream.*
 import app.mygs.ui.*
-import app.mygs.ui.R
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
-import app.mygs.receiver.AudioEffects
-import app.mygs.ui.VsyncTicks
 import app.mygs.receiver.InputCapture
-import app.mygs.receiver.PointerCapture
 import app.mygs.ui.StreamStatsOverlay
 import app.mygs.ui.TextEntry
 
@@ -65,30 +52,15 @@ fun PlayerScreen(app:TvApp){
  val phase=player.phase
  val prompt=phase as? Phase.Asking
  val needs=phase as? Phase.LauncherNeeded
- val game=(phase as? Phase.Starting)?.game?:prompt?.game?:needs?.game?:(phase as? Phase.Playing)?.game
- val title=(phase as? Phase.Starting)?.title?:prompt?.title?:needs?.title?:(phase as? Phase.Playing)?.title
+ val (title,game)=phase.titleAndGame?:(null to null)
  BackHandler{if(player.menu)player.closeMenu() else player.openMenu()}
  val surfaceView=remember{arrayOfNulls<SurfaceView>(1)}
- // Ask the display for the stream's rate, so 60 fps plays on a 60 Hz cadence.
  val facts=player.facts
- val activity=LocalContext.current as Activity
- val match=app.playSettings
- LaunchedEffect(facts?.fps,facts?.fpsMillis,match.matchRefreshMode){
-  val fps=facts?.fps?:return@LaunchedEffect
-  PlayingDisplayProbe.matchRefresh(activity,surfaceView[0]?.holder?.surface,fps,match,facts?.fpsMillis)
- }
- DisposableEffect(Unit){onDispose{PlayingDisplayProbe.restoreRefresh(activity)}}
- AudioEffects.context=if(match.systemAudioEffects)activity.applicationContext else null
- VsyncTicks(match.framePacing!="off")
+ val captured=streamSurfaceEffects(player,app.playSettings,surfaceView,player::motion)
  // Controller events as they arrive, not once per frame, while they go to the game; the launcher and the overlay take them batched.
  val root=LocalView.current.rootView
  val live=phase is Phase.Playing&&!player.menu
  DisposableEffect(live){InputCapture.unbuffered(root,live);onDispose{InputCapture.unbuffered(root,false)}}
- // An attached mouse is locked to the stream while it plays; the overlay gets the pointer back.
- val captured=phase is Phase.Playing&&!player.menu&&app.playSettings.captureMouse
- // Android ends the capture when the window loses focus: it is asked for again when focus returns.
- val focused=LocalWindowInfo.current.isWindowFocused
- LaunchedEffect(captured,focused){if(!captured||focused)surfaceView[0]?.let{PointerCapture.set(it,captured,player::motion)};if(!captured||!focused)player.input.touchpadLifted()}
  Box(Modifier.fillMaxSize().background(Color.Black)){
   AndroidView({ctx->SurfaceView(ctx).apply{
    surfaceView[0]=this
@@ -123,23 +95,13 @@ fun PlayerScreen(app:TvApp){
   }
   val pos=BarPosition.of(settings.barPosition)
   if(phase is Phase.Playing&&settings.stats)PerfBar(player,Modifier.align(pos.alignment()))
-  if(phase is Phase.Playing)q.notice?.let{text->
+  if(phase is Phase.Playing){
    val top=pos.alignment().let{it==Alignment.TopStart||it==Alignment.TopCenter||it==Alignment.TopEnd}
    // Beside the bar's edge, one row in from it while the bar shows.
    val inset=Tv.SafeY+if(settings.stats)36.dp else 0.dp
-   val tint=if(q==Quality.POOR)Tv.Danger else Tv.Warn
-   Row(Modifier.align(pos.alignment()).padding(horizontal=Tv.SafeX).padding(top=if(top)inset else 0.dp,bottom=if(top)0.dp else inset)
-    .clip(RoundedCornerShape(Tv.ControlRadius)).background(Tv.Scrim.copy(alpha=0.55f)).padding(horizontal=10.dp,vertical=4.dp),
-    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-    SettingIcon(R.drawable.ic_wifi_off,16.dp,tint);Txt(text,Tv.Caption.copy(color=tint))
-   }
+   ConnectionChip(q,Modifier.align(pos.alignment()).padding(horizontal=Tv.SafeX).padding(top=if(top)inset else 0.dp,bottom=if(top)0.dp else inset),16.dp,6.dp,10.dp)
   }
-  if(player.reconnecting){
-   Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(Tv.CardRadius)).background(Tv.Scrim.copy(alpha=0.6f)).padding(horizontal=16.dp,vertical=10.dp),
-    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-    Spinner(16.dp);Txt("Reconnecting",Tv.Row)
-   }
-  }
+  if(player.reconnecting)ReconnectingPill(Modifier.align(Alignment.Center))
   if(phase is Phase.Playing&&settings.statsOverlay){
    // Below the network notice when it sits under the bar top left too (the notice row ends near 60 dp).
    val under=if(q.notice!=null&&settings.stats&&pos.alignment()==Alignment.TopStart)28.dp else 0.dp

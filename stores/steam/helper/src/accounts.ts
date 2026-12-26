@@ -6,6 +6,7 @@ import {
   EAuthSessionGuardType,
 } from "steam-session";
 import { SafeError, StateStore, type Session } from "./storage";
+import { requestError } from "./request-budget";
 import { Consent } from "./consent";
 import { SignInBudget } from "./sign-in-budget";
 export interface LoginState {
@@ -15,7 +16,10 @@ export interface LoginState {
   guards: string[];
   expires_at: number;
   error?: string;
+  /** signin_rejected: the account, password or code; request_failed: the connection. */
   error_code?: string;
+  /** Seconds until Steam takes another try, with rate_limited. */
+  retry_after?: number;
   /** scanned: the QR was scanned; signing_in: approved, MyGS is finishing the sign-in. */
   progress?: "scanned" | "signing_in";
 }
@@ -27,14 +31,38 @@ export function authenticationError(error: unknown) {
         5: "Steam username or password was not accepted",
         63: "Steam Guard code was not accepted",
         65: "Steam Guard code was not accepted",
+        88: "Steam Guard code was not accepted",
         85: "Steam Guard code expired",
+        25: "Steam is rate limiting sign-in. Try again later",
         84: "Steam is rate limiting sign-in. Try again later",
+        87: "Steam is rate limiting sign-in. Try again later",
         43: "The Steam account is disabled",
         15: "Steam access was denied",
         20: "Steam is unavailable. Try again later",
       } as Record<number, string>
     )[code] || "Steam authentication failed. Retry or reconnect your account"
   );
+}
+/** What went wrong, for the host; an answer from Steam that is neither has no code. */
+function signInFailure(error: unknown): SafeError {
+  if (error instanceof SafeError) return error;
+  const result = (error as any)?.eresult;
+  if ([5, 15, 43, 63, 65, 85, 88].includes(result))
+    return new SafeError(authenticationError(error), "signin_rejected");
+  if ([25, 84, 87].includes(result))
+    return new SafeError(authenticationError(error), "rate_limited");
+  if (result === undefined) return requestError(error);
+  return new SafeError(
+    authenticationError(error),
+    [10, 16, 20, 48].includes(result) ? "request_failed" : undefined,
+  );
+}
+function fail(view: LoginState, error: unknown) {
+  const failure = signInFailure(error);
+  view.state = "error";
+  view.error = failure.message;
+  view.error_code = failure.code;
+  view.retry_after = failure.retryAfterSeconds;
 }
 export class Accounts {
   private current?: {
@@ -110,8 +138,7 @@ export class Accounts {
       ["pending", "guard"].includes(view.state);
     session.on("error", (error) => {
       if (active()) {
-        view.state = "error";
-        view.error = authenticationError(error);
+        fail(view, error);
         clearTimeout(timer);
       }
     });
@@ -156,14 +183,7 @@ export class Accounts {
             attempt.committing = false;
           }
         } catch (error) {
-          if (active()) {
-            view.state = "error";
-            view.error = authenticationError(error);
-            if (error instanceof SafeError && error.code) {
-              view.error = error.message;
-              view.error_code = error.code;
-            }
-          }
+          if (active()) fail(view, error);
         }
       })();
     });
@@ -194,9 +214,7 @@ export class Accounts {
     } catch (error) {
       session.cancelLoginAttempt();
       clearTimeout(timer);
-      view.state = "error";
-      view.error =
-        error instanceof SafeError ? error.message : authenticationError(error);
+      fail(view, error);
       return this.view(view);
     }
   }
@@ -222,7 +240,7 @@ export class Accounts {
       attempt.view.error = undefined;
       return this.view(attempt.view);
     } catch (error) {
-      throw new SafeError(authenticationError(error));
+      throw signInFailure(error);
     }
   }
   async cancel(id: unknown) {

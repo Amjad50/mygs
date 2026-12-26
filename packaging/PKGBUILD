@@ -7,8 +7,8 @@ pkgrel=1
 pkgdesc='MyGS game launcher and game streaming host'
 arch=('x86_64')
 url='https://github.com/my-game-station/mygs'
-license=('MIT AND GPL-3.0-only AND BSD-2-Clause')
-# Legendary (Epic support) runs on Python 3; the Steam helper uses flock and cat.
+license=('MIT AND BSD-2-Clause')
+# Epic support runs on Python 3 and Steam support uses flock and cat; MyGS downloads both at sign-in.
 # Streaming needs the GStreamer plugins, pactl (libpulse) for the game's private audio sink,
 # and libseat (seatd), LuaJIT, libXRes and libXmu for the bundled Gamescope.
 # WebKitGTK is for mygs-sign-in. The desktop loads its graphics libraries at runtime.

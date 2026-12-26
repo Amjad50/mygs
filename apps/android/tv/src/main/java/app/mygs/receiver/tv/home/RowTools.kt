@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -115,15 +114,14 @@ fun rowToolStep(count:Int,at:Int,down:Boolean):Int?{val next=if(down)at+1 else a
  * The column of [tools] at a row's start, [ROW_TOOLS_W] wide, in the top bar's plain focus look: focus scales a tool and
  * whitens its icon and label with a shadow, with no pill. Up and Down move between the tools and stop at the ends, so
  * focus stays in the column. Right (Left in a right-to-left language) and B call [onExitRight]: the caller closes the
- * column and puts focus back on the item it came from. [firstFocus] goes on the first tool: request it once the
- * column is composed. Compose it while [ToolsMorph.shown]: each of the row's dots grows into its tool and back
+ * column and puts focus back on the item it came from. [firstFocus] goes on the first tool: [ToolsFocus] requests it as
+ * the tools open. Compose it while [ToolsMorph.shown]: each of the row's dots grows into its tool and back
  * ([ToolItem]); while closing the tools take no focus and no click. Keep it composed while closed: Left then only flips
  * state, and a closed column is not placed, so it draws nothing, takes no touch and is hidden from accessibility. Place
  * it with its start at [Tv.ContentStart], centred on the tiles.
  */
 @Composable
-fun RowTools(app:TvApp,tools:List<RowTool>,morph:ToolsMorph,modifier:Modifier=Modifier,onExitRight:()->Unit,firstFocus:FocusRequester){
- val nav=app.nav
+fun RowTools(app:TvApp,tools:List<RowTool>,morph:ToolsMorph,modifier:Modifier=Modifier,onExitRight:()->Unit,firstFocus:FocusRequester=morph.first){
  val leave by rememberUpdatedState(onExitRight)
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  // Open and closed are never read here: Left, Right and B recompose none of the column ([ToolsMorph.open] is read in
@@ -131,20 +129,16 @@ fun RowTools(app:TvApp,tools:List<RowTool>,morph:ToolsMorph,modifier:Modifier=Mo
  val shade=LocalRowShade.current
  val requesters=remember(tools.size,firstFocus){List(tools.size){i->if(i==0)firstFocus else FocusRequester()}}
  val at=remember{intArrayOf(0)}
- // B goes back to the row while focus is in the column: the screen's own Back hook is put back once it leaves.
- val back=remember{arrayOfNulls<(()->Boolean)?>(1)}
- val mine=remember{{leave();true}}
- DisposableEffect(Unit){onDispose{if(nav.onBack===mine)nav.onBack=back[0]}}
+ // B goes back to the row while focus is in the column.
+ val held=remember{booleanArrayOf(false)}
+ BackLayer{held[0]&&run{leave();true}}
  // A tool's menu closed: focus back on the tool it opened from ([ToolsMorph.focusTool]).
  val refocus=remember(requesters){{runCatching{requesters[at[0]].requestFocus()}.getOrDefault(false)}}
  SideEffect{morph.focusTool=refocus}
  // Placed only while shown: closed and at rest it is measured but neither drawn nor hit by touch.
  Row(Modifier.layout{m,c->val p=m.measure(c);layout(p.width,p.height){if(morph.shown)p.place(0,0)}}
   .then(modifier)
-  .onFocusChanged{
-   if(it.hasFocus&&nav.onBack!==mine){back[0]=nav.onBack;nav.onBack=mine}
-   else if(!it.hasFocus&&nav.onBack===mine)nav.onBack=back[0]
-  }
+  .onFocusChanged{held[0]=it.hasFocus}
   // The remote's Back closes the column on its release; left to Compose it would be spent as a focus exit.
   .onKeyEvent{e->
    if(e.key!=Key.Back)false
@@ -179,6 +173,13 @@ fun RowTools(app:TvApp,tools:List<RowTool>,morph:ToolsMorph,modifier:Modifier=Mo
  */
 class ToolsMorph(val open:()->Boolean,start:Float){
  val p=Animatable(start)
+ /** The first tool, which takes focus as the tools open ([ToolsFocus]). */
+ val first=FocusRequester()
+ private val gate=ToolsGate()
+ /** Focus landed on the row's first item. */
+ fun arrived(ui:TvUi)=gate.arrived(ui.directionHeld,ui.directionUps)
+ /** Left on the row's first item: true, with its cue, when it opens the tools. Only a new press does, a held one stops there ([ToolsGate]). */
+ fun asked(ui:TvUi,e:android.view.KeyEvent)=gate.opens(ui,e).also{if(it)ui.cue(Cue.NAVIGATE)}
  /** The tools take focus and clicks only while open: closed, or closing, they are out of reach. */
  val takesFocus get()=open()
  /** Focuses the tool focused last, set by [RowTools]: false while closed or not yet composed. */
@@ -202,6 +203,17 @@ fun rememberToolsMorph(open:()->Boolean):ToolsMorph{
   }
  }
  return m
+}
+
+/**
+ * The tools take focus once composed; the search opened from their tool gives it back to them when it closes. Read in the
+ * effect, not in the composition: opening the tools recomposes none of the row.
+ */
+@Composable
+fun ToolsFocus(nav:TvNav,morph:ToolsMorph)=LaunchedEffect(morph){
+ androidx.compose.runtime.snapshotFlow{morph.open()&&!nav.searchOpen}.collectLatest{want->
+  if(want)repeat(10){if(runCatching{morph.first.requestFocus()}.getOrDefault(false))return@collectLatest;kotlinx.coroutines.delay(30)}
+ }
 }
 
 // The morph's maths, in any one unit (px in the draw). Each tool's frame is measured from its own centre, along the
@@ -231,8 +243,8 @@ fun morphContentScale(m:Float)=morphLerp(TOOL_FROM,1f,m)
 @Composable
 private fun ToolItem(tool:RowTool,i:Int,n:Int,morph:ToolsMorph,rtl:Boolean,reduced:Boolean,shade:()->Float,modifier:Modifier){
  val frost=LocalHomeFrost.current
- val keep={frost?.anchor=="tool:${tool.icon}"}
- val softened=frost?.run{Modifier.aroundMenu(keep,outset=24.dp)}?:Modifier
+ val keep={frost.anchor=="tool:${tool.icon}"}
+ val softened=frost.run{Modifier.aroundMenu(keep,outset=24.dp)}
  var focused by remember{mutableStateOf(false)}
  val lit=focused||keep()
  val place=remember{arrayOfNulls<LayoutCoordinates>(1)}

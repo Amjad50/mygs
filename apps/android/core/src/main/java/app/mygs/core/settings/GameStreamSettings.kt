@@ -20,7 +20,7 @@ class GameStreamSettings(private val store:SharedPreferences,private val default
  private fun custom(key:String)=KEYS.any{store.contains(entry(key,it))}
 
  /** [title]'s values: each one changed for it, else the default. A change made through it is saved for this game only and reported for [copy]. */
- fun forGame(title:Title,copy:Game?=null):ClientSettings=ClientSettings(Overlay(keyFor(title)){keys->copy?.let{changed?.invoke(title,it,keys)}},tv=tv)
+ fun forGame(title:Title,copy:Game?=null):ClientSettings=ClientSettings(Overlay(keyFor(title)){keys->copy?.let{changed?.invoke(title,it,keys)}},tv=tv,ofGame=true)
  /** Any value is changed for [title]. */
  fun custom(title:Title)=gameDefaultLookups(title).any(::custom)
  /** The Settings row [row] ([ROWS]) has a value changed for [title]. */

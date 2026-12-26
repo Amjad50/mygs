@@ -92,6 +92,7 @@ import app.mygs.receiver.InputCapture
 import app.mygs.ui.localPadFamily
 import app.mygs.receiver.StatsTap
 import app.mygs.ui.TriggerKeys
+import app.mygs.ui.MulticastLocks
 
 /**
  * The phone app: one immersive landscape activity, wired like the TV's. While a game plays, [PlayService] keeps
@@ -111,8 +112,8 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
 
  override fun onCreate(savedInstanceState:Bundle?){
   StartLog.once("create")
-  // The first frame shows the kept libraries: their file is read while the window is set up.
-  val kept=LibrarySnapshot(java.io.File(filesDir,"library.json")).also{Thread(it::read,"library-kept").start()}
+  // The first frame shows the kept libraries: their files are read while the window is set up.
+  val kept=LibrarySnapshot(java.io.File(filesDir,"library.json")).also{Thread(it::preload,"library-kept").start()}
   super.onCreate(savedInstanceState)
   MenuKeys.bit={app.player.input.menuBit(it)}
   volumeControlStream=AudioManager.STREAM_MUSIC
@@ -132,7 +133,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
    ?:Settings.Global.getString(contentResolver,Settings.Global.DEVICE_NAME)?:Build.MODEL?:"Phone")
   val group=GroupController(NativeGroup,filesDir.absolutePath,name,deviceKind(resources.configuration.smallestScreenWidthDp),ContextCompat.getMainExecutor(this),
    saveName={getSharedPreferences("group",MODE_PRIVATE).edit().putString("name",it).apply()})
-  val model=LibraryModel({group.current()?.hosts().orEmpty()},::withMulticast,post,kept,mergeScope=lifecycleScope,clientSettings=settings)
+  val model=LibraryModel({group.current()?.hosts().orEmpty()},multicast::during,post,kept,mergeScope=lifecycleScope,clientSettings=settings)
   StartLog.once("model","titles=${model.titles.size}")
   val art=ArtCache(this,model,ArtCache.phoneBytes(this))
   // The first page's kept covers, at the width the Library last drew them, are decoded while the rest of the start runs.
@@ -258,7 +259,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
    if(!app.player.active)return@launch
    // Game mode is always on.
    gameModeActive=true
-   groupBackground()
+   multicast.groupBackground()
    app.model.pause()
    app.art.pause(title.copies.firstOrNull{it.hasLogo}?:game)
    GameMode.enter(this@PhoneActivity)
@@ -334,7 +335,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   GameMode.leave(this)
   if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){
    app.model.resume()
-   groupForeground()
+   multicast.groupForeground()
   }
  }
  /** Game audio; losing focus (a call, another app's sound) mutes the stream and closes the input gate until it returns. */
@@ -365,7 +366,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   super.onStart()
   if(BuildConfig.TEST_HOOKS)matrix=PhoneMatrix(this,app){t,g,d->play(t,g,null,d)}.also{it.register()}
   if(BuildConfig.TEST_HOOKS)groupAsk=GroupAskHook(this,app.group,"app.mygs.phone.GROUP_ASK").also{it.register()}
-  if(!gameModeActive)groupForeground()
+  if(!gameModeActive)multicast.groupForeground()
   // A permanent loss is never followed by a gain: ask again on return.
   if(app.player.active)audioFocus()
   app.player.session.foreground();app.joiner.foreground();app.sounds.open()
@@ -378,7 +379,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onStop(){
   matrix?.unregister();matrix=null
   groupAsk?.unregister();groupAsk=null
-  groupBackground()
+  multicast.groupBackground()
   app.asks.dropPlay()
   val player=app.player
   // Neutral first, then the gate closes and the sound mutes; the stream stays while the service keeps MyGS running.
@@ -478,11 +479,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(app.nav.top is Route.PadTest&&app.padMonitor.motion(e))return true
   // Outside a game the triggers reach the screens as LT and RT keys, as on the TV (tv TvActivity). They are read
   // during the game too, so a trigger still held when the panel opens or the game ends is not a new press.
-  val keys=if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.action==MotionEvent.ACTION_MOVE){
-   // The pad's own trigger axes (a DualSense on the generic layout has them on RX and RY), or the usual ones.
-   val own=app.player.input.menuTriggers(e)
-   triggers.motion(e.deviceId,maxOf(own?.get(0)?:0f,e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE)),maxOf(own?.get(1)?:0f,e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS)))
-  }else emptyList()
+  val keys=triggers.motion(e,app.player.input::menuTriggers)
   if(app.nav.top==Route.Playing&&app.player.motion(e))return true
   if(app.nav.top is Route.Join&&app.joiner.motion(e))return true
   for((code,down) in keys){
@@ -496,21 +493,6 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onInputDeviceChanged(id:Int){InputDevice.getDevice(id)?.let{app.player.padAdded(it);app.joiner.padAdded(it)}}
  override fun onInputDeviceRemoved(id:Int){app.player.padGone(id);app.joiner.padGone(id)}
 
- /** The group listens and announces while this phone is in front and plays nothing, under a multicast lock. */
- private var groupLock:android.net.wifi.WifiManager.MulticastLock?=null
- private fun groupForeground(){
-  if(groupLock==null)groupLock=runCatching{applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-   ?.createMulticastLock("mygs-phone-group")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  app.group.onForeground()
- }
- private fun groupBackground(){
-  app.group.onBackground()
-  runCatching{groupLock?.takeIf{it.isHeld}?.release()};groupLock=null
- }
- private fun withMulticast(block:()->Unit){
-  val wifi=applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-  val lock=runCatching{wifi?.createMulticastLock("mygs-phone")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  try{block()}finally{runCatching{if(lock?.isHeld==true)lock.release()}}
- }
+ private val multicast=MulticastLocks(this,"mygs-phone"){app.group}
  private companion object { const val NOTIFICATIONS=20;const val TILE_PX="tile_px";const val SEEN_ASKS="seen_asks" }
 }

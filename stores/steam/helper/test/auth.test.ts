@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Accounts } from "../src/accounts";
 import { Consent, CONSENT_VERSION } from "../src/consent";
+import { SafeError } from "../src/storage";
 import { StateStore, eventually } from "./state-fixture";
 class FakeLogin extends EventEmitter {
   loginTimeout = 0;
@@ -70,6 +71,61 @@ test("QR and Guard states stay bounded and authenticated token is persisted priv
     expect(JSON.stringify(await accounts.status(password.id))).not.toContain(
       "private-token",
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+test("a failed sign-in names a lost connection apart from a rejected password", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mygs-auth-"));
+  try {
+    const store = await StateStore.open(root);
+    await new Consent(store).accept(CONSENT_VERSION);
+    const steam = (eresult: number) => Object.assign(new Error(), { eresult });
+    const cases: [unknown, string | undefined, number | undefined][] = [
+      [
+        Object.assign(new Error(), { code: "ENOTFOUND" }),
+        "request_failed",
+        undefined,
+      ],
+      [new Error("Request timed out"), "request_failed", undefined],
+      [steam(20), "request_failed", undefined],
+      [steam(5), "signin_rejected", undefined],
+      [steam(88), "signin_rejected", undefined],
+      [steam(87), "rate_limited", undefined],
+      [new SafeError("Wait", "rate_limited", 30), "rate_limited", 30],
+      [steam(2), undefined, undefined],
+    ];
+    for (const [error, code, wait] of cases) {
+      // The tries of one test are more than Steam gets in five minutes.
+      await rm(join(root, "interactive-auth-budget.json"), { force: true });
+      const session = new FakeLogin();
+      const accounts = new Accounts(
+        store,
+        async () => {},
+        () => session as any,
+      );
+      const expected = { state: "error", error_code: code, retry_after: wait };
+      const password = {
+        method: "password",
+        username: "owner",
+        password: "secret",
+      };
+      // While Steam is asked, and later while it waits for the person.
+      session.startWithCredentials = async () => {
+        throw error;
+      };
+      expect(await accounts.start(password)).toMatchObject(expected);
+      const qr = await accounts.start({ method: "qr" });
+      session.submitSteamGuardCode = async () => {
+        throw error;
+      };
+      const refused = await accounts.submit(qr.id, "12345").catch((e) => e);
+      expect(refused).toMatchObject({ code });
+      session.emit("error", error);
+      const view = await accounts.status(qr.id);
+      expect(view).toMatchObject(expected);
+      expect(view.error).toBeTruthy();
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

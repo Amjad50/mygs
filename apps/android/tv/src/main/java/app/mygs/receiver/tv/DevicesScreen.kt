@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,7 +62,7 @@ fun DevicesScreen(app:TvApp){
  var edit by remember{mutableStateOf<TvEdit?>(null)}
  var adding by remember{mutableStateOf(false)}
  var leaving by remember{mutableStateOf(false)}
- val join=rememberJoinRequest(group);val joining by androidx.compose.runtime.rememberUpdatedState(join)
+ val join=rememberJoinRequest(group)
  // A refusal shows once on its own card; Close hides that code until the page has none or this TV asks again.
  val refused=refusalOf(screen)
  var closedRefusal by remember{mutableStateOf<String?>(null)}
@@ -73,10 +72,10 @@ fun DevicesScreen(app:TvApp){
  // Leave and Add device belong to the group page: gone with it.
  LaunchedEffect(screen is Screen.InGroup){if(screen !is Screen.InGroup){leaving=false;adding=false}}
  // Back: an edit, a card or Add device closes; a request closes and stays for another member; an ask is cancelled.
- val hook=remember{{
+ BackLayer{
   when{
    edit!=null->{edit=null;true}
-   joining.back()->true
+   join.back()->true
    group.screen is Screen.Approving||group.screen is Screen.Invited->{group.dismiss();true}
    group.screen is Screen.Asking->{group.cancel();true}
    group.screen==Screen.Removed->{group.dismiss();true}
@@ -86,10 +85,6 @@ fun DevicesScreen(app:TvApp){
    adding&&group.screen is Screen.InGroup->{adding=false;true}
    else->false
   }
- }}
- DisposableEffect(Unit){
-  app.nav.onBack=hook
-  onDispose{if(app.nav.onBack===hook)app.nav.onBack=null}
  }
  val lifecycle=LocalLifecycleOwner.current.lifecycle
  // Nearby: looked for every 30 s while the screen shows.
@@ -231,15 +226,12 @@ private fun EditPrompt(prompt:TvEdit,start:androidx.compose.ui.unit.Dp,close:()-
  var value by remember(prompt){mutableStateOf(prompt.initial)}
  Column(Modifier.fillMaxSize().padding(top=18.dp,start=start),verticalArrangement=Arrangement.spacedBy(12.dp)){
   Txt(prompt.title,Tv.PageTitle)
-  Keyboard(value,TEXT_KEYS,prompt.action,{value=it.take(40)},{
+  Keyboard(value,prompt.action,{value=it.take(40)},{
    val name=value.trim()
    if(name.isNotEmpty()){prompt.submit(name);close()}
   })
  }
 }
-
-/** This device's controllers on its own card. */
-internal fun controllersLine(count:Int)=when(count){0->"No controllers";1->"1 controller";else->"$count controllers"}
 
 /** What a member's page offers, in order: never Rename (a device renames only itself, on its own card). */
 internal fun memberActions(host:Boolean,online:Boolean,canWake:Boolean)=buildList{
@@ -274,7 +266,7 @@ internal fun Tile(glyph:Glyph,title:String,line:String,modifier:Modifier,status:
  /** The device's colour in its group ([Member.color]); null draws it as every other tile. */
  color:Int?=null,onClick:(()->Unit)?){
  val ink=if(danger)Tv.Danger else deviceInk(color,Tv.Accent)
- Column(modifier.tvFocus(onClick,grow=0.04f,kind=FocusLook.TILE).clip(RoundedCornerShape(Tv.CardRadius)).background(Tv.Surface).padding(18.dp).height(112.dp)){
+ Column(modifier.tvFocus(onClick,radius=Tv.TileRadius,grow=0.04f,kind=FocusLook.TILE).clip(RoundedCornerShape(Tv.TileRadius)).background(Tv.Surface).padding(18.dp).height(112.dp)){
   when{
    pad!=null->PadIcon(pad,Modifier.height(40.dp).aspectRatio(PAD_ART_RATIO))
    icon!=null->androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(icon),null,Modifier.size(28.dp),colorFilter=androidx.compose.ui.graphics.ColorFilter.tint(ink))
@@ -300,11 +292,7 @@ fun DeviceScreen(app:TvApp,hostId:String){
  val v=app.model.views.firstOrNull{it.host.id==hostId}
  var confirm by remember{mutableStateOf(false)}
  // Back closes the question first.
- val hook=remember{{if(confirm){confirm=false;true}else false}}
- DisposableEffect(Unit){
-  app.nav.onBack=hook
-  onDispose{if(app.nav.onBack===hook)app.nav.onBack=null}
- }
+ BackLayer{if(confirm){confirm=false;true}else false}
  if(confirm)return ConfirmCard("Remove ${member.name} from the $groupName group?",null,"Remove",danger=true,
   TAB_START,{confirm=false}){confirm=false;app.group.remove(hostId);app.nav.back()}
  val online=v?.status==HostStatus.ONLINE||(v==null&&member.online)

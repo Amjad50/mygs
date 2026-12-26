@@ -53,15 +53,11 @@ class HomeReturnTest {
   assertNull(nav.focus[HOME_SCREEN])
  }
 
- /** Home stays composed under the other pages: leaving it drops its Back hook; a tab's own hook is kept. */
- @Test fun leavingHomeDropsItsBackHook() {
-  val nav=TvNav(home=true);val home={true}
-  nav.onBack=home
+ /** Home stays composed under the other pages: only coming back to it asks for its focus again. */
+ @Test fun onlyComingBackToHomeAsksForItsFocus() {
+  val nav=TvNav(home=true)
   nav.home(Tab.DEVICES)
-  assertNull(nav.onBack)
-  val devices={true};nav.onBack=devices
   nav.go(Route.Device("h"))
-  assertEquals(devices,nav.onBack)
   // Back on Home: Home's remembered item is asked to take focus again.
   nav.back();val raised=nav.windowFocus
   nav.back()

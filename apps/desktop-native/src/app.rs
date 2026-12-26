@@ -65,6 +65,9 @@ pub enum Message {
     GroundDrawn,
     Accessibility(crate::accessibility::Event),
     Bootstrapped(Result<Value, Value>),
+    /// This host's MyGS was started, or could not be: `bootstrap` again, with the saves begun
+    /// before.
+    HostStarted(u64, Result<Value, Value>),
     /// A refresh's `bootstrap`, with the count of saves begun before it was asked.
     Refreshed(u64, Result<Value, Value>),
     Open(Section),
@@ -337,7 +340,15 @@ impl App {
 
     /// Reads what the app needs before anything else.
     pub(crate) fn start() -> Task<Message> {
-        Task::perform(bridge::call("bootstrap", json!({})), Message::Bootstrapped)
+        let start = async {
+            // After an update by the system the host of the version before can still run.
+            if let Err(error) = bridge::call("backend.renew", json!({})).await {
+                let cause = error["message"].as_str().unwrap_or("unknown");
+                mygs_library::log::line("native", &format!("host not renewed: {cause}"));
+            }
+            bridge::call("bootstrap", json!({})).await
+        };
+        Task::perform(start, Message::Bootstrapped)
     }
 
     pub fn reduced_motion(&self) -> bool {
@@ -358,16 +369,17 @@ impl App {
                 .notice
                 .clone()
                 .map(|(words, _)| words)
-                .or_else(|| accounts::notice(self))
                 .or_else(|| {
                     let reads = self.store.open && self.store.state.refreshing;
                     reads.then(|| i18n::t(self.language, "extstore.reading"))
                 })
                 .or_else(|| self.connection.as_ref().map(|(text, _, _)| text.clone()))
+                .or_else(|| self.accounts.stores.syncing_line())
                 .or_else(|| crate::state::downloads::activity(&self.downloads.local.jobs))
                 .or_else(|| {
-                    (!self.library.loading && self.library.connected.is_empty())
-                        .then(|| "No device online".into())
+                    let reads = self.library.loading || self.library.starting;
+                    (!reads && self.library.connected.is_empty())
+                        .then(|| crate::i18n::tr("No device online").into())
                 })
                 .unwrap_or_default(),
             // The page says why.
@@ -1109,16 +1121,33 @@ impl App {
                 let start = if self.library.local_available {
                     Task::none()
                 } else {
-                    Task::perform(bridge::call("backend.start", json!({})), |_| {
-                        Message::Chrome(Chrome::Refresh)
-                    })
+                    self.library.starting = true;
+                    let begun = self.settings_page.saves.begun();
+                    let start = async {
+                        if let Err(error) = bridge::call("backend.start", json!({})).await {
+                            let cause = error["message"].as_str().unwrap_or("unknown");
+                            let line = format!("host start failed: {cause}");
+                            mygs_library::log::line("native", &line);
+                        }
+                        bridge::call("bootstrap", json!({})).await
+                    };
+                    Task::perform(start, move |boot| Message::HostStarted(begun, boot))
                 };
                 return Task::batch([
                     library_view::read_hosts(self, true),
                     game_view::boot(self),
                     downloads_view::read(self),
                     accounts::boot(self),
+                    update_view::waits(),
                     start,
+                ]);
+            }
+            Message::HostStarted(begun, result) => {
+                self.library.starting = false;
+                self.refreshing = true;
+                return Task::batch([
+                    library_view::refresh(self, begun, result),
+                    accounts::refresh(self),
                 ]);
             }
             Message::Refreshed(begun, result) => {

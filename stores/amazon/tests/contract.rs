@@ -700,5 +700,14 @@ fn a_missing_nile_is_reported_not_run() {
     fs::remove_file(f.dir.join("nile")).unwrap();
     assert_eq!(f.store.account().unwrap().state, AccountState::Unavailable);
     let error = f.store.sign_in_step(SignInInput::Start).unwrap_err();
-    assert_eq!(error.code, codes::ENVIRONMENT_REQUIRED);
+    assert_eq!(error.code, codes::STORE_SUPPORT_REQUIRED);
+    // An account stays known while nile is on its way.
+    fs::write(
+        f.data().join("account.json"),
+        json!({"version": 1, "account": "0123456789abcdef", "name": "Player"}).to_string(),
+    )
+    .unwrap();
+    let account = f.store.account().unwrap();
+    assert_eq!(account.state, AccountState::Offline);
+    assert_eq!(account.name.as_deref(), Some("Player"));
 }

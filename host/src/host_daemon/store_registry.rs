@@ -8,7 +8,7 @@ use super::Shared;
 use crate::operations::transfers::Worker;
 use anyhow::{Context, Result};
 use mygs_downloads::JobKind;
-use mygs_store_contract::{Capabilities, Store, StoreId, StoreIdentity};
+use mygs_store_contract::{Capabilities, Component, Store, StoreId, StoreIdentity, content};
 use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
@@ -42,9 +42,23 @@ pub struct HostPolicy {
     /// The store's games folder for a job the owner chose no folder for; it is saved in the
     /// job when it is queued, so every run and a cancel's cleanup use the same folder.
     pub games_folder: Option<GamesFolder>,
-    /// What adding the store downloads.
-    pub content: mygs_store_contract::StoreContent,
+    /// The components the store needs beyond MyGS itself, the one for signing in first; none
+    /// for a store that runs an own build.
+    pub content: Vec<Component>,
+    /// Whether this host already has the store's own files for playing, so it needs every
+    /// component without being asked. Blocking.
+    pub plays_here: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Whether an installed game here starts with the first of `content`, also with nobody
+    /// signed in (Epic's Legendary, offline). Blocking.
+    pub games_need_it: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// What follows once one of `content` has arrived.
+    pub component_arrived: Option<ComponentArrived>,
 }
+
+/// Called with the store's id and the component's name, on a blocking thread, once its folder
+/// is in place: right after the download, or at the next host start if it had not answered
+/// `Ok` by then. It holds up the end of the download, so longer work starts from it elsewhere.
+pub type ComponentArrived = Arc<dyn Fn(&str, &str) -> Result<()> + Send + Sync>;
 
 /// A store's games folder, asked when a job is queued.
 pub type GamesFolder = Arc<dyn Fn() -> Option<std::path::PathBuf> + Send + Sync>;
@@ -94,11 +108,43 @@ pub struct StoreRegistry {
     /// Built-in stores the owner has not added: registered but dormant, so they are
     /// left out of `ids`, the catalogue and `may_run`.
     dormant: RwLock<std::collections::BTreeSet<String>>,
+    /// The host's data folder, below which the stores' components are. Without it nothing
+    /// waits for one.
+    data_home: std::sync::OnceLock<std::path::PathBuf>,
+    /// The host's jobs, for a launch that fetches the component it needs.
+    jobs: std::sync::OnceLock<Weak<crate::operations::transfers::Registry>>,
 }
 
 impl StoreRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn set_data_home(&self, data_home: &std::path::Path) {
+        let _ = self.data_home.set(data_home.to_owned());
+    }
+
+    pub(super) fn set_jobs(&self, jobs: &Arc<crate::operations::transfers::Registry>) {
+        let _ = self.jobs.set(Arc::downgrade(jobs));
+    }
+
+    pub(super) fn jobs(&self) -> Option<Arc<crate::operations::transfers::Registry>> {
+        self.jobs.get()?.upgrade()
+    }
+
+    pub(super) fn data_home(&self) -> Option<&std::path::Path> {
+        self.data_home.get().map(std::path::PathBuf::as_path)
+    }
+
+    /// The component the store works with, and signs in with, is not there yet.
+    pub(crate) fn part_missing(&self, id: &str) -> bool {
+        let first = self
+            .policy(id)
+            .ok()
+            .and_then(|policy| policy.content.into_iter().next());
+        first
+            .zip(self.data_home())
+            .is_some_and(|(first, data)| !first.ready(&content::content_root(data).join(id)))
     }
 
     fn insert(&self, entry: Entry) {
@@ -345,17 +391,20 @@ pub(super) fn games_folder_hook(shared: &Arc<Shared>, source: &str) -> GamesFold
     })
 }
 
-/// A pinned store tool: `var` when set (a developer's own build), else the copy adding the
-/// store downloaded. The policy goes with it: an own build is content in place.
+/// A pinned store tool: the own build `var` names, else its place in the store's component.
+/// The policy goes with it: beside an own build nothing is downloaded.
 fn tool(
     var: &str,
     shared: &Arc<Shared>,
     store: &str,
     name: &str,
 ) -> (std::path::PathBuf, HostPolicy) {
-    let own = std::env::var_os(var).map(std::path::PathBuf::from);
-    let policy = tool_policy(store, own.is_some(), Some(games_folder_hook(shared, store)));
-    let path = own.unwrap_or_else(|| super::store_content::folder(shared, store).join(name));
+    let own = content::own_program(var);
+    let mut policy = tool_policy(store, own.is_some(), Some(games_folder_hook(shared, store)));
+    policy.component_arrived = Some(super::store_parts::arrived(shared));
+    let folder = super::store_content::folder(shared, store);
+    let version = policy.content.first().map(Component::folder);
+    let path = own.unwrap_or_else(|| folder.join(version.unwrap_or_default()).join(name));
     (path, policy)
 }
 
@@ -363,7 +412,7 @@ fn tool(
 fn tool_policy(store: &str, own_tool: bool, games_folder: Option<GamesFolder>) -> HostPolicy {
     let mut policy = contract_store_policy(store, games_folder);
     if own_tool {
-        policy.content = mygs_store_contract::StoreContent::None;
+        policy.content.clear();
     }
     policy
 }
@@ -376,17 +425,17 @@ pub(super) fn contract_store_policy(id: &str, games_folder: Option<GamesFolder>)
         library_source: Some(id.into()),
         stop_jobs_on_account_change: true,
         games_folder,
-        content: builtin_content(id),
+        content: content::components(id),
         ..HostPolicy::default()
     }
 }
 
-/// What adding a built-in store downloads, as its crate declares it.
-pub fn builtin_content(id: &str) -> mygs_store_contract::StoreContent {
-    match id {
-        "gog" => mygs_store_gog::content(),
-        "amazon" => mygs_store_amazon::content(),
-        _ => mygs_store_contract::StoreContent::None,
+/// The store's components, none beside an own build.
+fn components_unless(own_build: bool, store: &str) -> Vec<Component> {
+    if own_build {
+        vec![]
+    } else {
+        content::components(store)
     }
 }
 
@@ -394,6 +443,9 @@ pub fn builtin_content(id: &str) -> mygs_store_contract::StoreContent {
 pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
     let handle = tokio::runtime::Handle::current();
     let registry = StoreRegistry::new();
+    registry.set_data_home(&shared.options.library.data_home);
+    registry.set_jobs(shared.stores.registry());
+    let arrived = super::store_parts::arrived(shared);
     let (identity, capabilities) = mygs_store_steam::SteamStore::declared();
     registry.register(
         identity,
@@ -421,7 +473,16 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
                 full: String::new(),
             },
             games_folder: None,
-            content: builtin_content("steam"),
+            content: components_unless(
+                shared.options.steam_helper.is_some()
+                    || content::own_program("MYGS_STEAM_HELPER_BINARY").is_some(),
+                "steam",
+            ),
+            plays_here: Some(Arc::new(
+                mygs_store_steam::standalone::package::payload_installed,
+            )),
+            games_need_it: None,
+            component_arrived: Some(arrived.clone()),
         },
         Box::new({
             let (weak, handle) = (Arc::downgrade(shared), handle.clone());
@@ -468,7 +529,19 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
                 full: "Epic download queue is full".into(),
             },
             games_folder: None,
-            content: builtin_content("epic"),
+            content: components_unless(
+                content::own_program("MYGS_LEGENDARY_BINARY").is_some(),
+                "epic",
+            ),
+            plays_here: None,
+            games_need_it: Some(Arc::new({
+                let root = shared.stores.root().join("epic");
+                move || {
+                    mygs_store_epic::discover_cached_library(&root)
+                        .is_ok_and(|library| library.games.iter().any(|game| game.installed))
+                }
+            })),
+            component_arrived: Some(arrived),
         },
         Box::new({
             let (weak, handle) = (Arc::downgrade(shared), handle.clone());
@@ -636,14 +709,11 @@ pub(in crate::host_daemon) mod tests {
     #[test]
     fn an_own_tool_build_downloads_nothing() {
         for store in ["gog", "amazon"] {
-            assert!(matches!(
+            assert_eq!(
                 tool_policy(store, false, None).content,
-                mygs_store_contract::StoreContent::Tools(_)
-            ));
-            assert!(matches!(
-                tool_policy(store, true, None).content,
-                mygs_store_contract::StoreContent::None
-            ));
+                content::components(store)
+            );
+            assert!(tool_policy(store, true, None).content.is_empty());
         }
     }
 
@@ -772,6 +842,19 @@ pub(in crate::host_daemon) mod tests {
         data: &std::path::Path,
         ran: &std::path::Path,
     ) -> StoreRegistry {
+        gog_and_amazon_with(data, ran, &content::components)
+    }
+
+    /// The same with other components.
+    pub(in crate::host_daemon) fn gog_and_amazon_with(
+        data: &std::path::Path,
+        ran: &std::path::Path,
+        components: &dyn Fn(&str) -> Vec<Component>,
+    ) -> StoreRegistry {
+        let policy = |id: &str| HostPolicy {
+            content: components(id),
+            ..contract_store_policy(id, None)
+        };
         use std::os::unix::fs::PermissionsExt;
         let tool = data.join("tool.sh");
         std::fs::create_dir_all(data).unwrap();
@@ -788,7 +871,7 @@ pub(in crate::host_daemon) mod tests {
                 Arc::new(Untouched),
                 Arc::new(Untouched),
             )),
-            contract_store_policy("gog", None),
+            policy("gog"),
         );
         registry.register_store(
             Box::new(mygs_store_amazon::AmazonStore::new(
@@ -796,7 +879,7 @@ pub(in crate::host_daemon) mod tests {
                 tool,
                 Arc::new(Untouched),
             )),
-            contract_store_policy("amazon", None),
+            policy("amazon"),
         );
         registry
     }

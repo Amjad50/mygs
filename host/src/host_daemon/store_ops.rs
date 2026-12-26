@@ -53,8 +53,6 @@ pub(crate) trait StoreHost: Send + Sync + 'static {
     fn uninstall_worker(&self, worker: Arc<dyn Worker>) -> Arc<dyn Worker> {
         worker
     }
-    /// The folder the store's downloaded content lives in (`store_content::folder`).
-    fn content_folder(&self, store: &str) -> std::path::PathBuf;
 }
 
 /// The host side of the store operations.
@@ -81,9 +79,6 @@ impl StoreHost for HostStores {
     }
     fn sync_slot(&self, store: &str) -> Coalesce {
         self.0.stores.sync_slot(store)
-    }
-    fn content_folder(&self, store: &str) -> std::path::PathBuf {
-        super::store_content::folder(&self.0, store)
     }
     fn uninstall_worker(&self, inner: Arc<dyn Worker>) -> Arc<dyn Worker> {
         let shared = Arc::downgrade(&self.0);
@@ -452,6 +447,22 @@ fn no_session(account: &mygs_store_contract::Account) -> bool {
         || (account.state == AccountState::Unavailable && account.name.is_none())
 }
 
+/// The store has an account here, by its own local state: what may download its components
+/// by itself. A store whose account cannot be read has none.
+pub(crate) async fn signed_in(stores: Arc<StoreRegistry>, id: &str) -> bool {
+    stores.is_added(id)
+        && with_store(stores, id.into(), |s| Ok(!no_session(&s.account()?)))
+            .await
+            .unwrap_or(false)
+}
+
+/// The step ended a sign-in with an account. It is offline when the store's own program is
+/// not here yet (Epic by QR code); a cancelled sign-in may only show the account from before.
+fn signs_in(step: &SignInStep, cancels: bool) -> bool {
+    matches!(step, SignInStep::Done { account } if account.state == AccountState::Connected
+        || account.state == AccountState::Offline && !cancels)
+}
+
 /// The host's one gate: whether the store's background work (account checks,
 /// get-ready, sync, update checks) may run. False while it is signed out or unavailable.
 pub(crate) async fn may_run(stores: Arc<StoreRegistry>, id: &str) -> bool {
@@ -459,9 +470,17 @@ pub(crate) async fn may_run(stores: Arc<StoreRegistry>, id: &str) -> bool {
     if !stores.is_added(id) {
         return false;
     }
-    with_store(stores, id.into(), |s| Ok(!signed_out(s)))
-        .await
-        .unwrap_or(false)
+    let waits = stores.part_missing(id);
+    with_store(stores, id.into(), move |s| {
+        // Signed in, and the program it works with is still on its way: that arrival starts
+        // the first sync, which would only fail now.
+        let early = waits
+            && s.account()
+                .is_ok_and(|account| account.state == AccountState::Offline);
+        Ok(!early && !signed_out(s))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn to_json<T: serde::Serialize>(value: T) -> Result<Value> {
@@ -485,10 +504,6 @@ pub(crate) async fn dispatch<H: StoreHost>(host: &Arc<H>, op: &str, p: &Value) -
     match op {
         "store.account" => to_json(with_store(stores, id, |s| s.account()).await?),
         "store.sign-in" => {
-            // The owner says yes to the download first; this refusal starts nothing.
-            if super::store_content::tools_missing(&host.content_folder(&id), &policy.content) {
-                return Err(super::store_content::support_required().into());
-            }
             let input: SignInInput = serde_json::from_value(p["input"].clone())
                 .map_err(|_| anyhow::anyhow!("Choose a sign-in step"))?;
             let hands_credentials = matches!(
@@ -502,30 +517,32 @@ pub(crate) async fn dispatch<H: StoreHost>(host: &Arc<H>, op: &str, p: &Value) -
             // new account. Jobs the after-sign-in sync queued during the poll are the new
             // account's and run.
             let polls = matches!(input, SignInInput::Continue);
+            let cancels = matches!(input, SignInInput::Cancel);
             let mut before_poll = Vec::new();
             if policy.stop_jobs_on_account_change && (hands_credentials || polls) {
-                let connected = with_store(stores.clone(), id.clone(), |s| s.account())
+                let state = with_store(stores.clone(), id.clone(), |s| s.account())
                     .await?
-                    .state
-                    == mygs_store_contract::AccountState::Connected;
-                // A sign-in that the store would refuse (an account is connected) stops nothing.
-                if hands_credentials && !connected {
+                    .state;
+                // Offline: signed in before the store's own program is here.
+                let connected = matches!(state, AccountState::Connected | AccountState::Offline);
+                // A sign-in that the store would refuse (an account is connected) stops nothing,
+                // nor does a step it may refuse for want of its program: those end with it.
+                let may_refuse = stores.part_missing(&id);
+                if hands_credentials && !connected && !may_refuse {
                     stop_jobs(&host.jobs(), &id).await?;
                 }
-                if polls && !connected {
+                if (polls || may_refuse) && !connected {
                     before_poll = host
                         .jobs()
                         .list()
                         .into_iter()
-                        .filter(|r| r.store == id && !r.phase.finished())
+                        .filter(|r| r.store == id && of_an_account(r))
                         .map(|r| r.id)
                         .collect();
                 }
             }
             let step = with_store(stores, id.clone(), move |s| s.sign_in_step(input)).await?;
-            if let SignInStep::Done { account } = &step
-                && account.state == mygs_store_contract::AccountState::Connected
-            {
+            if signs_in(&step, cancels) {
                 let jobs = host.jobs();
                 for job in before_poll {
                     if jobs.get(&job).is_some_and(|r| !r.phase.finished()) {
@@ -608,6 +625,7 @@ pub(crate) async fn dispatch<H: StoreHost>(host: &Arc<H>, op: &str, p: &Value) -
                 &id,
                 request,
                 Some(host.library_inputs()),
+                super::store_parts::PLAN_WAIT,
             )
             .await?;
             Ok(json!({
@@ -675,10 +693,16 @@ async fn sync<H: StoreHost>(host: &Arc<H>, stores: Arc<StoreRegistry>, id: Strin
         .map(|_| ())
 }
 
-/// Stops the store's unfinished jobs; their data stays for the next attempt.
+/// An unfinished job an account change ends. The store's own support is no account's, and the
+/// sign-in itself may be waiting for it.
+fn of_an_account(record: &JobRecord) -> bool {
+    !record.phase.finished() && record.kind != JobKind::ToolInstall
+}
+
+/// Stops the unfinished jobs of the store's account; their data stays for the next attempt.
 pub(crate) async fn stop_jobs(jobs: &Registry, store: &str) -> Result<()> {
     for record in jobs.list() {
-        if record.store == store && !record.phase.finished() {
+        if record.store == store && of_an_account(&record) {
             jobs.cancel(&record.id, true).await?;
         }
     }
@@ -729,7 +753,40 @@ pub(super) async fn prepare_folder(
 /// store allows. Repair and uninstall can take the place of a verify, an
 /// update or a repair that found broken files.
 /// Paired installs resolve their listed location before admission to return a location error.
+///
+/// A plan that needs the store's component waits up to `part_wait` for its download; a game's download brings
+/// what playing it needs.
 pub(crate) async fn queue(
+    jobs: &Arc<Registry>,
+    stores: Arc<StoreRegistry>,
+    store: &str,
+    request: InstallRequest,
+    owner_locations: Option<&LibraryInputs>,
+    part_wait: std::time::Duration,
+) -> Result<JobRecord> {
+    use super::store_content::Added;
+    let added = || Added::in_registry(stores.clone(), jobs.clone());
+    let downloads = request.action == JobAction::Download;
+    let mut queued = plan(
+        jobs,
+        stores.clone(),
+        store,
+        request.clone(),
+        owner_locations,
+    )
+    .await;
+    if let Err(error) = &queued
+        && super::store_parts::plan_again(added(), store, error, part_wait).await?
+    {
+        queued = plan(jobs, stores.clone(), store, request, owner_locations).await;
+    }
+    if downloads && queued.is_ok() {
+        super::store_parts::download_accepted(added(), store);
+    }
+    queued
+}
+
+async fn plan(
     jobs: &Registry,
     stores: Arc<StoreRegistry>,
     store: &str,
@@ -922,9 +979,18 @@ pub(crate) fn register_workers_for(
             JobKind::Uninstall => host.uninstall_worker(worker.clone()),
             _ => worker.clone(),
         };
+        let worker = if super::store_parts::needs_part(kind) && !policy.content.is_empty() {
+            Arc::new(super::store_parts::AfterPart {
+                stores: stores.clone(),
+                jobs: Arc::downgrade(&host.jobs()),
+                inner: worker,
+            })
+        } else {
+            worker
+        };
         jobs.register_worker(id, kind, worker);
     };
-    match policy.native_worker {
+    match policy.native_worker.clone() {
         Some((worker, kinds)) => {
             for kind in kinds {
                 register(kind, &worker);
@@ -1051,9 +1117,6 @@ pub(super) mod tests {
         }
         fn sync_slot(&self, store: &str) -> Coalesce {
             self.syncs.slot(store)
-        }
-        fn content_folder(&self, store: &str) -> std::path::PathBuf {
-            self._dir.path().join("store-content").join(store)
         }
         fn job_reload(&self) -> JobReload {
             let reloads = self.reloads.clone();
@@ -1991,41 +2054,66 @@ pub(super) mod tests {
         assert_eq!(step["account"]["state"], "connected");
     }
 
-    /// A store whose pinned tools are missing refuses its sign-in with a typed code and
-    /// queues nothing; once they are in place the same sign-in goes ahead.
+    /// Signed in before the store's own program is here: the first sync waits for it instead
+    /// of failing.
     #[tokio::test(flavor = "multi_thread")]
-    async fn sign_in_waits_for_the_store_support_download() {
-        let tool = mygs_store_contract::PinnedTool {
-            name: "tool",
-            version: "1",
-            url: "https://example.invalid/tool",
-            sha256: "00",
-            limit: 1,
+    async fn a_first_sync_waits_for_the_stores_component() {
+        let store = TestStore::new();
+        store.set_account(AccountState::Offline);
+        let part = mygs_store_contract::Component {
+            store: "test".into(),
+            name: "tool".into(),
+            version: "1".into(),
+            arch: std::env::consts::ARCH.into(),
+            url: "https://example.invalid/tool".into(),
+            sha256: "ab".repeat(32),
+            size: 1,
+            unpacked: None,
         };
-        let host = host(
-            HostPolicy {
-                content: mygs_store_contract::StoreContent::Tools(vec![tool]),
-                ..HostPolicy::default()
-            },
-            false,
-        );
-        let error = call(
-            &host,
-            "store.sign-in",
-            json!({"store":"test","input":{"input":"start"}}),
-        )
-        .await
-        .unwrap_err();
-        let error = error.downcast_ref::<StoreError>().expect("a typed refusal");
-        assert_eq!(error.code, codes::STORE_SUPPORT_REQUIRED);
-        assert!(
-            host.jobs.list().is_empty(),
-            "the refusal starts no download"
-        );
-        let folder = host.content_folder("test");
+        let policy = HostPolicy {
+            content: vec![part.clone()],
+            ..HostPolicy::default()
+        };
+        let host = registered_host(Box::new(store), policy, false, false);
+        let data = host._dir.path();
+        host.stores.set_data_home(data);
+        assert!(!may_run(host.stores.clone(), "test").await);
+        assert!(signed_in(host.stores.clone(), "test").await);
+        call(&host, "store.sync", json!({"store":"test"}))
+            .await
+            .unwrap();
+        assert!(!host.sync_slot("test").failed());
+        let folder = mygs_store_contract::content::content_root(data)
+            .join("test")
+            .join(part.folder());
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("tool"), b"x").unwrap();
-        sign_in(&host).await;
+        assert!(may_run(host.stores.clone(), "test").await);
+    }
+
+    /// Epic can be signed in before its program is here; a cancelled sign-in is none.
+    #[test]
+    fn a_sign_in_ends_with_an_account_that_can_be_used_later_too() {
+        let done = |state| SignInStep::Done {
+            account: mygs_store_contract::Account {
+                state,
+                ..mygs_store_contract::Account::signed_out()
+            },
+        };
+        assert!(signs_in(&done(AccountState::Connected), false));
+        assert!(signs_in(&done(AccountState::Offline), false));
+        assert!(!signs_in(&done(AccountState::Offline), true));
+        assert!(!signs_in(&done(AccountState::SignedOut), false));
+    }
+
+    /// Too many tries: the app gets how long to wait.
+    #[test]
+    fn a_rate_limit_says_how_long_to_wait() {
+        let mut limited = StoreError::new(ErrorCategory::Temporary, codes::RATE_LIMITED, "Wait");
+        let failed = reply(Err(limited.clone().into()));
+        assert!(failed["error"].get("retry_after").is_none());
+        limited.retry_after = Some(40);
+        assert_eq!(reply(Err(limited.into()))["error"]["retry_after"], 40);
     }
 
     async fn finished(host: &Arc<TestHost>, id: &str) -> JobRecord {
@@ -2476,7 +2564,13 @@ pub(super) mod tests {
         let (host, verify) = integrity_host(found_by);
         let notices = Notifications::open(&host._dir.path().join("notifications.json")).unwrap();
         let lookup = |id: &str| host.jobs.get(id);
-        on_job_event(&notices, lookup, &JobEvent::NeedsOwner(verify.clone()));
+        on_job_event(
+            &notices,
+            lookup,
+            |_| false,
+            |_| false,
+            &JobEvent::NeedsOwner(verify.clone()),
+        );
         assert!(!notices.list()[0].resolved);
         let mut events = host.jobs.subscribe();
 
@@ -2491,7 +2585,13 @@ pub(super) mod tests {
             JobEvent::Changed(ended) => ended,
             other => panic!("{other:?}"),
         };
-        on_job_event(&notices, lookup, &JobEvent::Changed(ended.clone()));
+        on_job_event(
+            &notices,
+            lookup,
+            |_| false,
+            |_| false,
+            &JobEvent::Changed(ended.clone()),
+        );
         assert_eq!(jobs.len(), if found_by == kind { 1 } else { 2 });
         assert_eq!(ended.id, verify);
         // An update or repair that left broken files never reads as completed.
@@ -2509,7 +2609,7 @@ pub(super) mod tests {
         assert_eq!(new.kind, kind);
         assert_eq!(new.phase, JobPhase::Queued);
         while let Ok(event) = events.try_recv() {
-            on_job_event(&notices, lookup, &event);
+            on_job_event(&notices, lookup, |_| false, |_| false, &event);
         }
         assert!(notices.list()[0].resolved);
     }
@@ -2945,6 +3045,127 @@ pub(super) mod tests {
         .unwrap();
         assert_eq!(done["account"]["state"], "connected", "{done}");
         assert_eq!(host.jobs.get(&job.id).unwrap().phase, JobPhase::Cancelled);
+    }
+
+    /// An account change stops the store's game jobs, never the download of its support: the
+    /// sign-in may be waiting for it. By Epic's rules for a window (its page answers in one
+    /// input) and for a QR code (a later poll finds it approved).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_epic_sign_in_keeps_its_support_download() {
+        for method in ["window", "qr"] {
+            let policy = HostPolicy {
+                content: vec![],
+                ..super::super::store_registry::contract_store_policy("epic", None)
+            };
+            let host = with_workers(policy, false, false);
+            let submit = |kind, game: Option<&str>| {
+                let game = game.map(str::to_owned);
+                host.jobs
+                    .submit(kind, "test", game, None, None, json!({}))
+                    .unwrap()
+                    .id
+            };
+            let game = submit(JobKind::Download, Some("test:alpha"));
+            let support = submit(JobKind::ToolInstall, None);
+            let steps = if method == "window" {
+                vec![json!({"input":"web_page","finish_url":"https://example.invalid/done"})]
+            } else {
+                vec![
+                    json!({"input":"start"}),
+                    json!({"input":"accept","version":"1"}),
+                    json!({"input":"choose","method":"qr"}),
+                    json!({"input":"continue"}),
+                    json!({"input":"continue"}),
+                ]
+            };
+            for input in steps {
+                // The test store has no window; the host acts before the store answers.
+                let _ = call(
+                    &host,
+                    "store.sign-in",
+                    json!({"store":"test","input":input}),
+                )
+                .await;
+            }
+            let phase = |id: &str| host.jobs.get(id).unwrap().phase;
+            assert_eq!(phase(&game), JobPhase::Cancelled, "{method}");
+            assert_eq!(phase(&support), JobPhase::Queued, "{method}");
+        }
+    }
+
+    /// The same for GOG, signed in for real through its page.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_gog_sign_in_keeps_its_support_download() {
+        #[derive(Default)]
+        struct Memory(Mutex<BTreeMap<String, String>>);
+        impl mygs_store_gog::Vault for Memory {
+            fn get(&self, account: &str) -> Result<Option<String>> {
+                Ok(self.0.lock().unwrap().get(account).cloned())
+            }
+            fn put(&self, account: &str, secret: &str) -> Result<()> {
+                self.0.lock().unwrap().insert(account.into(), secret.into());
+                Ok(())
+            }
+            fn remove(&self, account: &str) -> Result<()> {
+                self.0.lock().unwrap().remove(account);
+                Ok(())
+            }
+            fn remove_all(&self) -> Result<()> {
+                self.0.lock().unwrap().clear();
+                Ok(())
+            }
+        }
+        struct Page;
+        impl mygs_store_gog::Web for Page {
+            fn get(&self, url: &str, _: Option<&str>, _: u32) -> Result<(u16, Value), String> {
+                Ok((
+                    200,
+                    if url.contains("userData") {
+                        json!({"userId": "1", "username": "Player"})
+                    } else {
+                        json!({"access_token": "a", "refresh_token": "r", "expires_in": 3600,
+                            "user_id": "1"})
+                    },
+                ))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = mygs_store_gog::GogStore::new(
+            mygs_store_gog::GogConfig {
+                data_dir: dir.path().join("gog"),
+                gogdl: dir.path().join("none"),
+            },
+            Arc::new(Memory::default()),
+            Arc::new(Page),
+        );
+        let policy = HostPolicy {
+            content: vec![],
+            ..super::super::store_registry::contract_store_policy("gog", None)
+        };
+        let host = registered_host(Box::new(store), policy, false, false);
+        let submit = |kind, game: Option<&str>| {
+            let game = game.map(str::to_owned);
+            host.jobs
+                .submit(kind, "gog", game, None, None, json!({}))
+                .unwrap()
+                .id
+        };
+        let game = submit(JobKind::Download, Some("gog:1"));
+        let support = submit(JobKind::ToolInstall, None);
+        let mut step = Value::Null;
+        for input in [
+            json!({"input":"start"}),
+            json!({"input":"web_page",
+                "finish_url": format!("{}?origin=client&code=abc", mygs_store_gog::FINISH_PREFIX)}),
+        ] {
+            step = call(&host, "store.sign-in", json!({"store":"gog","input":input}))
+                .await
+                .unwrap();
+        }
+        assert_eq!(step["account"]["state"], "connected", "{step}");
+        let phase = |id: &str| host.jobs.get(id).unwrap().phase;
+        assert_eq!(phase(&game), JobPhase::Cancelled);
+        assert_eq!(phase(&support), JobPhase::Queued);
     }
 
     /// A store that fails to build stays listed with its identity and capabilities and the

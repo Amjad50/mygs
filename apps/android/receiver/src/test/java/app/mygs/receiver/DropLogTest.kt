@@ -29,10 +29,10 @@ class DropLogTest {
  }
  @Test fun decoderAndPresentationDropsNameTheirCause(){
   val timing=VideoTimingDiagnostics()
-  timing.admitted(1,0);timing.output(1,10,null,null,1)
-  timing.admitted(2,0);timing.output(2,10,20,null,1)
+  timing.admitted(1,0);timing.output(1,10,null,1)
+  timing.admitted(2,0);timing.output(2,10,20,1)
   timing.admitted(3,0)
-  timing.admitted(4,0);timing.output(4,10,20,null,1)
+  timing.admitted(4,0);timing.output(4,10,20,1)
   timing.rendered(4,30,1)
   assertEquals(listOf(DropEvent(10,DropCause.DECODER_STALL,1),DropEvent(30,DropCause.SUPERSEDED,2),DropEvent(30,DropCause.DECODER_STALL,3)),timing.snapshot().drops)
   assertTrue(timing.snapshot().drops.isEmpty())

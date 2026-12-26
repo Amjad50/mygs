@@ -50,6 +50,17 @@ class AppOrderTest {
   val row=arrangeApps(apps("a","b","c"),listOf("a","b","c"),emptySet()).map{it.pkg}
   assertEquals(listOf("a","c","b"),moveApp(row,"b",1))
  }
+ @Test fun aMoveKeepsThePlacesOfHiddenAndMissingApps(){
+  // "b" is hidden and "gone" not installed now: "c" steps past "a", and both stay right after "a".
+  val installed=apps("a","b","c","d")
+  val order=moveInOrder(listOf("a","b","gone","c","d"),installed,"c",-1,listOf("a","c","d"))
+  assertEquals(listOf("c","a","b","gone","d"),order)
+  assertEquals(listOf("c","a","b","d"),arrangeApps(installed,order,emptySet()).map{it.pkg})
+  assertEquals(listOf("a","b","gone","d","c"),moveInOrder(listOf("a","b","gone","c","d"),installed,"c",1,listOf("a","c","d")))
+ }
+ @Test fun aMoveTakesInAppsNotYetInTheSavedOrder(){
+  assertEquals(listOf("c","b","a"),moveInOrder(listOf("c"),apps("a","b","c"),"b",-1,listOf("c","a","b")))
+ }
  @Test fun moveKeys(){
   // A keeps the new place; B, Back and Escape put the app back where it started; the rest stay with the move.
   assertEquals(MoveKey.LEFT,moveKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT))

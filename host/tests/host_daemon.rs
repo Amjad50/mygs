@@ -942,18 +942,19 @@ async fn a_setting_changed_while_the_worker_is_busy_is_saved_and_a_new_port_appl
     host.shutdown().await.unwrap();
 }
 
-/// Host start downloads no GOG or Amazon tools; their sign-in asks for them first.
+/// Host start downloads no GOG or Amazon tools. Amazon's sign-in asks for its own first; GOG's
+/// needs none.
 /// The host lists only Steam, Epic, GOG and Amazon.
 #[tokio::test(flavor = "multi_thread")]
 async fn store_tools_wait_for_the_sign_in() {
     let mut host = started(false, None).await;
     let deadline = Instant::now() + Duration::from_secs(20);
-    for store in ["gog", "amazon"] {
+    for (store, answer) in [("gog", "web_page"), ("amazon", "store-support-required")] {
         loop {
             let reply = host
                 .op(json!({"type": "store.sign-in", "store": store, "input": {"input": "start"}}))
                 .await;
-            if reply["error"]["code"] == "store-support-required" {
+            if reply["result"]["step"] == answer || reply["error"]["code"] == answer {
                 break;
             }
             assert!(Instant::now() < deadline, "{store}: {reply}");

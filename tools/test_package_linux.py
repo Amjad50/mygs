@@ -38,7 +38,7 @@ def runtime_fixture(runtime):
         path.write_bytes(elf)
         path.chmod(0o755)
     (runtime / 'lib').mkdir()
-    (runtime / 'lib/libavif.so.16').write_bytes(elf)
+    (runtime / 'lib/libinput.so.10').write_bytes(elf)
     for name in ('UPSTREAM_LICENSE', 'share/licenses/gamescope-pts/UPSTREAM_LICENSE',
                  'share/gamescope/scripts/test.lua', 'share/gamescope/looks/test.cube'):
         path = runtime / name
@@ -95,7 +95,7 @@ class PackageTests(unittest.TestCase):
         bundle.validate_runtime(selected)
         files = json.loads((moved / 'manifest.json').read_text())['files']
         self.assertIn('libexec/gamescope-pts/provenance.json', files)
-        self.assertIn('libexec/gamescope-pts/lib/libavif.so.16', files)
+        self.assertIn('libexec/gamescope-pts/lib/libinput.so.10', files)
         self.assertIn('bin/vulkan-layer/' + bundle.LAYER_LIBRARY, files)
 
     def test_rejects_missing_layer_invalid_provenance_and_linked_payload(self):

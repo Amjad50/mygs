@@ -10,7 +10,12 @@ class FeatureResponseTest {
   val reply=FeatureResponse.decode(frame(),7)
   assertEquals(200,reply.status);assertEquals("image/png",reply.contentType);assertEquals("fixture",reply.etag)
   assertArrayEquals(byteArrayOf(0,-1,10,0),reply.body)
-  val data=reply.body;data[0]=42;assertEquals(0,reply.body[0].toInt())
+  assertSame("read again without a copy",reply.body,reply.body)
+ }
+ @Test fun readsTextAndJsonAndSaysWhenItIsNoJson() {
+  fun of(text:String)=text.toByteArray().let{FeatureResponse.decode(frame(length=it.size,body=it),7)}
+  assertEquals("héllo",of("héllo").text);assertNull(of("héllo").json());assertNull(of("[1]").json())
+  assertEquals("busy",of("""{"error":"busy"}""").json()!!.getString("error"))
  }
  @Test fun rejectsTruncatedExtraOversizeMismatchAndInvalid304() {
   for(data in listOf(frame(length=5),frame(length=3),frame(length=33554433),frame(status=304),ByteArray(65538){65})) {

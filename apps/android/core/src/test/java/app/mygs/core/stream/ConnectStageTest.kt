@@ -14,10 +14,5 @@ class ConnectStageTest {
   assertEquals(FIRST_FRAME,ConnectStage.at(true,true,true,true))
  }
 
- @Test fun distrustFailsThePairingCheck(){
-  assertEquals(PAIRING,ConnectStage.refused("revoked",LAUNCH))
-  assertEquals(LAUNCH,ConnectStage.refused("busy",LAUNCH))
- }
-
  @Test fun failureNamesStageAndHint(){assertTrue(UDP_MEDIA.failure().startsWith("UDP media path failed: "))}
 }

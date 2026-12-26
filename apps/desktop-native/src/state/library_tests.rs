@@ -332,18 +332,37 @@ fn a_change_waiting_for_a_host_is_sent_again_with_its_next_read() {
 #[test]
 fn empty_states_say_why_and_offer_one_action() {
     let mut library = library();
-    assert_eq!(library.empty_state(false).on, EmptyAction::PairDevice);
-    assert_eq!(library.empty_state(false).line, "No games yet");
-    assert_eq!(library.empty_state(true).on, EmptyAction::BrowseLibrary);
-    library.set_filter("hidden", "hidden");
-    assert_eq!(library.empty_state(false).line, "No hidden games");
+    assert_eq!(library.empty_state(false, true).on, EmptyAction::SignIn);
     assert_eq!(
-        library.empty_state(true).on,
+        library.empty_state(false, false).on,
+        EmptyAction::PairDevice,
+        "an account in every store"
+    );
+    library.host_down = true;
+    library.connected.clear();
+    assert_eq!(
+        library.empty_state(false, true).on,
+        EmptyAction::StartAgain,
+        "no sign-in without the host"
+    );
+    library.host_down = false;
+    assert_eq!(library.empty_state(false, true).line, "No games yet");
+    assert_eq!(
+        library.empty_state(true, true).on,
+        EmptyAction::BrowseLibrary
+    );
+    library.set_filter("hidden", "hidden");
+    assert_eq!(library.empty_state(false, true).line, "No hidden games");
+    assert_eq!(
+        library.empty_state(true, true).on,
         EmptyAction::ClearFilters,
         "Favorites narrows too"
     );
     *library.query = "zzz".into();
-    assert_eq!(library.empty_state(false).on, EmptyAction::ClearFilters);
+    assert_eq!(
+        library.empty_state(false, true).on,
+        EmptyAction::ClearFilters
+    );
     library.clear_filters();
     assert!(library.query.is_empty() && !library.has_filters());
 }

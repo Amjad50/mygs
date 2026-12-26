@@ -49,7 +49,11 @@ pub async fn app_call(
         }
         "app.update-install" => {
             let version = text("version", "");
-            blocking(move || update::install(&version)).await
+            let installed = blocking(move || update::install(&version)).await;
+            if installed.is_ok() {
+                update::fetch_components().await;
+            }
+            installed
         }
         "app.update-status" => Ok(update::status()),
         "app.update-restart" => update::restart().await.map_err(told),

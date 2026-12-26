@@ -128,18 +128,14 @@ class ClientUpdates(
   }
  }
 
- fun group():RowGroup {
-  val current=current()
-  return RowGroup("updates","Updates",GroupIcon.Section("downloads"),listOfNotNull(
-   RowSpec.Toggle("updates.check_host",SettingInfo("Check for updates","Check online and on paired hosts for a newer version of MyGS."),
-    settings.checkHostUpdates,::changeChecks),
-   current?.takeIf{!playing()}?.let{
-    RowSpec.Link("updates.install",SettingInfo("Update available (${it.version})",
-     "Download the new version. Android asks you to confirm installation."),
-     status?: "Update",open=if(working)null else { { request(it) } })
-   },
-  ))
- }
+ /** Settings' row under the served update check: the newer version, while there is one. */
+ fun group()=RowGroup("updates","Updates",GroupIcon.Section("downloads"),listOfNotNull(
+  current()?.takeIf{!playing()}?.let{
+   RowSpec.Link("updates.install",SettingInfo("Update available (${it.version})",
+    "Download the new version. Android asks you to confirm installation."),
+    status?: "Update",open=if(working)null else { { request(it) } })
+  },
+ ))
 
  /** For About, beside the version. */
  fun button():Button {
@@ -227,7 +223,7 @@ class ClientUpdates(
     val reply=withContext(Dispatchers.IO){model.feature(host.id,"GET",current.infoPath)}
     if(closed||!asked&&!settings.checkHostUpdates||!paired(host))return@launch
     val apk=if(reply?.status==200)runCatching{
-     UpdatePackage.parse(JSONObject(String(reply.body,Charsets.UTF_8)),current)
+     UpdatePackage.parse(JSONObject(reply.text),current)
     }.onFailure{Log.w(TAG,"Invalid update metadata")}.getOrNull() else null
     if(apk!=null)offers[host.id]=HostOffer(host,apk) else if(reply!=null)offers.remove(host.id)
     val interval=if(reply?.status in listOf(200,400,404))CHECK_MS else RETRY_MS

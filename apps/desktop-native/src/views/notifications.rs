@@ -261,6 +261,9 @@ pub fn take(app: &mut App, id: &str, action: Option<Action>) -> Task<Message> {
                 None => app.go(Section::Downloads),
             }
         }
+        Open::SignIn(store) => {
+            tasks.push(crate::views::settings::accounts::sign_in_to(app, &store));
+        }
         Open::Devices => app.go(Section::Devices),
         Open::Downloads => app.go(Section::Downloads),
         Open::Extension(id) => {

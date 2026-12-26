@@ -167,6 +167,7 @@ fn refused(reason: &str) -> anyhow::Error {
         message: format!("The device refused this device: {reason}"),
         choice: None,
         take_over: None,
+        retry_after: None,
     }
     .into()
 }

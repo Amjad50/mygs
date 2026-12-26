@@ -3,51 +3,39 @@ package app.mygs.phone.settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.mygs.ui.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.mygs.core.library.HostStatus
-import app.mygs.core.settings.ABOUT_CREDITS
 import app.mygs.phone.LocalUpright
 import app.mygs.phone.Phone
 import app.mygs.phone.PhoneApp
 import app.mygs.phone.phoneFocus
 import app.mygs.receiver.DecodeSupport
-import app.mygs.ui.ABOUT_POINTS
+import app.mygs.ui.AboutBody
+import app.mygs.ui.AboutSizes
 import app.mygs.ui.MygsColors
 import app.mygs.ui.R
-import app.mygs.ui.aboutFacts
-import app.mygs.ui.aboutSourceName
-import app.mygs.ui.aboutSources
-import app.mygs.ui.SourceMark
+import app.mygs.ui.appVersion
 import app.mygs.phone.LocalBottomRoom
 
 /** The categories, as the TV's with Input and Stats added, with the desktop's icons; [about] explains a category before a row is chosen. */
@@ -75,17 +63,11 @@ fun Icon(res:Int,size:Int=16,tint:androidx.compose.ui.graphics.Color?=MygsColors
  */
 @Composable
 fun AboutPane(app:PhoneApp,sup:DecodeSupport?,scroll:ScrollState,entry:FocusRequester,modifier:Modifier){
- val context=LocalContext.current
- val version=remember{runCatching{context.packageManager.getPackageInfo(context.packageName,0).versionName}.getOrNull()?:""}
- val name=remember{runCatching{android.provider.Settings.Global.getString(context.contentResolver,"device_name")}.getOrNull()?.takeIf{it.isNotBlank()}?:android.os.Build.MODEL?:""}
- val views=app.model.views;val titles=app.model.titles
- val facts=aboutFacts(name,listOfNotNull(android.os.Build.MANUFACTURER,android.os.Build.MODEL).joinToString(" "),android.os.Build.VERSION.RELEASE?:"",sup,views.size,views.count{it.status==HostStatus.ONLINE},R.drawable.ic_smartphone)
- val sources=remember(titles){aboutSources(titles.flatMap{t->t.copies.map{it.source}})}
  Column(modifier.verticalScroll(scroll).padding(12.dp).padding(bottom=LocalBottomRoom.current),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
   Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
    Image(painterResource(R.drawable.mygs_box_logo),"MyGS",Modifier.padding(top=4.dp,bottom=8.dp).height(64.dp).aspectRatio(770f/256f,matchHeightConstraintsFirst=true))
    BasicText("All your games in one place. Play them anywhere.",style=Phone.Row.copy(textAlign=androidx.compose.ui.text.style.TextAlign.Center))
-   BasicText("Version $version",style=Phone.Caption)
+   BasicText("Version ${appVersion()}",style=Phone.Caption)
   }
   app.updates?.button()?.let{b->
    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -95,60 +77,10 @@ fun AboutPane(app:PhoneApp,sup:DecodeSupport?,scroll:ScrollState,entry:FocusRequ
     b.note?.let{BasicText(it,style=Phone.Caption)}
    }
   }
-  Cards(ABOUT_POINTS.map{(icon,title,text)->Triple(icon,null as String?,title to text)})
-  Part("This phone"){Cards(facts.map{Triple(it.icon,it.label,it.value to it.detail)})}
-  if(sources.isNotEmpty())Part("Your games come from"){
-   sources.chunked(if(LocalUpright.current)2 else 4).forEach{line->
-    Row(horizontalArrangement=Arrangement.spacedBy(16.dp)){
-     line.forEach{s->
-      Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-       SourceMark(s,Modifier.size(18.dp))
-       BasicText(aboutSourceName(s),style=Phone.Row)
-      }
-     }
-    }
-   }
-  }
-  Part("Built with"){
-   // The QR scanner ships only in the phone app.
-   (ABOUT_CREDITS+listOf("CameraX" to "Apache-2.0","ZXing" to "Apache-2.0")).chunked(if(LocalUpright.current)2 else 4).forEach{line->
-    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-     line.forEach{(part,license)->
-      Row(Modifier.clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Surface).padding(horizontal=10.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-       BasicText(part,style=Phone.Caption.copy(color=MygsColors.Foreground,fontWeight=FontWeight.SemiBold))
-       BasicText(license,style=Phone.Caption)
-      }
-     }
-    }
-   }
-  }
-  BasicText("Open source under the MIT license. Made by MyGS contributors.",style=Phone.Hint)
+  AboutBody(app.model,sup,"This phone",R.drawable.ic_smartphone,PHONE_ABOUT,if(LocalUpright.current)2 else 4)
  }
 }
 
-@Composable
-private fun Part(label:String,content:@Composable ()->Unit){
- Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
-  BasicText(label.uppercase(),style=Phone.Hint.copy(fontWeight=FontWeight.Bold))
-  content()
- }
-}
-
-/** A row of cards: an icon in an accent chip, an optional small label, a title and a line. */
-@Composable
-private fun Cards(cards:List<Triple<Int,String?,Pair<String,String>>>){
- // Upright two stand side by side.
- val rows=if(LocalUpright.current)cards.chunked(2) else listOf(cards)
- rows.forEach{line->Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-  line.forEach{(icon,label,text)->
-   val shape=RoundedCornerShape(Phone.CardRadius)
-   Column(Modifier.weight(1f).fillMaxHeight().clip(shape).background(MygsColors.Surface).border(1.dp,MygsColors.Line,shape).padding(8.dp),
-    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp)){
-    Box(Modifier.padding(bottom=4.dp).size(32.dp).clip(CircleShape).background(MygsColors.AccentSoft),contentAlignment=Alignment.Center){Icon(icon,16,MygsColors.Accent)}
-    if(label!=null)BasicText(label,style=Phone.Hint)
-    BasicText(text.first,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center),maxLines=2,overflow=TextOverflow.Ellipsis)
-    if(text.second.isNotEmpty())BasicText(text.second,style=Phone.Hint.copy(textAlign=TextAlign.Center),maxLines=3,overflow=TextOverflow.Ellipsis)
-   }
-  }
- }}
-}
+private val PHONE_ABOUT=AboutSizes(label=Phone.Hint.copy(fontWeight=FontWeight.Bold),partGap=8.dp,
+ cardGap=8.dp,cardPad=PaddingValues(8.dp),cardLines=2.dp,chip=32.dp,chipGap=4.dp,note=Phone.Hint,text=Phone.Hint,textLines=3,
+ gap=6.dp,source=Phone.Row,sourceIcon=18.dp,sourceGap=16.dp,credit=Phone.Caption.copy(color=MygsColors.Foreground,fontWeight=FontWeight.SemiBold),license=Phone.Caption,creditPad=PaddingValues(horizontal=10.dp,vertical=6.dp))

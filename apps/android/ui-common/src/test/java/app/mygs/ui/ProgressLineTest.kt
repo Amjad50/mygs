@@ -10,6 +10,12 @@ class ProgressLineTest {
   near(0f,0f,runningPiece(0f));near(0f,0.1f,runningPiece(0.4f/1.3f-0.3f/1.3f))
   near(0.35f,0.65f,runningPiece(0.5f));near(1f,1f,runningPiece(1f))
  }
+ /** A read's one percent of a short bar is under two pixels: the glide between shows them and nothing finer. */
+ @Test fun a_glide_moves_only_by_whole_pixels(){
+  val shown=(0..180).map{pixelStep(0.5f+0.01f*it/180,172)}.distinct()
+  assertEquals(3,shown.size)
+  assertEquals(0.505f,pixelStep(0.505f,0),0f);assertEquals(1f,pixelStep(1f,172),0f);assertEquals(0f,pixelStep(0f,172),0f)
+ }
  @Test fun reduced_motion_has_eight_even_still_pieces(){
   val all=stillPieces();assertEquals(8,all.size)
   near(1/32f,3/32f,all.first());near(29/32f,31/32f,all.last())

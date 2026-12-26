@@ -54,7 +54,8 @@ def installed(app,directory,platform):
 attempts={}
 def view(id):
  a=attempts[id];out={'id':id,'state':a['state'],'guards':a['guards'],'expires_at':int(time.time())+300}
- if a.get('error'): out['error']=a['error']
+ for key in ('error','error_code','retry_after'):
+  if a.get(key): out[key]=a[key]
  if a.get('progress'): out['progress']=a['progress']
  if a['qr'] and a['state'] in ('pending','guard'): out['qr_url']='https://s.team/q/1/fixture'
  return out
@@ -75,15 +76,19 @@ for line in sys.stdin:
   fail('Steam failed token=private-token',open(path('fail-'+op)).read().strip());continue
  if op=='consent.status': reply({'version':'steam-auth-v1','acknowledged':has('consent-ok'),'account_bound':False,'notice':'Fixture notice'})
  elif op=='consent.accept':
+  if has('slow-consent'): time.sleep(1)
   if p.get('version')!='steam-auth-v1': fail('The Steam account notice has changed. Review it again','consent_required');continue
   open(path('consent-ok'),'w').write('1')
   if has('consent-changed'): os.unlink(path('consent-changed'))
   reply({'version':'steam-auth-v1','acknowledged':True,'notice':'Fixture notice'})
  elif op=='login.start':
+  if has('slow-login'): time.sleep(1)
   if p.get('method')=='qr':
    attempts['qr']={'state':'guard','qr':True,'guards':['DeviceCode'],'polls':0};reply(view('qr'))
   elif p.get('password')!='fixture-password':
-   attempts['pw']={'state':'error','qr':False,'guards':[],'error':'Steam username or password was not accepted'};reply(view('pw'))
+   attempts['pw']={'state':'error','qr':False,'guards':[],'error':'Steam username or password was not accepted'}
+   if has('login-error'): attempts['pw'].update(json.load(open(path('login-error'))))
+   reply(view('pw'))
   else:
    guards=['DeviceConfirmation'] if p.get('username')=='confirm' else ['EmailCode']
    attempts['pw']={'state':'guard','qr':False,'guards':guards,'polls':0};reply(view('pw'))
@@ -141,6 +146,8 @@ fn isolate_runtime_environment() {
     ONCE.call_once(|| {
         let base = std::env::temp_dir().join(format!("mygs-steam-contract-{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
+        // It exists, so it is taken, and it cannot run.
+        fs::write(base.join("mygs-steam-runtime"), "").unwrap();
         // SAFETY: runs once before any store of this binary exists, so nothing reads the
         // environment concurrently.
         unsafe {
@@ -827,6 +834,134 @@ fn choose_switches_the_method_mid_flow_and_drops_the_attempt() {
     assert_eq!(store.account().unwrap().state, AccountState::SignedOut);
 }
 
+/// The helper is still downloading: the notice, its yes and the password form do not wait for
+/// it; what Steam must answer does, and goes on with the same step. The yes reaches the
+/// helper, which alone writes it down.
+#[test]
+fn a_sign_in_begins_before_the_helper_is_there() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let helper = fixture.dir.path().join("helper.py");
+    let away = fixture.dir.path().join("later.py");
+    let choose = |method| SignInInput::Choose { method };
+    let accept = || SignInInput::Accept {
+        version: "steam-auth-v1".into(),
+    };
+    let waits = |input| {
+        let error = store.sign_in_step(input).unwrap_err();
+        assert_eq!(error.code, "store-support-required");
+    };
+    let password = || SignInInput::Password {
+        username: "owner".into(),
+        password: Secret::new("fixture-password"),
+    };
+    fs::rename(&helper, &away).unwrap();
+    assert!(matches!(
+        step(&store, SignInInput::Start),
+        SignInStep::Notice { text, .. } if text.contains("not affiliated with Valve")
+    ));
+    assert_eq!(step(&store, accept()).kind(), "choose");
+    waits(choose(SignInMethod::Qr));
+    assert_eq!(
+        step(&store, choose(SignInMethod::Password)).kind(),
+        "password"
+    );
+    waits(password());
+    assert!(!fixture.root().join("consent.json").exists());
+    assert_eq!(fixture.ops(), "");
+    // A new sign-in asks again: the yes was this one's.
+    assert_eq!(step(&store, SignInInput::Start).kind(), "notice");
+    step(&store, accept());
+    step(&store, choose(SignInMethod::Password));
+    waits(password());
+    fs::rename(&away, &helper).unwrap();
+    assert_eq!(step(&store, password()).kind(), "code");
+    let ops = fixture.ops();
+    assert_eq!(ops.matches("consent.accept").count(), 1);
+    assert!(ops.find("consent.accept") < ops.find("login.start"));
+    step(&store, SignInInput::Cancel);
+
+    // Accepted before: no notice.
+    fixture.file(
+        "consent.json",
+        r#"{"version":"steam-auth-v1","pending":true,"accounts":[]}"#,
+    );
+    let private = fs::Permissions::from_mode(0o600);
+    fs::set_permissions(fixture.root().join("consent.json"), private).unwrap();
+    fs::rename(&helper, &away).unwrap();
+    assert_eq!(step(&store, SignInInput::Start).kind(), "choose");
+    fs::rename(&away, &helper).unwrap();
+}
+
+/// Cancel while Steam is still asked: the attempt that comes of it ends too.
+#[test]
+fn a_cancel_during_the_start_of_an_attempt_ends_it() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    fixture.file("consent-ok", "1");
+    fixture.file("slow-login", "1");
+    step(&store, SignInInput::Start);
+    let store: &SteamStore = &store;
+    std::thread::scope(|scope| {
+        let qr = scope.spawn(|| {
+            store.sign_in_step(SignInInput::Choose {
+                method: SignInMethod::Qr,
+            })
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !fixture.ops().contains("login.start") {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        store.sign_in_step(SignInInput::Cancel).unwrap();
+        assert_eq!(qr.join().unwrap().unwrap_err().code, "signin-out-of-order");
+    });
+    assert!(fixture.ops().contains("login.cancel"));
+    assert!(store.sign_in_step(SignInInput::Continue).is_err());
+}
+
+/// The yes given before the helper was there is handed over first, which takes a moment. Who
+/// leaves in that moment sends no password, also when the next sign-in has begun already.
+#[test]
+fn a_password_goes_no_further_than_the_notice_after_the_person_left() {
+    for again in [false, true] {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let helper = fixture.dir.path().join("helper.py");
+        let away = fixture.dir.path().join("later.py");
+        fs::rename(&helper, &away).unwrap();
+        step(&store, SignInInput::Start);
+        for input in password_sign_in("owner").into_iter().take(2) {
+            step(&store, input);
+        }
+        fs::rename(&away, &helper).unwrap();
+        fixture.file("slow-consent", "1");
+        let store: &SteamStore = &store;
+        std::thread::scope(|scope| {
+            let sent = scope.spawn(|| {
+                store.sign_in_step(SignInInput::Password {
+                    username: "owner".into(),
+                    password: Secret::new("fixture-password"),
+                })
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !fixture.ops().contains("consent.accept") {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            store.sign_in_step(SignInInput::Cancel).unwrap();
+            if again {
+                step(store, SignInInput::Start);
+            }
+            assert_eq!(
+                sent.join().unwrap().unwrap_err().code,
+                "signin-out-of-order"
+            );
+        });
+        assert!(!fixture.ops().contains("login.start"));
+    }
+}
+
 #[test]
 fn rejected_sign_in_inputs_are_account_errors() {
     let fixture = Fixture::new();
@@ -858,13 +993,34 @@ fn rejected_sign_in_inputs_are_account_errors() {
         rejected.message,
         "Steam username or password was not accepted"
     );
-    // Choose recovers after a rejection.
-    step(
-        &store,
-        SignInInput::Choose {
-            method: SignInMethod::Password,
-        },
-    );
+    // The form takes another try, also after the connection was lost.
+    for (failure, code, wait) in [
+        (
+            r#"{"error_code":"signin_rejected"}"#,
+            "signin-rejected",
+            None,
+        ),
+        (
+            r#"{"error_code":"request_failed"}"#,
+            "connection-required",
+            None,
+        ),
+        (
+            r#"{"error_code":"rate_limited","retry_after":40}"#,
+            "rate-limited",
+            Some(40),
+        ),
+    ] {
+        fixture.file("login-error", failure);
+        let failed = store
+            .sign_in_step(SignInInput::Password {
+                username: "owner".into(),
+                password: Secret::new("wrong"),
+            })
+            .unwrap_err();
+        assert_eq!((failed.code.as_str(), failed.retry_after), (code, wait));
+        codes::check(&failed).unwrap();
+    }
     step(
         &store,
         SignInInput::Password {

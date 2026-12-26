@@ -699,6 +699,8 @@ pub fn view<'a>(app: &'a App, f: &'a Form, shown: bool) -> Element<'a, Message> 
             .into(),
         ),
         error: (!f.error.is_empty()).then(|| f.error.to_owned()),
+        sent: None,
+        load: None,
         answers,
         prefix: "",
         close: click("add-close"),

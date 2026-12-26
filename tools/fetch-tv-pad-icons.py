@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DRAWABLE = ROOT / "apps/android/tv/src/main/res/drawable"
 PHONE = ROOT / "apps/android/phone/src/main/res/drawable"
 LICENSE = ROOT / "apps/android/tv/src/main/assets/licenses/kenney-input-prompts.txt"
-KEYS = "a b x y lb rb l2 r2 start select dpad horizontal vertical up down left right".split()
-DIRECTIONS = ("", "_horizontal", "_vertical", "_up", "_down", "_left", "_right")
+KEYS = "a b x y lb rb l2 r2 start select horizontal down left right".split()
+DIRECTIONS = ("_horizontal", "_down", "_left", "_right")
 
 
 def glyphs(prefix, buttons, dpad="dpad"):

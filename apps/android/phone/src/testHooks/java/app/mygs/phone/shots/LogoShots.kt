@@ -28,7 +28,7 @@ class LogoShots {
  @Test fun draw(){
   val activity=Robolectric.buildActivity(ComponentActivity::class.java).get();val d=activity.resources.displayMetrics.density
   val w=(390*d).toInt();val h=(844*d).toInt()
-  save("phone-start",w,h){c->activity.getDrawable(R.drawable.phone_start)!!.apply{setBounds(0,0,w,h)}.draw(c)}
+  save("phone-start",w,h){c->activity.getDrawable(app.mygs.ui.R.drawable.start_window)!!.apply{setBounds(0,0,w,h)}.draw(c)}
   save("phone-start-android12",w,h){c->
    c.drawColor(activity.getColor(MygsR.color.start_ground))
    val x=(100*d).toInt();val y=(80*d).toInt();val under=(60*d).toInt()

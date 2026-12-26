@@ -133,9 +133,17 @@ internal const val COPY_WAIT_MS=150L
 
 /** How long after Home starts the notifications are composed, hidden, so even the first open only flips state. */
 private const val NOTICES_AHEAD_MS=4000L
+/** No direction key for this long before they are composed ahead, looked at this often. */
+private const val KEYS_QUIET_MS=1000L
+private const val KEYS_LOOK_MS=100L
+
+/** Returns once no direction key is [held] and the last press is [KEYS_QUIET_MS] old ([sinceMove]). */
+internal suspend fun awaitKeysQuiet(held:()->Boolean,sinceMove:()->Long,wait:suspend (Long)->Unit={delay(it)}){
+ while(held()||sinceMove()<KEYS_QUIET_MS)wait(KEYS_LOOK_MS)
+}
 
 /**
- * The notifications, composed on their first open or a few seconds after Home starts, whichever comes first, and kept:
+ * The notifications, composed on their first open or a few seconds after Home starts once the direction keys rest, whichever comes first, and kept:
  * an open or a close then only flips state (round 11 on the TV: the first composition, its list and its text measure
  * were 60 to 100 ms of the open's first frame, the removal and its focus search 40 to 100 ms of the close's).
  * Reads [TvNav.noticesOpen] here alone, so nothing above recomposes for it.
@@ -144,7 +152,12 @@ private const val NOTICES_AHEAD_MS=4000L
 fun NoticeLayer(app:TvApp){
  val nav=app.nav
  val ever=remember{mutableStateOf(false)}
- LaunchedEffect(Unit){kotlinx.coroutines.withTimeoutOrNull(NOTICES_AHEAD_MS){androidx.compose.runtime.snapshotFlow{nav.noticesOpen}.first{it}};ever.value=true}
+ LaunchedEffect(Unit){androidx.compose.runtime.snapshotFlow{nav.noticesOpen}.first{it};ever.value=true}
+ LaunchedEffect(Unit){
+  delay(NOTICES_AHEAD_MS)
+  awaitKeysQuiet({app.ui.directionHeld},{android.os.SystemClock.uptimeMillis()-app.ui.lastMoveAt})
+  ever.value=true
+ }
  if(ever.value||nav.noticesOpen)NoticePanel(app)
 }
 
@@ -244,17 +257,14 @@ private fun NoticePanel(app:TvApp){
    else->close()
   }
  }
- // Open and close flip state on the kept cards: the hooks, the copy, the slide and focus follow [TvNav.noticesOpen].
+ // Open and close flip state on the kept cards: the copy, the slide and focus follow [TvNav.noticesOpen].
  val backNow=androidx.compose.runtime.rememberUpdatedState({back()})
  val focusManager=androidx.compose.ui.platform.LocalFocusManager.current
- val hook=remember{{backNow.value()}};val held=remember{booleanArrayOf(false,false)}
- fun letGo(){if(!held[0])return;held[0]=false;if(nav.closeSearch===hook)nav.closeSearch=null;nav.panelOpen=held[1]}
  LaunchedEffect(Unit){
   androidx.compose.runtime.snapshotFlow{nav.noticesOpen}.collectLatest{on->
    if(on){
     closing[0]=false
     val t=System.currentTimeMillis();if(t-now>=60_000L)now=t
-    if(!held[0]){held[0]=true;held[1]=nav.panelOpen};nav.closeSearch=hook;nav.panelOpen=true
     launch{withFrameNanos{};withFrameNanos{};runCatching{req(rowsNow.value.firstOrNull()?.key?:restNow.value).requestFocus()}}
     if(frost!=null){
      val copied=kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -265,7 +275,7 @@ private fun NoticePanel(app:TvApp){
     try{if(!closing[0])open.animateTo(1f,spec)}finally{ui.settings.launcher.seeNotices(System.currentTimeMillis())}
    } else {
     // Closed by B (focus is back already) or from outside (Home): hidden, its copy let go, back at its start for the next open.
-    closing[0]=true;dismissFocus=null;letGo()
+    closing[0]=true;dismissFocus=null
     // Closed from outside with focus still on a card: let go, as removing the cards did; Home's items take it.
     if(inSheet[0])focusManager.clearFocus(force=true)
     open.snapTo(0f);frosted=null;frostIn.snapTo(0f)
@@ -277,8 +287,12 @@ private fun NoticePanel(app:TvApp){
    }
   }
  }
- // Gone with Home (a game starting): the hooks go with it, as the bar's shade does.
- DisposableEffect(Unit){nav.noticesShade={open.value};onDispose{letGo();nav.noticesShade={0f}}}
+ // Gone with Home (a game starting): the bar's shade and what the open cards answer go with it.
+ DisposableEffect(Unit){
+  nav.noticesShade={open.value}
+  nav.notices.back={backNow.value();true};nav.notices.covers={coversScreen(open.value,if(frosted==null)0f else frostIn.value)}
+  onDispose{nav.noticesShade={0f};nav.notices.back={false};nav.notices.covers={false}}
+ }
 
  // Closed, the cards lie far off screen (placed, not unplaced, so their layers stay: [KeptHome]): nothing drawn or touched.
  val placed=remember{androidx.compose.runtime.derivedStateOf{nav.noticesOpen||open.value>0f}}
@@ -416,8 +430,8 @@ private fun NoticeCard(focus:FocusRequester,layers:NoticeLayers,group:String?,ic
  var rowFocused by remember{mutableStateOf(false)}
  val hasNow=remember{BooleanArray(1)}
  LaunchedEffect(canDismiss){androidx.compose.runtime.snapshotFlow{rowFocused}.collectLatest{on->
-  launch{shown.animateTo(if(on&&canDismiss)1f else 0f,Motion.micro())}
-  lift.animateTo(if(on)1f else 0f,if(ui.reduced)Motion.micro() else if(on)Motion.focus() else Motion.peer())
+  launch{shown.settle(if(on&&canDismiss)1f else 0f,Motion.micro())}
+  lift.settle(if(on)1f else 0f,if(ui.reduced)Motion.micro() else if(on)Motion.focus() else Motion.peer())
  }}
  Box(Modifier.fillMaxWidth().padding(start=if(indent)INDENT else 0.dp).keptClear()
   .noticeSurface(if(stack)STACK else 0.dp,needsYou){lift.value}

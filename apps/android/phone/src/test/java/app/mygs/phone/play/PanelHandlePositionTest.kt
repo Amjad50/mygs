@@ -1,6 +1,6 @@
 package app.mygs.phone.play
 
-import app.mygs.phone.game.FakePrefs
+import app.mygs.core.settings.FakePrefs
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

@@ -26,7 +26,7 @@ class MatrixRequestTest {
  @Test fun variantsAreOptionalAndChecked(){
   val plain=MatrixRequest.parse(request.toString())
   assertTrue(plain.saved.isEmpty())
-  assertNull(plain.preferences.earlyLoss);assertNull(plain.preferences.fecScheme);assertFalse(plain.preferences.hdr)
+  assertTrue(plain.preferences.earlyLoss);assertNull(plain.preferences.fecScheme);assertFalse(plain.preferences.hdr)
   val varied=MatrixRequest.parse(JSONObject(request.toString()).put("latency","balanced").put("frame_pacing","off")
    .put("fec_scheme","xor").put("early_loss","off").put("packet_size","auto").put("hdr","on").toString())
   assertEquals(mapOf("latency" to "balanced","frame_pacing" to "off"),varied.saved)

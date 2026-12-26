@@ -9,12 +9,7 @@ data class CardButton(val action: String, val label: String, val glyph: Glyph)
 internal fun cardButtons(job: GameJob, online: Boolean): List<CardButton> {
     if (!online || job.id.isEmpty()) return emptyList()
     return jobActions(job).map { action ->
-        when (action) {
-            "pause" -> CardButton(action, "Pause", Glyph.PAUSE)
-            "resume" -> (coverJobActions(job).toggle ?: "Resume").let {
-                CardButton(action, it, if (it == "Resume") Glyph.PLAY else Glyph.RETRY)
-            }
-            else -> CardButton(action, "Cancel", Glyph.CLOSE)
-        }
+        val word = actionWord(job, action)
+        CardButton(action, word, when (word) { "Pause" -> Glyph.PAUSE; "Resume" -> Glyph.PLAY; "Retry" -> Glyph.RETRY; else -> Glyph.CLOSE })
     }
 }

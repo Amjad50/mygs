@@ -62,24 +62,7 @@ class PlayingDisplayTest {
   assertEquals(50,PlayingDisplay.decide(uhd,emptyList(),tv,true,StreamPreferences(maxBitrateMbps=50))!!.getInt("max_bitrate_mbps"))
   assertThrows(IllegalArgumentException::class.java){StreamPreferences(maxBitrateMbps=0)}
  }
- @Test fun driftGuardAsksForATenthOfAHertzLessOnlyAtTheScreenRate(){
-  assertEquals(59_900,PlayingDisplay.driftGuardMillis(60,60f))
-  assertEquals(59_900,PlayingDisplay.driftGuardMillis(60,60.0001f))
-  assertNull(PlayingDisplay.driftGuardMillis(60,120f))
-  assertNull(PlayingDisplay.driftGuardMillis(60,59.94f))
-  fun ask(p:StreamPreferences,hz:Float?)=PlayingDisplay.decide(uhd,emptyList(),tv,true,p,refreshHz=hz)!!
-  assertEquals(59_900,ask(StreamPreferences(maxFps=60,driftGuard=true),60f).getInt("fps_millis"))
-  // Off, no host support (the preference stays false), another refresh or an unknown one: today's request.
-  assertFalse(ask(StreamPreferences(maxFps=60),60f).has("fps_millis"))
-  assertFalse(ask(StreamPreferences(maxFps=60,driftGuard=true),120f).has("fps_millis"))
-  assertFalse(ask(StreamPreferences(maxFps=60,driftGuard=true),null).has("fps_millis"))
-  assertEquals(ask(StreamPreferences(maxFps=60),60f).toString(),ask(StreamPreferences(maxFps=60),null).toString())
- }
- @Test fun tenBitSdrAndFullRangeAreAskedOnlyWhenOnAndAReplyCarriesThem(){
-  fun ask(p:StreamPreferences)=PlayingDisplay.decide(uhd,emptyList(),tv,false,p)!!
-  assertFalse(ask(StreamPreferences()).has("ten_bit_sdr"));assertFalse(ask(StreamPreferences()).has("full_range"))
-  val on=ask(StreamPreferences(tenBitSdr=true,fullRange=true))
-  assertTrue(on.getBoolean("ten_bit_sdr"));assertTrue(on.getBoolean("full_range"))
+ @Test fun aReplyCarriesTenBitAndFullRange(){
   val plain=VideoStream.fromReply(JSONObject("""{"codec":"hevc","width":1920,"height":1080,"fps":60,"hdr":false}"""))
   assertFalse(plain.tenBit);assertFalse(plain.fullRange)
   val ten=VideoStream.fromReply(JSONObject("""{"codec":"hevc","width":1920,"height":1080,"fps":60,"hdr":false,"ten_bit":true,"full_range":true}"""))
@@ -93,7 +76,7 @@ class PlayingDisplayTest {
   assertNull(PlayingDisplay.fractionalMillis(60,59.999f))
   fun ask(hz:Float?)=PlayingDisplay.decide(uhd,emptyList(),tv,true,StreamPreferences(maxFps=60),refreshHz=hz)!!
   assertEquals(59_940,ask(59.94f).getInt("fps_millis"))
-  assertFalse(ask(60f).has("fps_millis"))
+  assertFalse(ask(60f).has("fps_millis"));assertFalse(ask(null).has("fps_millis"))
  }
  @Test fun softwareH264IsTheFallbackAtACappedModeAndOnlyWithoutHardware(){
   val software=listOf(decoder("h264",2160,120,hardware=false),decoder("hevc",2160,120,hardware=false))

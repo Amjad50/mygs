@@ -9,6 +9,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -16,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.LayoutDirection
 import app.mygs.core.library.LibraryModel
 
@@ -38,7 +43,8 @@ internal fun stillPieces():List<ClosedFloatingPointRange<Float>> = (0 until STIL
  */
 @Composable
 fun ProgressLine(fraction:Float?,running:Boolean,ink:Color,track:Color,modifier:Modifier,ms:Int=LibraryModel.ACTIVE_POLL_MS.toInt()){
- val glide=jobGlide(fraction?:0f,ms)
+ var width by remember{mutableIntStateOf(0)}
+ val glide=jobGlide(fraction?:0f,ms){width}
  val draw:DrawScope.()->Unit=when{
   fraction!=null->{{drawStartFill(ink,glide.value)}}
   !running||LocalLightsStill.current->{{}}
@@ -49,7 +55,7 @@ fun ProgressLine(fraction:Float?,running:Boolean,ink:Color,track:Color,modifier:
   }
  }
  // Read in the draw phase: a run repeats the drawing only.
- Box(modifier.fillMaxWidth().background(track).drawWithContent{draw()})
+ Box(modifier.fillMaxWidth().onSizeChanged{width=it.width}.background(track).drawWithContent{draw()})
 }
 
 /** Fills [fraction] of the width from the start edge (the right one in Arabic). */

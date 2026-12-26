@@ -8,9 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -19,20 +17,18 @@ import app.mygs.core.asks.AskReads
 import app.mygs.core.asks.HostNotice
 import app.mygs.core.library.HostStatus
 import app.mygs.core.updates.updateTitle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import app.mygs.core.asks.HostAsk
 import app.mygs.ui.askTitle
 import app.mygs.core.library.GameJob
 
 /** Where a notification's one action goes (stage 2 design). */
-enum class NoticeAction(val label:String){OPEN_APP("Open"),DEVICES("Review"),DOWNLOADS("Open"),
+enum class NoticeAction{OPEN_APP,DEVICES,DOWNLOADS,
  /** A game ignores its pad: the host tries the next controller type (`POST .../<id>/try`). */
- TRY("Try"),
+ TRY,
  /** A newer version of this app: it starts, and Downloads shows how far it is. */
- UPDATE("Update")}
+ UPDATE}
 
 /**
  * One item under the bell: a paired host's MyGS notification ([hostId], [hostItem]) or another app's Android
@@ -154,7 +150,7 @@ object TvNotices {
  /** The one notice of a newer version of this app; null takes it away. */
  fun update(version:String?){
   items.value=items.value.filter{it.action!=NoticeAction.UPDATE}+
-   listOfNotNull(version?.let{Notice("tv:update:$it","MyGS",updateTitle(it),NoticeAction.UPDATE.label,System.currentTimeMillis(),false,NoticeAction.UPDATE)})
+   listOfNotNull(version?.let{Notice("tv:update:$it","MyGS",updateTitle(it),"Update",System.currentTimeMillis(),false,NoticeAction.UPDATE)})
  }
 }
 
@@ -196,19 +192,17 @@ fun rememberNotices(app:TvApp):List<Notice>{
  * would stay hidden.
  */
 fun dismissNotice(app:TvApp,n:Notice){
- val hostId=n.hostId;val item=n.hostItem
- if(hostId!=null)app.ui.settings.launcher.dismissNotice(n.key)
- if(hostId!=null&&item!=null)DISMISSALS.launch{
-  dismissOnHost({app.model.feature(hostId,"POST","/mygs/v1/notifications/${android.net.Uri.encode(item)}/dismiss")?.status}){app.ui.post{app.ui.settings.launcher.keepNotice(n.key)}}
+ if(n.hostId!=null){
+  val item=served(app,n)?:return
+  val launcher=app.ui.settings.launcher
+  launcher.dismissNotice(n.key)
+  app.hostNotices.dismiss(item){launcher.keepNotice(n.key)}
  }
  else if(n.key.startsWith("tv:"))TvNotices.dismiss(n.key)
  else AndroidNotices.listener?.dismiss(n.key.removePrefix("android:"))
 }
-
-/** Clear all on a host that sleeps must not hold up the library's own requests, nor flood its connection. */
-private val DISMISSALS=kotlinx.coroutines.CoroutineScope(Dispatchers.IO.limitedParallelism(3))
-/** Sends a dismissal; [keep] when the host did not take it (404: it no longer has the item). Hidden for good here, every repeat under the same id would be missed. */
-internal fun dismissOnHost(send:()->Int?,keep:()->Unit){val status=send();if(status==null||status !in 200..299&&status!=404)keep()}
+/** The host's own item behind [n]; null once its host no longer lists it. */
+private fun served(app:TvApp,n:Notice)=app.hostNotices.items.firstOrNull{it.hostId==n.hostId&&it.id==n.hostItem}
 
 /** A notification's action: an app's own tap action (or the app), or the launcher tab that answers a host's item. */
 fun openNotice(app:TvApp,context:android.content.Context,n:Notice){
@@ -226,9 +220,7 @@ fun openNotice(app:TvApp,context:android.content.Context,n:Notice){
   NoticeAction.DOWNLOADS->app.nav.home(Tab.DOWNLOADS)
   NoticeAction.UPDATE->{app.updates?.row()?.act?.invoke();app.nav.home(Tab.DOWNLOADS)}
   // The sheet closes on the press, so the request outlives it; a refusal leaves the item open.
-  NoticeAction.TRY->{val hostId=n.hostId;val item=n.hostItem
-   if(hostId!=null&&item!=null)kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch{
-    app.model.feature(hostId,"POST","/mygs/v1/notifications/${android.net.Uri.encode(item)}/try")}}
+  NoticeAction.TRY->served(app,n)?.let(app.hostNotices::tryNext)
   null->{}
  }
 }

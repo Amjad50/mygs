@@ -42,6 +42,7 @@ internal fun shortcuts(home:Boolean,rtl:Boolean=false,controller:Boolean=true):L
   add(press("Toggle Shortcuts",REMOTE_MENU))
   add(hold("Open Shortcuts",SELECT))
   add(press("Open Settings",START))
+  if(home)add(hold("Open Android settings",REMOTE_MENU))
   add(press("Search outside Games",X))
   add(press("Toggle Notifications",SELECT))
  }))
@@ -101,6 +102,10 @@ internal fun ShortcutsOverlay(app:TvApp){
    withTimeoutOrNull(COPY_WAIT_MS){copied.await()}
   }
   visible=true
+ }
+ DisposableEffect(Unit){
+  app.nav.shortcuts.covers={visible&&bitmap!=null}
+  onDispose{app.nav.shortcuts.covers={false}}
  }
  val title=tr("Shortcuts")
  Box(Modifier.fillMaxSize().pointerInput(Unit){detectTapGestures{}}){

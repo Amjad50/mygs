@@ -151,7 +151,27 @@ pub(crate) fn automatic(record: &JobRecord) -> bool {
     record.payload["automatic"] == true
 }
 
+/// The payload flag of a job the owner sits and waits for, such as a store's support while
+/// signing in. It runs also while a game does, and a retry never waits long.
+pub(crate) const WAITED: &str = "signIn";
+
+/// The payload field with the store component a job fetches (`store_content`). Such a job is
+/// small and runs beside the download slots.
+pub(crate) const COMPONENT: &str = "component";
+/// The longest wait, in seconds, before a job the owner waits for is tried again.
+const WAITED_RETRY: u64 = 15;
+
+/// How long after the last question about it a job counts as watched.
+const WATCHED: Duration = Duration::from_secs(5);
+
+pub(crate) fn waited(record: &JobRecord) -> bool {
+    record.payload[WAITED] == true
+}
+
 fn counts_as_download(record: &JobRecord) -> bool {
+    if record.payload[COMPONENT].is_object() {
+        return false;
+    }
     match record.kind {
         JobKind::Extension => record
             .extension
@@ -274,6 +294,11 @@ fn change_record(record: &mut JobRecord, now: u64, change: impl FnOnce(&mut JobR
     }
 }
 
+/// The store component the job fetches: a store can have several, each its own job.
+pub(crate) fn component_name(record: &JobRecord) -> Option<&str> {
+    record.payload[COMPONENT]["name"].as_str()
+}
+
 type JobKey<'a> = (&'a str, JobKind, Option<&'a str>, Option<&'a str>);
 
 fn job_key(record: &JobRecord) -> Option<JobKey<'_>> {
@@ -285,7 +310,7 @@ fn job_key(record: &JobRecord) -> Option<JobKey<'_>> {
     } else {
         (
             Some(record.game_id.as_deref().or(record.title.as_deref())?),
-            None,
+            component_name(record),
         )
     };
     Some((&record.store, record.kind, game, item))
@@ -434,7 +459,7 @@ impl State {
                         !extension_is_exclusive(job) && job.admission.pauses_while_playing
                     })
             }
-            kind => self.pause_transfers && transfer(kind),
+            kind => self.pause_transfers && transfer(kind) && !waited(record),
         }
     }
 
@@ -457,6 +482,8 @@ struct Shared {
     state: Mutex<State>,
     /// By record id; locked only for the lookup.
     files: Mutex<HashMap<String, Arc<files::RecordFile>>>,
+    /// When a waiting screen last asked about a job, by record id.
+    watched: Mutex<HashMap<String, std::time::Instant>>,
     #[cfg(test)]
     writes: std::sync::atomic::AtomicUsize,
 }
@@ -555,6 +582,7 @@ impl Registry {
                 restored,
             }),
             files: Default::default(),
+            watched: Default::default(),
             #[cfg(test)]
             writes: Default::default(),
         });
@@ -989,23 +1017,36 @@ impl Registry {
     }
 
     /// Queues again a store's jobs that failed with `code`, unless newer work for the same
-    /// game took their place. Never an uninstall: the game may have been installed again since.
+    /// game took their place: one job per game, the newest. Never an uninstall: the game may
+    /// have been installed again since.
     pub fn requeue_failed(&self, store: &str, code: &str) {
+        self.requeue_failed_if(store, |r| r.last_error_code.as_deref() == Some(code));
+    }
+
+    pub(crate) fn requeue_failed_if(&self, store: &str, back: impl Fn(&JobRecord) -> bool) {
         {
             let mut state = jobs::lock(&self.0.state);
-            let failed: Vec<JobRecord> = state
+            let mut failed: Vec<JobRecord> = state
                 .records
                 .values()
                 .filter(|r| {
                     r.store == store
                         && r.kind != JobKind::Uninstall
                         && r.phase == JobPhase::Failed
-                        && r.last_error_code.as_deref() == Some(code)
+                        && back(r)
                 })
                 .cloned()
                 .collect();
+            failed.sort_by_key(|record| std::cmp::Reverse(record.order));
             for record in failed {
-                if job_key(&record).is_some_and(|key| state.key_reserved(key)) {
+                let game_busy = record.game_id.is_some()
+                    && state.records.values().any(|other| {
+                        !other.phase.finished()
+                            && other.store == record.store
+                            && other.game_id == record.game_id
+                            && other.kind != JobKind::CloudUpload
+                    });
+                if game_busy || job_key(&record).is_some_and(|key| state.key_reserved(key)) {
                     continue;
                 }
                 if let Err(error) = self.0.update(&mut state, &record.id, |r| {
@@ -1103,6 +1144,61 @@ impl Registry {
         }
         self.0.schedule();
         Ok(())
+    }
+    /// The owner now waits for this job, which may have started in the background: it goes on
+    /// at once if it was paused or waited to try again.
+    pub fn wait_for(&self, id: &str) -> Result<()> {
+        {
+            let mut state = jobs::lock(&self.0.state);
+            let record = state.records.get(id).context("Job was not found")?;
+            if record.phase.finished() {
+                return Ok(());
+            }
+            let paused = matches!(
+                record.phase,
+                JobPhase::PausedByUser | JobPhase::PausedWhilePlaying | JobPhase::NeedsOwner { .. }
+            );
+            self.0.update(&mut state, id, |r| {
+                r.payload["automatic"] = false.into();
+                r.payload[WAITED] = true.into();
+                if paused {
+                    set_phase(r, JobPhase::Queued);
+                }
+            })?;
+            // Its run ends the wait and is queued again in its place.
+            let order = state.records[id].order;
+            if matches!(state.records[id].phase, JobPhase::WaitingRetry { .. })
+                && let Some(run) = state.runs.get_mut(id)
+            {
+                run.capacity_pause = Some(order);
+                run.stop.send_replace(true);
+            }
+        }
+        self.0.schedule();
+        Ok(())
+    }
+    /// Whoever waits for this job just asked how far it is.
+    pub(crate) fn watched(&self, id: &str) {
+        let mut watched = jobs::lock(&self.0.watched);
+        watched.retain(|_, at| at.elapsed() < WATCHED);
+        watched.insert(id.into(), std::time::Instant::now());
+    }
+    /// Somebody follows this job on a screen, which says itself how it ends.
+    pub(crate) fn is_watched(&self, id: &str) -> bool {
+        jobs::lock(&self.0.watched)
+            .get(id)
+            .is_some_and(|at| at.elapsed() < WATCHED)
+    }
+    /// Someone waits for an unfinished job: nothing else should start by itself now. One that
+    /// only waits to try again, with nobody looking at it any more, holds nothing up.
+    pub(crate) fn someone_waits(&self) -> bool {
+        jobs::lock(&self.0.state).records.values().any(|record| {
+            waited(record)
+                && (record.phase == JobPhase::Running
+                    || !record.phase.finished()
+                        && record.phase != JobPhase::PausedByUser
+                        && self.is_watched(&record.id))
+        })
     }
     /// Completes only after the worker returned. Without `keep_data` the
     /// worker is then asked to remove partial data.
@@ -2240,7 +2336,14 @@ impl Shared {
                         stalled = true;
                         let _ = self.events.send(JobEvent::Stalled(id.clone()));
                     }
-                    let wait = retry_delay(&error, attempt, self.clock.jitter());
+                    let mut wait = retry_delay(&error, attempt, self.clock.jitter());
+                    if self.record(&id).is_some_and(|r| waited(&r))
+                        && jobs::lock(&self.watched)
+                            .get(&id)
+                            .is_some_and(|at| at.elapsed() < WATCHED)
+                    {
+                        wait = wait.min(WAITED_RETRY);
+                    }
                     attempt = attempt.saturating_add(1);
                     let reason = retry_reason(&error.message, wait);
                     let waiting = self.update_with(&mut jobs::lock(&self.state), &id, false, |r| {

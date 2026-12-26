@@ -82,6 +82,18 @@ pub(super) async fn local_within_owner(
     limit: Duration,
     expected_pid: Option<u32>,
 ) -> Result<FeatureResponse> {
+    exchange(socket, request, limit, expected_pid)
+        .await
+        .map(|(response, _)| response)
+}
+
+/// The reply and the process that gave it.
+async fn exchange(
+    socket: &str,
+    request: Value,
+    limit: Duration,
+    expected_pid: Option<u32>,
+) -> Result<(FeatureResponse, Option<i32>)> {
     tokio::time::timeout(limit, async {
         let path = runtime()?.join(socket);
         check_socket(&path)?;
@@ -96,10 +108,19 @@ pub(super) async fn local_within_owner(
         let bytes = mss_transport::encode_control(&request)?;
         stream.write_all(&bytes).await?;
         stream.write_all(b"\n").await?;
-        read_local(&mut stream).await
+        let pid = stream.peer_cred()?.pid();
+        Ok((read_local(&mut stream).await?, pid))
     })
     .await
     .context("local service timed out")?
+}
+/// The process of the host that answers.
+pub(crate) async fn host_pid() -> Option<i32> {
+    let status = json!({"type": "status"});
+    let (_, pid) = exchange("control.sock", status, Duration::from_secs(3), None)
+        .await
+        .ok()?;
+    pid
 }
 pub(super) fn ensure_owned_peer(stream: &tokio::net::UnixStream, pid: u32) -> Result<()> {
     ensure!(
@@ -127,6 +148,7 @@ pub(super) async fn apply_live_settings(payload: &Value) -> Result<Value> {
             message: "Only the host's owner can change this.".into(),
             choice: None,
             take_over: None,
+            retry_after: None,
         }
         .into());
     }
@@ -136,6 +158,7 @@ pub(super) async fn apply_live_settings(payload: &Value) -> Result<Value> {
         message: "Invalid settings request.".into(),
         choice: None,
         take_over: None,
+        retry_after: None,
     })?;
     let response = local(
         "control.sock",
@@ -148,6 +171,7 @@ pub(super) async fn apply_live_settings(payload: &Value) -> Result<Value> {
         message: "Could not reach the host.".into(),
         choice: None,
         take_over: None,
+        retry_after: None,
     })?;
     decode_live_settings(response).context(TypedError {
         category: "internal".into(),
@@ -155,6 +179,7 @@ pub(super) async fn apply_live_settings(payload: &Value) -> Result<Value> {
         message: "Could not read the host's settings reply.".into(),
         choice: None,
         take_over: None,
+        retry_after: None,
     })
 }
 
@@ -226,6 +251,7 @@ pub(super) fn decode_reply(response: FeatureResponse, svg_ok: bool) -> Result<Va
                 message,
                 choice: None,
                 take_over: None,
+                retry_after: None,
             }
             .into());
         }
@@ -239,6 +265,7 @@ pub(super) fn decode_reply(response: FeatureResponse, svg_ok: bool) -> Result<Va
                 message,
                 choice: None,
                 take_over: None,
+                retry_after: None,
             }
             .into());
         }
@@ -282,7 +309,7 @@ pub(super) fn decode_reply(response: FeatureResponse, svg_ok: bool) -> Result<Va
 }
 /// A host failure with its store code: `errors.rs` of the host writes
 /// `{"ok":false,"message","error":{"category","code","message"},"choice"?}`. The desktop gets
-/// `{message, code, category, choice?}` (`error_value`); the detail never leaves the host.
+/// `{message, code, category, choice?, retry_after?}` (`error_value`); the detail never leaves the host.
 #[derive(Debug, Clone)]
 pub(crate) struct TypedError {
     pub(crate) category: String,
@@ -290,9 +317,11 @@ pub(crate) struct TypedError {
     pub(crate) message: String,
     pub(crate) choice: Option<Value>,
     pub(crate) take_over: Option<Value>,
+    /// Seconds until the store takes another try.
+    pub(crate) retry_after: Option<u64>,
 }
 impl TypedError {
-    pub(super) fn from_reply(reply: &Value) -> Option<Self> {
+    pub(crate) fn from_reply(reply: &Value) -> Option<Self> {
         let error = reply["error"].as_object()?;
         let word = |key: &str| {
             error
@@ -352,6 +381,7 @@ impl TypedError {
                 .cloned()
                 .or(question),
             take_over,
+            retry_after: error.get("retry_after").and_then(Value::as_u64),
         })
     }
     fn value(&self, message: &str) -> Value {
@@ -361,6 +391,9 @@ impl TypedError {
         }
         if let Some(take_over) = &self.take_over {
             value["takeOver"] = take_over.clone();
+        }
+        if let Some(seconds) = self.retry_after {
+            value["retry_after"] = json!(seconds);
         }
         value
     }
@@ -418,6 +451,7 @@ pub(crate) fn text_error(text: &str) -> Option<TypedError> {
             message: error.message,
             choice,
             take_over: None,
+            retry_after: None,
         });
     }
     // (sentence, category, code): the host before typed replies, the receiver's startup reply
@@ -443,10 +477,11 @@ pub(crate) fn text_error(text: &str) -> Option<TypedError> {
             message: text.into(),
             choice: None,
             take_over: None,
+            retry_after: None,
         })
 }
 
-/// The desktop's error for `error`: `{message, code, category, choice?}` when the host or
+/// The desktop's error for `error`: `{message, code, category, choice?, retry_after?}` when the host or
 /// the store typed it, otherwise the plain sentence.
 pub(crate) fn error_value(error: &anyhow::Error) -> Value {
     if let Some(failure) = error.downcast_ref::<crate::lifecycle::Failure>() {

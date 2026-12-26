@@ -24,8 +24,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -87,10 +85,11 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  private val startKeys=HeldStartKeys<()->Unit>(false)
  private val contentShown=CompletableDeferred<Unit>()
  private val servicesReady=CompletableDeferred<Unit>()
+ /** The kept hosts are read: the library can be asked for. */
+ private val hostsReady=CompletableDeferred<Unit>()
  private var matrix:StreamMatrix?=null
  private var groupAsk:GroupAskHook?=null
  private var playing=false
- private var gameModeActive=false
  private var wifiLock:StreamWifiLock?=null
  private var xboxUsb:XboxUsbDriver?=null
 
@@ -112,7 +111,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    ?:Settings.Global.getString(contentResolver,Settings.Global.DEVICE_NAME)?:android.os.Build.MODEL).let{if(it=="Phone")"TV" else it}
   val group=GroupController(NativeGroup,filesDir.absolutePath,name,"tv",mainExecutor,
    saveName={getSharedPreferences("group",MODE_PRIVATE).edit().putString("name",it).apply()})
-  val model=LibraryModel({group.current()?.hosts().orEmpty()},::withMulticast,ui.post,LibrarySnapshot(java.io.File(filesDir,"library.json")),
+  val model=LibraryModel({group.current()?.hosts().orEmpty()},multicast::during,ui.post,LibrarySnapshot(java.io.File(filesDir,"library.json")),
    deferKept=true,deferHosts=true,mergeScope=lifecycleScope,pollUi={block->
     // Cache-first rows keep their contents while the live requests are already in flight.
     lifecycleScope.launch{servicesReady.await();block()}
@@ -183,7 +182,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
     val logoGone=CompletableDeferred<Unit>()
     overlay.fadeOut(reduced){logoGone.complete(Unit)}
     logoGone.await()
-    reveal.showHome(reduced)
+    reveal.showHome(reduced,appsRow=lists!=null)
     app.homePresented=true
     StartLog.once("reveal-end")
     startKeys.release{it()}
@@ -240,7 +239,6 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  private fun startAfterFrame(){
   val model=app.model
   val start=app.launcherReveal
-  val hostsReady=CompletableDeferred<Unit>()
   lifecycleScope.launch{
    model.restoreKept()
    // Sample hosts, games and questions, only in builds with test hooks.
@@ -252,9 +250,10 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    app.snapshotReady=true
   }
   lifecycleScope.launch{
-   snapshotFlow{app.homePresented}.first{it}
    hostsReady.await()
+   // Asked during the reveal: the answers wait for servicesReady.
    if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))resumeLibrary()
+   snapshotFlow{app.homePresented}.first{it}
    start.keptRowsShown.await()
    startServices()
   }
@@ -359,12 +358,12 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   * After a game, the kept art of the screen it returns to is decoded before that screen is composed: the game's
   * background and logo, then the row of covers from its place. A cover still drawn without its picture logs an `MygsArt` late line.
   */
- private fun restoreArt(game:Game){
+ private fun restoreArt(game:Game,shown:List<Shown>){
   val post:(()->Unit)->Unit={block->runOnUiThread(block)}
   val density=androidx.compose.ui.unit.Density(this)
   app.art.preload(listOf(game),ArtKind.BACKGROUND,BACKDROP_PX,post)
   if(game.hasLogo)app.art.preload(listOf(game),ArtKind.TITLE,ArtKind.TITLE_WIDTH,post)
-  app.art.preload(shelfPage(app.model,app.nav.shelfKey,app.nav.libraryShelf.firstVisibleItemIndex),ArtKind.COVER,coverPx(density),post)
+  app.art.preload(shelfPage(shown,app.nav.shelfKey,app.nav.libraryShelf.firstVisibleItemIndex),ArtKind.COVER,coverPx(density),post)
  }
  /** The covers the Shelf shows now. */
  private fun shelfKeys()=libraryShown(app.model).map{it.title.key}
@@ -377,16 +376,15 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    cancelShortcutHold();app.nav.shortcutsOpen=false;app.nav.noticesOpen=false
    // Nothing asks during play.
    app.asks.show()
-   // Game mode is always on.
-   gameModeActive=true
-   groupBackground()
+   multicast.groupBackground()
    app.model.pause();app.art.pause((phase as? Phase.Starting)?.let{p->p.title.copies.firstOrNull{it.hasLogo}?:p.game});app.ui.sounds.release()
-   Runtime.getRuntime().gc()
    // Ask the TV for its game mode: picture processing (motion smoothing, noise reduction) adds many frames of delay.
    if(android.os.Build.VERSION.SDK_INT>=30)window.setPreferMinimalPostProcessing(true)
    wifiLock=StreamWifiLock(this)
    GameMode.enter(this)
    audioFocus()
+   // Last, so the stream holds everything above before it: what the launcher just let go makes room for the decoder's buffers.
+   Runtime.getRuntime().gc()
   } else if(!nowPlaying&&playing){
    playing=false
    app.playSettings=app.ui.settings
@@ -395,22 +393,20 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    abandonAudioFocus()
    window.colorMode=ActivityInfo.COLOR_MODE_DEFAULT
    app.ui.sounds.open();app.model.resume();app.asks.show()
-   if(gameModeActive){
-    gameModeActive=false
-    GameMode.leave(this)
-    if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))groupForeground()
-   }
+   GameMode.leave(this)
+   if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))multicast.groupForeground()
    if(phase is Phase.Ended){
     val titles=app.model.titles
     lifecycleScope.launch(Dispatchers.IO){
      val entries=homeEntries(titles,phase.game,System.currentTimeMillis()/1000)
      HomeChannel.refresh(this@TvActivity,entries,entries.firstOrNull{it.link==LaunchLink.of(phase.game)})
     }
-    app.nav.landAfterGame(phase.title.key,shelfKeys())
+    val shown=app.libraryShelf?.tiles?.takeIf{app.shelfReady()}?:libraryShown(app.model)
+    app.nav.landAfterGame(phase.title.key,shown.map{it.title.key})
     // The host asks which tool to use instead: its question opens over the game.
     if(phase.code=="runtime-required")app.asks.askAbout(phase.game.hostId,phase.game.id)
     // After the landing: the Shelf's covers are decoded from the selected game's place.
-    restoreArt(phase.game)
+    restoreArt(phase.game,shown)
    }
   }
   if(phase is Phase.Playing)window.colorMode=if(app.player.facts?.hdr==true)ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
@@ -444,7 +440,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onStart(){
   super.onStart()
   if(servicesStarted)startVisibleServices()
-  else if(app.homePresented&&app.snapshotReady)resumeLibrary()
+  else if(hostsReady.isCompleted)resumeLibrary()
  }
  private fun resumeLibrary(){
   if(!playing){
@@ -457,8 +453,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   matrix?.register()
   // Test hook: join a group by address, for an emulator the LAN search cannot see.
   if(BuildConfig.TEST_HOOKS)groupAsk=GroupAskHook(this,app.group,"app.mygs.receiver.GROUP_ASK").also{it.register()}
-  if(!gameModeActive)groupForeground()
-  if(!playing){app.ui.sounds.open();if(app.snapshotReady)resumeLibrary()}
+  if(!playing){multicast.groupForeground();app.ui.sounds.open();if(app.snapshotReady)resumeLibrary()}
   network=NetworkWatch(this){app.model.networkChanged()}
  }
  override fun onResume(){super.onResume();app.updates?.resume()}
@@ -468,7 +463,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   network?.close();network=null
   if(servicesStarted)matrix?.unregister()
   groupAsk?.unregister();groupAsk=null
-  groupBackground()
+  multicast.groupBackground()
   // Home or another app: leave the stream (the host keeps the game for its grace period).
   // onPhase runs from composition, which is paused while stopped: free the Wi-Fi lock and game mode now.
   app.existingPlayer()?.takeIf{it.active}?.leave()
@@ -495,7 +490,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onDestroy(){typingPress.shutdown();xboxUsb?.stop();app.updates?.close();inputManager?.unregisterInputDeviceListener(this);wifiLock?.close();wifiLock=null;app.existingPlayer()?.close();app.model.close();app.existingArt()?.close();super.onDestroy()}
  override fun onTrimMemory(level:Int){super.onTrimMemory(level);app.existingArt()?.onTrimMemory(level)}
 
- private val shortcutKeys=ShortcutKeys()
+ private val shortcutKeys=ShortcutKeys(menuHolds=HOME_APP)
  private val shortcutHandler by lazy{Handler(mainLooper)}
  private val shortcutSelectHolds=Any()
  private fun cancelShortcutHold(){
@@ -507,6 +502,12 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   app.ui.keysLost()
   app.ui.cue(Cue.CONFIRM)
   app.nav.shortcutsOpen=true
+ }
+
+ /** The remote's own Settings key goes to the TV's maker, never to an app: a held Menu does its job from here. */
+ private fun openAndroidSettings(){
+  cancelShortcutHold()
+  app.ui.cue(if(runCatching{startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS))}.isSuccess)Cue.CONFIRM else Cue.ERROR)
  }
 
  private val questionHold=Runnable{if(app.nav.questionBack.held(questionReachable())){app.ui.cue(Cue.CONFIRM);app.nav.noticesOpen=true}}
@@ -562,6 +563,12 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
     },shortcutSelectHolds,started+SELECT_HOLD_MS)
     return true
    }
+   ShortcutAction.ARM_MENU->{
+    val started=e.downTime
+    shortcutHandler.postAtTime({if(shortcutKeys.menuHeld(started,!app.player.active)==ShortcutAction.ANDROID)openAndroidSettings()},shortcutSelectHolds,started+SELECT_HOLD_MS)
+    return true
+   }
+   ShortcutAction.ANDROID->{openAndroidSettings();return true}
    ShortcutAction.OPEN->{openShortcuts();return true}
    ShortcutAction.CLOSE->{app.ui.cue(Cue.BACK);app.nav.shortcutsOpen=false;return true}
    ShortcutAction.CONSUME->return true
@@ -606,11 +613,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(app.nav.top is Route.PadTest&&app.padMonitor.motion(e))return true
   // Outside a stream the triggers reach the screens as LT and RT keys. They are read during the
   // stream too, so a trigger still held when the overlay opens or the stream ends is not a new press.
-  val keys=if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.action==MotionEvent.ACTION_MOVE){
-   // The pad's own trigger axes (a DualSense on the generic layout has them on RX and RY), or the usual ones.
-   val own=app.player.input.menuTriggers(e)
-   triggers.motion(e.deviceId,maxOf(own?.get(0)?:0f,e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE)),maxOf(own?.get(1)?:0f,e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS)))
-  }else emptyList()
+  val keys=triggers.motion(e,app.player.input::menuTriggers)
   if(app.nav.shortcutsOpen)return super.dispatchGenericMotionEvent(e)
   if(app.player.motion(e))return true
   for((code,down) in keys){
@@ -637,22 +640,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onInputDeviceChanged(id:Int){}
  override fun onInputDeviceRemoved(id:Int){shortcutKeys.cancelSelect(id);app.player.deviceRemoved(id)}
 
- /** The group listens and announces while this TV is in front and plays nothing, under a multicast lock. */
- private var groupLock:android.net.wifi.WifiManager.MulticastLock?=null
- private fun groupForeground(){
-  if(groupLock==null)groupLock=runCatching{applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-   ?.createMulticastLock("mygs-tv-group")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  app.group.onForeground()
- }
- private fun groupBackground(){
-  app.group.onBackground()
-  runCatching{groupLock?.takeIf{it.isHeld}?.release()};groupLock=null
- }
- private fun withMulticast(block:()->Unit){
-  val wifi=applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-  val lock=runCatching{wifi?.createMulticastLock("mygs-tv")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  try{block()}finally{runCatching{if(lock?.isHeld==true)lock.release()}}
- }
+ private val multicast=MulticastLocks(this,"mygs-tv"){app.group}
 }
 
 private inline fun <T> startTrace(stage:String,block:()->T):T{
@@ -661,4 +649,4 @@ private inline fun <T> startTrace(stage:String,block:()->T):T{
 }
 
 /** The Home button closes Shortcuts, Search, Notifications and the current item menu. */
-internal fun closeOverlays(nav:TvNav){nav.shortcutsOpen=false;nav.searchOpen=false;nav.noticesOpen=false;if(nav.layer!=null)nav.onBack?.invoke()}
+internal fun closeOverlays(nav:TvNav){nav.shortcutsOpen=false;nav.searchOpen=false;nav.noticesOpen=false;if(nav.layer!=null)nav.layers.back()}

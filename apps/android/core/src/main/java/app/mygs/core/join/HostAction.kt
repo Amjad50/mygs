@@ -24,7 +24,7 @@ fun hostAction(host:PairedHost,action:JSONObject,timeoutMs:Long=15_000,done:(JSO
    when(reply.optString("mygs_action")){type->finish(reply);"connection_error","session_ended"->finish(null)}
   }
   override fun onFeedback(generation:Long,json:String){}
-  override fun onError(generation:Long,message:String)=finish(null)
+  override fun onError(generation:Long,message:String,reason:String?)=finish(null)
  }
  session=runCatching{MygsReceiverSession(host.address,host.certificate,listener)}.getOrElse{return finish(null)}
  if(over.get())runCatching{session.close()}

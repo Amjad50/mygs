@@ -30,6 +30,7 @@ use mygs_store_contract::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Route ids, the same as in the shared route evidence. The host's launch check still names
@@ -181,6 +182,12 @@ enum Pending {
 }
 
 pub struct SteamStore {
+    /// The yes to the notice, given before the helper was there: it goes to the helper before
+    /// the first attempt. Lost with this sign-in, whose notice then shows again.
+    accepted: AtomicBool,
+    /// Raised by each Start, Cancel, sign-out and choice of a method: an attempt that was still starting
+    /// then belongs to a sign-in the person has left.
+    turn: AtomicU64,
     service: SteamService,
     runtime: tokio::runtime::Handle,
     pub(super) facts: HostFacts,
@@ -245,6 +252,7 @@ fn helper_code(code: &str) -> Option<&'static str> {
         "credential_store_unavailable" => codes::KEYRING_LOCKED,
         "rate_limited" => codes::RATE_LIMITED,
         "state_busy" | "signin_in_progress" => codes::BUSY,
+        "signin_rejected" => codes::SIGNIN_REJECTED,
         _ => return None,
     })
 }
@@ -384,7 +392,9 @@ pub fn store_error(error: &anyhow::Error) -> StoreError {
         .unwrap_or(codes::fallback(job.category));
     let category = match code {
         codes::BUSY if job.category == ErrorCategory::Internal => ErrorCategory::Conflict,
-        codes::SIGNIN_REQUIRED | codes::KEYRING_LOCKED => ErrorCategory::Account,
+        codes::SIGNIN_REQUIRED | codes::SIGNIN_REJECTED | codes::KEYRING_LOCKED => {
+            ErrorCategory::Account
+        }
         _ => job.category,
     };
     StoreError {
@@ -658,6 +668,15 @@ fn method_step() -> SignInStep {
     }
 }
 
+/// Where a failed attempt leaves the sign-in: the password form takes another try.
+fn after_failure(qr: bool) -> Pending {
+    if qr {
+        Pending::Choose
+    } else {
+        Pending::Password
+    }
+}
+
 /// The helper's answers that reject the owner's credentials or Steam Guard code
 /// (`process::safe_error`). Other sign-in failures keep their category.
 const REJECTIONS: [&str; 2] = [
@@ -758,6 +777,8 @@ impl SteamStore {
             runtime,
             facts,
             pending: Mutex::default(),
+            accepted: Default::default(),
+            turn: Default::default(),
         }
     }
 
@@ -978,9 +999,9 @@ impl SteamStore {
         let metadata = crate::credentials::read_metadata(self.root())
             .ok()
             .flatten();
+        let available = self.service.helper_available();
         // Signed out, the answer comes from local files; the helper is not started.
         if metadata.is_none() {
-            let available = self.service.helper_available();
             return Ok(Account {
                 state: if available {
                     AccountState::SignedOut
@@ -989,8 +1010,7 @@ impl SteamStore {
                 },
                 name: None,
                 avatar: None,
-                message: (!available)
-                    .then(|| "Steam support unavailable. Reinstall MyGS.".to_owned()),
+                message: (!available).then(|| format!("{}.", crate::process::MISSING_HELPER)),
                 synced_at: self.synced_at(),
                 waiting: false,
             });
@@ -999,6 +1019,17 @@ impl SteamStore {
         let kept = metadata.as_ref().and_then(|m| {
             crate::avatar::kept(self.root(), &mygs_library::log::account(&m.steam_id))
         });
+        // Signed in, and the helper is still on its way: nothing to ask yet.
+        if !available {
+            return Ok(Account {
+                state: AccountState::Offline,
+                name: metadata.map(|m| m.account_name),
+                avatar: kept,
+                message: None,
+                synced_at: self.synced_at(),
+                waiting: false,
+            });
+        }
         let status = match self.block(self.service.account_status()) {
             Ok(status) => status,
             Err(cause) => {
@@ -1086,18 +1117,34 @@ impl SteamStore {
                 })
             }
             "failed" => {
-                *pending = Pending::Choose;
-                Err(error(
-                    ErrorCategory::Account,
-                    codes::SIGNIN_REJECTED,
-                    view["error"]
-                        .as_str()
-                        .filter(|m| m.len() <= 256)
-                        .unwrap_or("Steam sign-in failed. Check your account and try again"),
-                ))
+                *pending = after_failure(qr);
+                let code = view["error_code"].as_str().and_then(helper_code);
+                // What is not the account's fault says so, and the form can be sent again.
+                let code = code.filter(|code| {
+                    [
+                        codes::CONNECTION_REQUIRED,
+                        codes::RATE_LIMITED,
+                        codes::KEYRING_LOCKED,
+                    ]
+                    .contains(code)
+                });
+                let code = code.unwrap_or(codes::SIGNIN_REJECTED);
+                Err(StoreError {
+                    retry_after: view["retry_after"]
+                        .as_u64()
+                        .and_then(|seconds| u32::try_from(seconds).ok()),
+                    ..error(
+                        codes::category(code).unwrap_or(ErrorCategory::Account),
+                        code,
+                        view["error"]
+                            .as_str()
+                            .filter(|m| m.len() <= 256)
+                            .unwrap_or("Steam sign-in failed. Check your account and try again"),
+                    )
+                })
             }
             "expired" => {
-                *pending = Pending::Choose;
+                *pending = after_failure(qr);
                 Err(error(
                     ErrorCategory::Account,
                     codes::SIGNIN_EXPIRED,
@@ -1180,13 +1227,38 @@ impl SteamStore {
         }
     }
 
-    fn start_attempt(&self, payload: Value, qr: bool) -> StoreResult<SignInStep> {
+    fn next_turn(&self) -> u64 {
+        self.turn.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// `turn`: the sign-in's when the step came in.
+    fn start_attempt(&self, payload: Value, qr: bool, turn: u64) -> StoreResult<SignInStep> {
+        let left = || self.turn.load(Ordering::SeqCst) != turn;
+        // Until the attempt runs, the same step can be sent again.
+        *lock(&self.pending) = after_failure(qr);
+        if !self.service.helper_available() {
+            return Err(mygs_store_contract::content::support_required());
+        }
+        if self.accepted.load(Ordering::SeqCst) {
+            self.request(
+                "consent.accept",
+                json!({"version": crate::consent::POLICY_VERSION}),
+            )?;
+            self.accepted.store(false, Ordering::SeqCst);
+        }
+        // Handing the yes over starts the helper. A name and password go no further once the
+        // person has left.
+        if left() {
+            return Err(out_of_order());
+        }
         let view = self
             .request("login.start", payload)
-            .map_err(sign_in_error)
-            .inspect_err(|_| {
-                *lock(&self.pending) = Pending::Choose;
-            })?;
+            .map_err(sign_in_error)?;
+        // Left while Steam was asked: the attempt must not go on by itself.
+        if left() {
+            let _ = self.request("login.cancel", json!({"id": view["id"]}));
+            return Err(out_of_order());
+        }
         self.attempt_step(&view, qr, false)
     }
 
@@ -1571,19 +1643,45 @@ impl Store for SteamStore {
     }
 
     fn sign_in_step(&self, input: SignInInput) -> StoreResult<SignInStep> {
+        let turn = if matches!(
+            input,
+            SignInInput::Start | SignInInput::Cancel | SignInInput::Choose { .. }
+        ) {
+            self.next_turn()
+        } else {
+            self.turn.load(Ordering::SeqCst)
+        };
         let pending = lock(&self.pending).clone();
         match (input, pending) {
             (SignInInput::Start, _) => {
                 self.drop_attempt();
-                let consent = self.request("consent.status", json!({}))?;
-                if consent["acknowledged"] == true {
+                self.accepted.store(false, Ordering::SeqCst);
+                let (acknowledged, notice, resume);
+                if self.service.helper_available() {
+                    let consent = self.request("consent.status", json!({}))?;
+                    acknowledged = consent["acknowledged"] == true;
+                    notice = consent["notice"].as_str().unwrap_or_default().to_owned();
+                    resume = !acknowledged && self.resumes_after_notice();
+                } else {
+                    let session = crate::credentials::read_metadata(self.root())
+                        .ok()
+                        .flatten();
+                    let account = session.as_ref().map(|session| session.steam_id.as_str());
+                    acknowledged = crate::consent::acknowledged(self.root(), account);
+                    // No later step would hand this yes over: the saved session just goes on.
+                    if session.is_some() && !acknowledged {
+                        return Err(mygs_store_contract::content::support_required());
+                    }
+                    notice = crate::consent::NOTICE.to_owned();
+                    resume = false;
+                }
+                if acknowledged {
                     *lock(&self.pending) = Pending::Choose;
                     Ok(method_step())
                 } else {
-                    let resume = self.resumes_after_notice();
                     *lock(&self.pending) = Pending::Notice { resume };
                     Ok(SignInStep::Notice {
-                        text: consent["notice"].as_str().unwrap_or_default().into(),
+                        text: notice,
                         version: crate::consent::POLICY_VERSION.into(),
                         link: Some(mygs_store_contract::Link {
                             label: "Steam Subscriber Agreement".into(),
@@ -1606,7 +1704,11 @@ impl Store for SteamStore {
                         "The Steam account notice changed. Review it again",
                     ));
                 }
-                self.request("consent.accept", json!({"version": version}))?;
+                if self.service.helper_available() {
+                    self.request("consent.accept", json!({"version": version}))?;
+                } else {
+                    self.accepted.store(true, Ordering::SeqCst);
+                }
                 if resume {
                     *lock(&self.pending) = Pending::None;
                     return Ok(SignInStep::Done {
@@ -1627,7 +1729,7 @@ impl Store for SteamStore {
                         *lock(&self.pending) = Pending::Password;
                         Ok(SignInStep::Password { username: None })
                     }
-                    SignInMethod::Qr => self.start_attempt(json!({"method": "qr"}), true),
+                    SignInMethod::Qr => self.start_attempt(json!({"method": "qr"}), true, turn),
                     SignInMethod::WebPage
                     | SignInMethod::Browser
                     | SignInMethod::BrowserCapture => {
@@ -1645,6 +1747,7 @@ impl Store for SteamStore {
                     json!({"method": "password", "username": username,
                         "password": password.expose()}),
                     false,
+                    turn,
                 ),
             (
                 SignInInput::Code { code },
@@ -1670,6 +1773,7 @@ impl Store for SteamStore {
     }
 
     fn sign_out(&self) -> StoreResult<()> {
+        self.next_turn();
         self.drop_attempt();
         self.request("logout", json!({}))?;
         // Signing out stops what the sign-in started.

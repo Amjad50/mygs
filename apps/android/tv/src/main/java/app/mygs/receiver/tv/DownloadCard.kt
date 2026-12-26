@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.mygs.core.art.ArtKind
 import app.mygs.core.library.*
+import app.mygs.ui.EmulatorMark
 import app.mygs.ui.SourceMark
 import app.mygs.ui.rememberArt
 import app.mygs.ui.rememberBadge
@@ -158,7 +159,7 @@ private fun JobCover(app: TvApp, job: GameJob, game: Game?, modifier: Modifier) 
             tool != null -> ToolCover(tool, Modifier.fillMaxSize())
             job.kind == "tool_install" -> Image(painterResource(R.drawable.ic_wrench), null, Modifier.size(24.dp),
                 colorFilter = ColorFilter.tint(Tv.Muted))
-            job.kind == "extension-install" -> EmulatorLogo(installedExtension(job), 32.dp)
+            job.kind == "extension-install" -> EmulatorMark(installedExtension(job), 32.dp)
             else -> GlyphIcon(Glyph.DOWNLOAD, 28.dp, Tv.Muted)
         }
     }

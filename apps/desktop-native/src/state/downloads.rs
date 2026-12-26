@@ -255,15 +255,14 @@ pub fn size_text(p: &Progress) -> String {
     let Some(done) = p.done else {
         return String::new();
     };
+    // The number and its unit keep their order in an Arabic line.
+    let size = |bytes| crate::i18n::isolated(crate::i18n::current(), format_bytes(bytes));
     match p.total {
         Some(total) if total > 0.0 => tr_with(
             "{done} of {total}",
-            &[
-                ("done", &format_bytes(done)),
-                ("total", &format_bytes(total)),
-            ],
+            &[("done", &size(done)), ("total", &size(total))],
         ),
-        _ => format_bytes(done),
+        _ => size(done),
     }
 }
 
@@ -399,7 +398,7 @@ pub fn without_removed(jobs: &[Job]) -> Vec<Job> {
         .collect()
 }
 
-fn wait(seconds: f64) -> String {
+pub fn wait(seconds: f64) -> String {
     if seconds < 60.0 {
         return tr_with("{n} s", &[("n", &seconds.ceil())]);
     }
@@ -562,7 +561,17 @@ pub struct Actions {
     pub clear: bool,
 }
 
+/// The kind of a job that was only asked for: the host has none to act on yet.
+pub const ASKED: &str = "asked";
+
 pub fn job_actions(job: &Job) -> Actions {
+    if job.kind == ASKED {
+        return Actions {
+            toggle: None,
+            cancel: false,
+            clear: false,
+        };
+    }
     let a = |toggle: Option<&'static str>, cancel, clear| Actions {
         toggle: toggle.filter(|action| job.allows(action)),
         cancel,

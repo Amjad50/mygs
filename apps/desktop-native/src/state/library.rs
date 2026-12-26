@@ -23,6 +23,9 @@ pub enum EmptyAction {
     ShowVisible,
     ClearFilters,
     BrowseLibrary,
+    SignIn,
+    /// The first sync of a store failed: once more.
+    Sync,
     PairDevice,
 }
 
@@ -75,6 +78,8 @@ pub struct Library {
     pub host_down: bool,
     /// The first read has not ended yet: the shelf shows placeholders.
     pub loading: bool,
+    /// This host's MyGS is being started: its games are not read yet.
+    pub starting: bool,
     /// The app could not start: nothing was read, and nothing will come by itself.
     pub start_failed: bool,
     /// A host answered: the kept lists are not drawn any more.
@@ -385,6 +390,7 @@ impl Library {
             refresh_failed: _,
             host_down: _,
             loading: _,
+            starting: _,
             start_failed: _,
             answered: _,
             kept: _,
@@ -596,7 +602,8 @@ impl Library {
             && f.host == "all"
     }
 
-    pub fn empty_state(&self, favorites: bool) -> EmptyState {
+    /// `sign_in`: a store is left to sign in to.
+    pub fn empty_state(&self, favorites: bool, sign_in: bool) -> EmptyState {
         let (icon, line, action, on) = if self.start_failed {
             (
                 "circle-alert",
@@ -618,12 +625,27 @@ impl Library {
                 tr("Clear filters"),
                 EmptyAction::ClearFilters,
             )
+        } else if self.host_down && self.connected.is_empty() {
+            // No store can be signed in to without this host's MyGS.
+            (
+                "circle-alert",
+                tr("No device online"),
+                "common.retry",
+                EmptyAction::StartAgain,
+            )
         } else if favorites {
             (
                 "heart",
                 tr("No favorites yet"),
                 tr("Browse library"),
                 EmptyAction::BrowseLibrary,
+            )
+        } else if sign_in {
+            (
+                "library",
+                tr("No games yet"),
+                tr("Sign in"),
+                EmptyAction::SignIn,
             )
         } else {
             (

@@ -439,6 +439,7 @@ fn changed(app: &mut App) {
     app.downloads_active = app.downloads.active();
     let jobs = app.downloads.jobs();
     let downloading = downloads::downloading_games(&jobs, &app.library.games, &store_id(app));
+    app.game.listed_jobs(&downloading);
     app.library.downloading.set(downloading);
     recomp_changes::close_answered(app);
     settle(app);

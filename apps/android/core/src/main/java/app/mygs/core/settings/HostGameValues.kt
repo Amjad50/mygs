@@ -10,6 +10,7 @@ import app.mygs.core.stream.FOLLOW_GAME
 import app.mygs.core.stream.parseResolution
 import app.mygs.receiver.FeatureResponse
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
@@ -46,13 +47,13 @@ class HostGameValues(
  private fun note(copy:Game,owed:Map<String,Any?>)=games.note(owedName(copy),if(owed.isEmpty())"" else JSONObject().apply{owed.forEach{(k,v)->put(k,v?:JSONObject.NULL)}}.toString())
  private fun owedName(copy:Game)="host_values_owed#${copy.hostId}#${copy.id}"
  private fun owe(copy:Game,changed:Map<String,Any?>)=games.together{note(copy,owed(copy)+changed)}
- private val turns=java.util.concurrent.ConcurrentHashMap<String,Any>()
+ private val turns=ConcurrentHashMap<String,Any>()
  /** One exchange of a copy's values at a time, so what is sent last is the newest and an answer is never older than what was sent. */
  private fun <T> turn(copy:Game,body:()->T):T=synchronized(turns.getOrPut(padKey(copy)){Any()},body)
  /** Each copy's changes made here, how many of them the last send knew, and the copies with a send on its way. */
- private val changes=java.util.concurrent.ConcurrentHashMap<String,Int>()
- private val tried=java.util.concurrent.ConcurrentHashMap<String,Int>()
- private val sending=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+ private val changes=ConcurrentHashMap<String,Int>()
+ private val tried=ConcurrentHashMap<String,Int>()
+ private val sending=ConcurrentHashMap.newKeySet<String>()
  /**
   * Sends what [copy] is owed soon. One send per copy at a time takes the later changes along, so a host that does not
   * answer holds one worker, not all of them; after a failure they wait for the next change or refresh.
@@ -90,13 +91,15 @@ class HostGameValues(
  private fun path(copy:Game)="/mygs/v1/games/${copy.id}/device-values"
  private fun mark(copy:Game)="host_values_migrated#${copy.hostId}#${copy.id}"
  private fun log(what:String,copy:Game)=runCatching{android.util.Log.w("MygsGameValues","$what host=${copy.hostId.take(8)} game=${copy.id.take(8)}")}
- private fun values(r:FeatureResponse?)=r?.takeIf{it.status==200}?.let{runCatching{JSONObject(String(it.body,Charsets.UTF_8)).getJSONObject("values")}.getOrNull()}
+ private fun values(r:FeatureResponse?)=r?.takeIf{it.status==200}?.json()?.optJSONObject("values")
+ /** One request to [copy]'s host, blocking; null when it did not answer. */
+ private fun ask(copy:Game,method:String,path:String,body:JSONObject?=null)=runCatching{call(copy.hostId,method,path,body)}.getOrNull()
 
  /** Sends [prefs] (pref key to value; null is back to the general setting) to [copy]'s host in one write. */
  private fun put(copy:Game,prefs:Map<String,Any?>):FeatureResponse? {
   val body=JSONObject()
   prefs.forEach{(k,v)->REGISTRY[k]?.let{body.put(it,toRegistry(k,v,displayRate())?:JSONObject.NULL)}}
-  val r=runCatching{call(copy.hostId,"PUT",path(copy),JSONObject().put("values",body))}.getOrNull()
+  val r=ask(copy,"PUT",path(copy),JSONObject().put("values",body))
   if(values(r)==null)log("write failed status=${r?.status}",copy)
   return r
  }
@@ -118,7 +121,7 @@ class HostGameValues(
  /** Sends what is owed and reads the host's values into the cache; [local]: what a copy not migrated yet was owed by it. */
  private fun exchange(title:Title,copy:Game,local:Map<String,Any?>):Boolean {
   if(!send(copy))return false
-  val host=values(runCatching{call(copy.hostId,"GET",path(copy),null)}.getOrNull())?:return false.also{log("read failed",copy)}
+  val host=values(ask(copy,"GET",path(copy)))?:return false.also{log("read failed",copy)}
   if(local.isNotEmpty()){
    // What the host refused, or was changed since, is still owed and not there yet.
    val left=owed(copy).keys
@@ -141,128 +144,77 @@ class HostGameValues(
  /** [refreshNow] off the UI thread (a game page opened); [version] rises once it filled the cache. */
  fun refreshLater(title:Title,copy:Game)=run{readControllerType(copy);readLayouts(copy);refreshNow(title,copy)}
 
- /** Each copy's Virtual controller as its host keeps it for every device (`/mygs/v1/games/<id>/game-values`); absent until read. */
- private val pads=mutableStateMapOf<String,String>()
  private fun padKey(copy:Game)="${copy.hostId}#${copy.id}"
+ /** Each copy's Virtual controller as its host keeps it for every device (`/mygs/v1/games/<id>/game-values`). */
+ private val pads=HostPick<String>(run,post)
  private fun padPath(copy:Game)="/mygs/v1/games/${copy.id}/game-values"
  private fun padOf(r:FeatureResponse?)=values(r)?.optString(VIRTUAL_PAD)?.takeIf{it in PAD_VALUES}
  /** What Automatic picks for each copy when the game's list decides, as its host says. */
  private val automatic=mutableStateMapOf<String,String>()
- private fun automaticOf(r:FeatureResponse?)=r?.takeIf{it.status==200}?.let{runCatching{JSONObject(String(it.body,Charsets.UTF_8)).optString("automatic_pad")}.getOrNull()}?.takeIf{it in PAD_VALUES&&it!="auto"}
+ private fun automaticOf(r:FeatureResponse?)=r?.json()?.optString("automatic_pad")?.takeIf{it in PAD_VALUES&&it!="auto"}
  /** The kind Automatic picks for [copy] when its list decides, else null (Automatic follows the pad held). */
  fun automaticType(copy:Game):String? =automatic[padKey(copy)]
  /** [copy]'s Virtual controller, or null until its host answered ([readControllerType]). */
  fun controllerType(copy:Game):String? =pads[padKey(copy)]
  /** [copy]'s Virtual controller is set for it on its host (anything but Automatic). */
  fun controllerTypeChanged(copy:Game)=controllerType(copy).let{it!=null&&it!="auto"}
- /** What each copy's host last said of its Virtual controller: what a refused pick goes back to. UI thread. */
- private val confirmedPads=HashMap<String,String>()
- /** Each copy's picks made and sent: a read behind one that still waits shows nothing. */
- private val padPicks=java.util.concurrent.ConcurrentHashMap<String,Int>()
- private val padsSent=java.util.concurrent.ConcurrentHashMap<String,Int>()
- private val padLocks=java.util.concurrent.ConcurrentHashMap<String,Any>()
- /** Reads [copy]'s Virtual controller from its host, blocking. A host that does not answer leaves it unknown; a pick made since stays. */
+ /** Reads [copy]'s Virtual controller from its host, blocking. */
  fun readControllerType(copy:Game){
   val k=padKey(copy)
-  synchronized(padLocks.getOrPut(k){Any()}){
-   val seen=padPicks[k];val settled=seen==padsSent[k]
-   val r=runCatching{call(copy.hostId,"GET",padPath(copy),null)}.getOrNull()
-   val v=padOf(r);val a=automaticOf(r)
-   if(v!=null)post{
-    confirmedPads[k]=v
-    if(settled&&padPicks[k]==seen)pads[k]=v
-    if(a!=null)automatic[k]=a else automatic.remove(k)
-   }
+  pads.read(k){
+   val r=ask(copy,"GET",padPath(copy))
+   padOf(r)?.also{val a=automaticOf(r);post{if(a!=null)automatic[k]=a else automatic.remove(k)}}
   }
  }
- /** Shows [value] at once and sends it to [copy]'s host, which switches a running game's controllers live; a refusal puts the host's value back. Stepping on sends only the last pick. Null resets it to Automatic. */
- fun changeControllerType(copy:Game,value:String?){
-  val k=padKey(copy)
-  val mine=padPicks.merge(k,1,Int::plus)!!
-  pads[k]=value?:"auto"
-  run{synchronized(padLocks.getOrPut(k){Any()}){
-   if(padPicks[k]!=mine)return@run
-   val r=runCatching{call(copy.hostId,"PUT",padPath(copy),JSONObject().put("values",JSONObject().put(VIRTUAL_PAD,value?:JSONObject.NULL)))}.getOrNull()
-   padsSent[k]=mine
-   val now=padOf(r)
-   if(now==null)log("controller type failed status=${r?.status}",copy)
-   post{
-    if(now!=null)confirmedPads[k]=now
-    if(padPicks[k]==mine)confirmedPads[k].let{if(it==null)pads.remove(k) else pads[k]=it}
-   }
-  }}
+ /** Shows [value] at once and sends it to [copy]'s host, which switches a running game's controllers live; a refusal puts the host's value back. Null resets it to Automatic. */
+ fun changeControllerType(copy:Game,value:String?)=pads.pick(padKey(copy),value?:"auto"){
+  val r=ask(copy,"PUT",padPath(copy),JSONObject().put("values",JSONObject().put(VIRTUAL_PAD,value?:JSONObject.NULL)))
+  val now=padOf(r)
+  if(now==null)log("controller type failed status=${r?.status}",copy)
+  HostPick.Answer(now)
  }
 
- /** Each copy's controller layouts on its host: their names in order and the one every pad uses; absent until read. */
- private val layouts=mutableStateMapOf<String,GameLayouts>()
- /** What each copy's host last said, without a pick on its way: what a failed pick goes back to. Written on the UI thread. */
- private val confirmed=HashMap<String,GameLayouts>()
+ /** Each copy's controller layouts on its host: their names in order and the one every pad uses. */
+ private val layouts=HostPick<GameLayouts>(run,post)
  /** The run ([Game.lastPlayed]) each copy's last pick could not reach: its deferred note ends with that run. UI thread. */
  private val deferredRun=HashMap<String,Long>()
- /** Each copy's picks started and finished: a read waits for, and a read or answer is dropped behind, a later pick. */
- private val layoutPicks=java.util.concurrent.ConcurrentHashMap<String,Int>()
- private val layoutDone=java.util.concurrent.ConcurrentHashMap<String,Int>()
- private fun picks(k:String)=layoutPicks[k]?:0
- private val layoutLocks=java.util.concurrent.ConcurrentHashMap<String,Any>()
- /** One request per copy at a time, its result posted before the lock is let go, so results land in request order. */
- private fun <T> layoutLock(k:String,body:()->T):T =synchronized(layoutLocks.getOrPut(k){Any()},body)
  private fun layoutsPath(copy:Game)="/mygs/v1/games/${copy.id}/controller-layouts"
- private fun layoutsOf(r:FeatureResponse?)=r?.takeIf{it.status==200}?.let{runCatching{GameLayouts.parse(JSONObject(String(it.body,Charsets.UTF_8)))}.getOrNull()}
- private fun readHost(copy:Game)=layoutsOf(runCatching{call(copy.hostId,"GET",layoutsPath(copy),null)}.getOrNull())
+ private fun layoutsOf(r:FeatureResponse?)=r?.takeIf{it.status==200}?.json()?.let{runCatching{GameLayouts.parse(it)}.getOrNull()}
  /** [copy]'s layouts, or null until its host answered ([readLayouts]); a host without layouts never answers. */
  fun layouts(copy:Game):GameLayouts? =layouts[padKey(copy)]
  /** [copy] plays with a layout of its own on any pad. */
  fun layoutChanged(copy:Game)=layouts(copy)?.let{it.active!=null||it.others.isNotEmpty()}==true
- /** Reads [copy]'s layouts from its host, blocking; one waiting or started since then answers instead. */
+ /** Reads [copy]'s layouts from its host, blocking. The last pick's note stays while the host still reports that selection, and a deferred one only until the game is started again. */
  fun readLayouts(copy:Game){
   val k=padKey(copy)
-  layoutLock(k){
-   val seen=picks(k)
-   if(seen!=(layoutDone[k]?:0))return@layoutLock
-   val l=readHost(copy)
-   // Every answer is what a failed pick goes back to; only one no pick overtook is shown. The last pick's note stays
-   // while the host still reports that selection, and a deferred one only until the game is started again.
-   if(l!=null)post{
-    confirmed[k]=l
-    if(picks(k)==seen)layouts[k]=layouts[k]?.takeIf{it.active==l.active&&it.others==l.others&&(it.note!=NEXT_LAUNCH||deferredRun[k]==copy.lastPlayed)}?.let{l.copy(note=it.note)}?:l
-   }
+  layouts.read(k,{l->layouts[k]?.takeIf{it.active==l.active&&it.others==l.others&&(it.note!=NEXT_LAUNCH||deferredRun[k]==copy.lastPlayed)}?.let{l.copy(note=it.note)}?:l}){
+   layoutsOf(ask(copy,"GET",layoutsPath(copy)))
   }
  }
  /**
   * Shows [id] (null: Default) as the layout of every pad at once and sends it to [copy]'s host, which sets the game's
-  * default and clears each pad family's own choice in one write, then applies it live. Picks go to the host one at a
-  * time and only the last is sent. A refusal or no answer reads the host again and says why on the row.
+  * default and clears each pad family's own choice in one write, then applies it live. A refusal or no answer reads
+  * the host again and says why on the row.
   */
  fun changeLayout(copy:Game,id:String?){
   val k=padKey(copy);val shown=layouts[k]?:return
-  val mine=layoutPicks.merge(k,1,Int::plus)!!
-  layouts[k]=shown.copy(active=id,others=emptySet(),note=null)
-  run{
-   layoutLock(k){
-    if(picks(k)!=mine)return@layoutLock
-    val r=runCatching{call(copy.hostId,"PUT","${layoutsPath(copy)}/active",JSONObject().put("choice","default").put("layout_id",id?:JSONObject.NULL).put("only",true))}.getOrNull()
-    layoutDone.merge(k,mine,::maxOf)
-    val now=layoutsOf(r)
-    if(now!=null){
-     val note=if(liveOf(r)=="failed")NEXT_LAUNCH else null
-     post{confirmed[k]=now;if(picks(k)==mine){layouts[k]=now.copy(note=note);deferredRun[k]=copy.lastPlayed}}
-     return@layoutLock
-    }
+  layouts.pick(k,shown.copy(active=id,others=emptySet(),note=null)){
+   val r=ask(copy,"PUT","${layoutsPath(copy)}/active",JSONObject().put("choice","default").put("layout_id",id?:JSONObject.NULL).put("only",true))
+   val now=layoutsOf(r)
+   if(now!=null){
+    val note=if(r?.json()?.optString("live")=="failed")NEXT_LAUNCH else null
+    HostPick.Answer(now){deferredRun[k]=copy.lastPlayed;it.copy(note=note)}
+   }else{
     log("layout failed status=${r?.status}",copy)
     val note=refusal(r)
     // What the host keeps now: a pick it never answered may have landed, and a layout gone elsewhere is no longer listed.
-    val read=readHost(copy)
-    post{
-     if(read!=null)confirmed[k]=read
-     if(picks(k)==mine)layouts[k]=(confirmed[k]?:shown).copy(note=note)
-    }
+    HostPick.Answer(layoutsOf(ask(copy,"GET",layoutsPath(copy)))){it.copy(note=note)}
    }
   }
  }
- private fun liveOf(r:FeatureResponse?)=r?.let{runCatching{JSONObject(String(it.body,Charsets.UTF_8)).optString("live")}.getOrNull()}
  /** Why the host did not take a pick, from its typed code. */
  private fun refusal(r:FeatureResponse?):String {
-  val code=r?.let{runCatching{JSONObject(String(it.body,Charsets.UTF_8)).optJSONObject("error")?.optString("code")}.getOrNull()}
+  val code=r?.json()?.optJSONObject("error")?.optString("code")
   return when{r==null->"Host not reached";code=="device-not-allowed"->"Not allowed on this device";else->"Not changed"}
  }
 
@@ -320,6 +272,48 @@ class HostGameValues(
   /** The host's `values` as pref values. */
   fun fromHost(values:JSONObject):Map<String,Any> =REGISTRY.mapNotNull{(p,r)->fromRegistry(p,values.opt(r))?.let{p to it}}.toMap()
   private fun same(a:Any?,b:Any?)=if(a is Number&&b is Number)a.toLong()==b.toLong() else a==b
+ }
+}
+
+/**
+ * A value each game copy's host keeps for every device, by copy: read from the host and picked here. A pick shows at
+ * once; picks go to the host one at a time and only the last is sent. [work] runs a block off the UI thread, [post] on it.
+ */
+private class HostPick<T:Any>(private val work:(()->Unit)->Unit,private val post:(()->Unit)->Unit){
+ /** What the host keeps after a pick (null: it did not say), and what the row adds to the value shown then. */
+ class Answer<T>(val value:T?,val shown:(T)->T={it})
+ private val shown=mutableStateMapOf<String,T>()
+ /** What each host last said, without a pick on its way: what a refused pick goes back to. UI thread. */
+ private val confirmed=HashMap<String,T>()
+ /** Each copy's last pick made and last one sent: a read is not asked for behind one that waits, and not shown once one overtook it. */
+ private val picks=ConcurrentHashMap<String,Int>()
+ private val sent=ConcurrentHashMap<String,Int>()
+ private val locks=ConcurrentHashMap<String,Any>()
+ /** Null until the host answered. */
+ operator fun get(k:String):T? =shown[k]
+ /** Blocking. [ask] reads the host's value, null when it did not answer: what is shown stays. [keep] makes the value shown of the one read. */
+ fun read(k:String,keep:(T)->T={it},ask:()->T?){
+  // One request per copy at a time, its result posted before the lock is let go, so results land in request order.
+  synchronized(locks.getOrPut(k){Any()}){
+   val seen=picks[k]
+   if(seen!=sent[k])return
+   val v=ask()?:return
+   post{confirmed[k]=v;if(picks[k]==seen)shown[k]=keep(v)}
+  }
+ }
+ fun pick(k:String,value:T,send:()->Answer<T>){
+  val mine=picks.merge(k,1,Int::plus)!!
+  shown[k]=value
+  work{synchronized(locks.getOrPut(k){Any()}){
+   if(picks[k]==mine){
+    val answer=send()
+    sent[k]=mine
+    post{
+     answer.value?.let{confirmed[k]=it}
+     if(picks[k]==mine)confirmed[k].let{if(it==null)shown.remove(k) else shown[k]=answer.shown(it)}
+    }
+   }
+  }}
  }
 }
 

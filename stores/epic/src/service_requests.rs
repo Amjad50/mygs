@@ -243,7 +243,7 @@ impl EpicService {
                 merged.as_object_mut().unwrap().extend(fields.clone());
                 let mut config: EpicConfig =
                     serde_json::from_value(merged).context("Invalid Epic configuration")?;
-                if self.0.bundled {
+                if (self.0.bundled)().is_some() {
                     config.legendary_executable = None;
                 }
                 if let Some(path) = config

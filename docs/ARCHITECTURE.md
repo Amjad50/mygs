@@ -133,7 +133,7 @@ Shared orchestration lives in the coordinator; store sources supply capabilities
   actions and values through `extra_action`.
 - **Errors:** typed categories and stable codes from `mygs_store_contract::codes`.
 
-Signed out, a store starts nothing: `account`, `library` and `get_ready` read local state only and start no helper, core or tool, and sign-out stops what sign-in started. The host has one gate, `store_ops::may_run`, from `Store::account`: the account loop's session check and sync, and `store.sync`, run only for a store that is not signed out. `testing::signed_out_starts_nothing` checks a store with its own process probe. Extension stores are outside the gate: the adapter must run to answer `hello` and `account.get`.
+Signed out, a store starts nothing: `account`, `library` and `get_ready` read local state only and start no helper, core or tool, and sign-out stops what sign-in started. The host has one gate, `store_ops::may_run`, from `Store::account`: the account loop's session check and sync, and `store.sync`, run only for a store that is not signed out. A store that is signed in but still waits for its component is offline and syncs nothing; the component's arrival starts that sync. `testing::signed_out_starts_nothing` checks a store with its own process probe. Extension stores are outside the gate: the adapter must run to answer `hello` and `account.get`.
 
 Unsupported capabilities are declared, not faked; the UI hides what a store does not offer. Real differences stay visible in the contract (for example Steam's two launch routes, Epic's Legendary-only transfer), rather than being forced into one shape.
 
@@ -142,15 +142,46 @@ typed errors and contract suite live in `stores/contract/`. The host registers
 the built-in stores `SteamStore`, `EpicStore`, `GogStore` and `AmazonStore` in
 `host/src/host_daemon/store_registry.rs`.
 GOG and Amazon keep their games' library source as their id (`gog`, `amazon`), so the ids of
-the extension era stay; they read `MYGS_GOGDL_BINARY` and `MYGS_NILE_BINARY` at registration, else the tool their
-content job downloaded into `<data>/mygs/store-content/<id>/`. `host_daemon/store_content.rs`
-owns `stores.json` and the support downloads; all four built-in stores are always added. There
-are no Ubisoft, EA or Rockstar stores: their games come through Steam or Epic, and host start
+the extension era stay. `host_daemon/store_content.rs` owns `stores.json` and the support downloads; all four
+built-in stores are always added. There are no Ubisoft, EA or Rockstar stores: their games come through Steam or Epic, and host start
 drops them from an older `stores.json`.
 Their ids and `steam` and `epic` are reserved (`store_registry::RESERVED_IDS`): an extension
 with one is refused at install (`store-id-reserved`) and never attached, and its removal
 never detaches the built-in store. The bridge uses neutral operations, including `store.*`, `jobs.*` and page actions.
 Steam-specific launch and owner operations keep their `steam.*` names.
+
+### Store components
+
+The programs a store needs beyond MyGS itself are its components. `stores/components.json` lists the exact version,
+address, checksum and size of each; the list is built into the host and installed as `share/components.json`. A store
+can have several: the first in the list is what its sign-in needs, the others are needed to play.
+
+- **On disk:** `<data>/mygs/store-content/<store>/<name>-<version>/`. The folder gets this name only when the download
+  is complete, checked and unpacked, so a folder that is there is ready. Versions live side by side.
+- **Lookup** (`mygs_store_contract::content`): the program a `MYGS_*_BINARY` variable names, if that file exists; the
+  component; then the places beside the MyGS program. Stores look at each start of the program, so a component that
+  arrives while the host runs is used without a restart.
+- **Download:** each component is one `tool_install` job beside the download slots, and a second request joins it. After
+  a break or a host restart it goes on from the bytes on disk; while the network is away the queue tries again, at most
+  15 s apart for someone who waits. The whole file is checked at the end. A missing or refused file, a second wrong checksum and a
+  full disk, which is checked before the first byte, end the job. `setup.step` and `stores.available` give `done_bytes`,
+  `total_bytes`, `progress` and a `step` of `waiting`, `downloading`, `retrying` (with `retry_at`), `paused` or `unpacking`, counted
+  over the components that are waited for. A `setup.step` that ends on a full disk names `bytes_needed` in its `choice`.
+- **Who waits:** a store refuses only the sign-in step that needs its first component, with `store-support-required`; the
+  same step can be sent again once it is there. The Steam notice is shown from the host's copy until the helper is there,
+  and the yes goes to the helper, which alone writes `consent.json`, before the first attempt. A job that brings or checks
+  game files waits for the first component before its worker starts, also after a restart, and a plan that needs it waits
+  up to 20 s, 8 s for a paired device, whose own limit is 20 s. An installed Epic game needs Legendary to start: Play
+  has a set-up step for it, and a start from another device waits up to a minute (`host_daemon/store_parts.rs`).
+- **When:** a store without an account downloads nothing by itself. The press on a store starts its sign-in and this
+  download together, at
+  once, also while a game runs; tools that MyGS fetches by itself, such as Proton, wait until it is there. Signing in
+  or out never stops it. In the background, and only while no game runs or streams, the host fetches the sign-in
+  component of a store with an account (Epic's also for its installed games, which can play offline), and any other component that was here before or whose store already has its own files for playing here
+  (`HostPolicy::plays_here`). An accepted game download fetches all components of its store. Where Steam's are all there
+  and Valve's files are not, the host queues their set-up itself, unless the owner cancelled it and only while no game runs. After an update is installed, the host that still runs fetches what
+  the new list changes (`stores.update-components`); the update never waits for it.
+- **Old versions** of a component go at host start, once this version is there and none of the old programs runs.
 
 The trait defines launch recipes, preparation and Cloud. Steam and Epic still use paths of their own for
 Play and for Cloud around play, behind the host interfaces.

@@ -932,6 +932,13 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                     Spinner { turn, .. } => turn,
                     _ => 0.,
                 };
+                // The software renderer loses a turned SVG, and a still picture needs no turn.
+                #[cfg(test)]
+                let turn = if crate::gallery::drawing() {
+                    -s.phase
+                } else {
+                    turn
+                };
                 use iced::advanced::svg::{Renderer as _, Svg};
                 let shape = Svg {
                     handle: crate::icons::known("loader-circle"),

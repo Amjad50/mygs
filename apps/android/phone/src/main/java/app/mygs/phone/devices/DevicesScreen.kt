@@ -406,9 +406,6 @@ fun Field(value:String,change:(String)->Unit,hint:String,modifier:Modifier,secre
 @Composable
 internal fun Title(text:String)=BasicText(text,Modifier.padding(start=8.dp,bottom=4.dp),style=Phone.ScreenTitle,maxLines=1,overflow=TextOverflow.Ellipsis)
 
-@Composable
-internal fun ErrorLine(text:String?){if(text!=null)BasicText(text,Modifier.padding(start=8.dp,top=4.dp),style=Phone.Caption.copy(color=MygsColors.Danger))}
-
 /** A page button: every one on the page is 140 by 44, its label alone, centred; secondary unless given the accent. */
 @Composable
 private fun Action(label:String,modifier:Modifier,fill:Color=MygsColors.Raised,ink:Color=MygsColors.Foreground,onClick:()->Unit){

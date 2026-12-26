@@ -78,6 +78,8 @@ def validate_runtime(source):
     if (provenance.get('commit') != GAMESCOPE_COMMIT or provenance.get('fork') != GAMESCOPE_FORK
             or provenance.get('binary_sha256') != digest):
         raise ValueError('Gamescope binary or source provenance does not match this MyGS build')
+    if any((source / 'lib').glob('libavif.so*')):
+        raise ValueError('This Gamescope runtime was built with AVIF pictures and their video encoders; build it again')
     arch = platform.machine()
     wsi = source / 'share/vulkan/implicit_layer.d'
     manifest = wsi / f'VkLayer_FROG_gamescope_wsi.{arch}.json'

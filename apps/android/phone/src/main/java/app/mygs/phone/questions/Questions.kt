@@ -103,6 +103,7 @@ import app.mygs.phone.devices.RequestDialog
 import app.mygs.phone.dialogKeys
 import app.mygs.phone.phoneFocus
 import app.mygs.phone.sheetScroll
+import app.mygs.ui.onlineHosts
 import app.mygs.ui.ArtShape
 import app.mygs.ui.MygsColors
 import app.mygs.ui.AskCard
@@ -162,7 +163,7 @@ fun QuestionReads(app:PhoneApp){
   while(true){delay(AskReads.EVERY_MS);app.askReads.tick()}
  }}
  // A host that comes online, as all do a moment after a start, is read at once.
- val online=app.onlineHosts().map{it.first}
+ val online=app.model.onlineHosts().map{it.first}
  LaunchedEffect(online){if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))app.askReads.tick()}
  val join=joinAsk(app.group.screen,app.group.status)
  LaunchedEffect(join){app.asks.joins(join)}

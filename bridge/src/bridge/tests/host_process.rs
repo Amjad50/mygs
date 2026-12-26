@@ -661,6 +661,14 @@ async fn hosting_off_and_on_switch_hosting_and_keep_the_host() {
     assert_eq!(kinds(), [json!("stop-game"), json!("hosting.disable")]);
     playing.store(false, std::sync::atomic::Ordering::SeqCst);
     seen.lock().unwrap().clear();
+    // The start of the app leaves a host that no update replaced, and its hosting, as they are.
+    dispatch("backend.renew".into(), json!({})).await.unwrap();
+    let sent = kinds();
+    assert!(
+        sent.iter()
+            .all(|kind| kind != "hosting.enable" && kind != "shutdown"),
+        "{sent:?}"
+    );
     let started = dispatch("backend.start".into(), json!({})).await.unwrap();
     assert_eq!(started["ok"], true);
     let sent = kinds();

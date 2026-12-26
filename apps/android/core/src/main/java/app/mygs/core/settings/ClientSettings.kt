@@ -24,8 +24,9 @@ data class Choice<T>(val value:T,val label:String)
  * This device's settings (TV or phone), saved at once in private preferences ("tv_settings"). An unset one
  * reads its default from [RegistryDefaults], generated from the registry.
  * Picture choices are caps and wishes: the host and the decoder decide what is possible.
+ * [ofGame]: a game's own values over these ([GameStreamSettings.forGame]).
  */
-class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=false) {
+class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=false,val ofGame:Boolean=false) {
  constructor(context:Context,tv:Boolean=false):this(context.getSharedPreferences("tv_settings",Context.MODE_PRIVATE),tv)
 
  /** Copy keys in most recently chosen order, local to this device. */

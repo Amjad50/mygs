@@ -94,6 +94,7 @@ mod storage_rules;
 pub(crate) mod storage_sweep;
 pub mod store_content;
 pub mod store_ops;
+pub(crate) mod store_parts;
 pub mod store_registry;
 pub mod store_sync;
 pub mod stores;

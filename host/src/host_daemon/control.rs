@@ -270,7 +270,9 @@ pub async fn handle(shared: &Arc<Shared>, request: Value) -> Value {
             super::store_ops::handle(shared, kind, &request).await
         }
         "setup.step" => super::setup_control::handle(shared, &request).await,
-        "stores.available" => super::store_content::handle(shared, &request).await,
+        "stores.available" | "stores.update-components" => {
+            super::store_content::handle(shared, &kind, &request).await
+        }
         kind if ["steam.", "downloads.", "runtime.", "compatibility."]
             .iter()
             .any(|prefix| kind.starts_with(prefix)) =>

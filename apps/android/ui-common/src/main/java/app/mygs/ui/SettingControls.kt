@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,18 +52,13 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -84,7 +77,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import app.mygs.core.settings.*
 
 // The desktop's setting rows (Row, Choice, Slider, Switch, Group and their
@@ -100,8 +92,6 @@ class ControlSizes(
  val row:TextStyle,val section:TextStyle,val infoTitle:TextStyle,val infoText:TextStyle,val caption:TextStyle,val hint:TextStyle,
  val sectionIcon:Dp,val choiceMax:Dp,val linkMax:Dp,val sliderWidth:Dp,val sliderValue:Dp,
  val switchWidth:Dp,val switchHeight:Dp,val knob:Dp,val menuItem:Dp,val logo:Dp,
- /** A category as a card ([homeItem] tall) and as a rail entry ([railItem] tall). */
- val homeItem:Dp,val railItem:Dp,
 )
 
 /**
@@ -153,7 +143,8 @@ val SWITCH_ON=MygsColors.Accent
 val SWITCH_OFF=MygsColors.Line
 val SWITCH_KNOB=MygsColors.Foreground
 
-private val Easing=CubicBezierEasing(0.22f,0.8f,0.24f,1f)
+/** The one soft ease-out of every move. */
+val MygsEasing=CubicBezierEasing(0.22f,0.8f,0.24f,1f)
 
 @Composable
 internal fun CText(text:String,style:TextStyle,modifier:Modifier=Modifier,maxLines:Int=1)=LocalControls.current.text(text,style,modifier,maxLines)
@@ -283,7 +274,7 @@ fun SliderRow(label:String,value:Int,onChange:(Int)->Unit,modifier:Modifier=Modi
 /** A slider's track, filled to [fraction] in the reading direction, with a dot at each of its marked points ([marks], fractions too). */
 @Composable
 internal fun SliderTrack(fraction:Float,marks:List<Float>,modifier:Modifier){
- val at=animateFloatAsState(fraction,if(LocalControls.current.reduced())snap() else tween(120,easing=Easing),label="slider")
+ val at=animateFloatAsState(fraction,if(LocalControls.current.reduced())snap() else tween(120,easing=MygsEasing),label="slider")
  Canvas(modifier.height(20.dp)){scale(if(layoutDirection==LayoutDirection.Rtl)-1f else 1f,1f){
   val r=6.dp.toPx();val y=size.height/2;val to=size.width-r;val x=r+(to-r)*at.value
   drawLine(MygsColors.Line,Offset(r,y),Offset(to,y),4.dp.toPx(),StrokeCap.Round)
@@ -445,37 +436,6 @@ class MinimalScroll(private val margin:Float):androidx.compose.foundation.gestur
    start>=0f&&end<=containerSize->0f
    start<0f||end-start>containerSize->start
    else->end-containerSize
-  }
- }
-}
-
-/**
- * One Settings category, as a card (icon, name, [summary], chevron) and as a rail entry (icon,
- * name). [open] runs from 0, the card, to 1, the rail; it is read while laying out and drawing
- * only. The screen decides whether it takes focus; A or a tap runs [onClick] with [cue].
- */
-@Composable
-fun RailItem(icon:Int,label:String,summary:String,home:Boolean,selected:Boolean,open:State<Float>,modifier:Modifier,cue:Cue=Cue.CONFIRM,onClick:()->Unit){
- val c=LocalControls.current;val z=c.sizes
- val ink=if(home||selected)MygsColors.Foreground else MygsColors.Muted
- Row(c.focus(modifier
-  .layout{m,k->val h=lerp(z.homeItem.roundToPx(),z.railItem.roundToPx(),open.value);val p=m.measure(k.copy(minHeight=h,maxHeight=h));layout(p.width,h){p.place(0,0)}},
-  onClick,z.radius,0.03f,cue)
-  .drawBehind{
-   val t=open.value;val r=CornerRadius(z.radius.toPx())
-   if(t<1f){drawRoundRect(MygsColors.Surface,alpha=1f-t,cornerRadius=r);drawRoundRect(MygsColors.Line,alpha=1f-t,cornerRadius=r,style=Stroke(1.dp.toPx()))}
-   if(selected)drawRoundRect(MygsColors.AccentSoft,alpha=t,cornerRadius=r)
-  }
-  .padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
-  SettingIcon(icon,24.dp,if(home)MygsColors.Muted else ink,Modifier.graphicsLayer{val s=1f-0.2f*open.value;scaleX=s;scaleY=s})
-  Spacer(Modifier.width(14.dp))
-  Box(Modifier.weight(1f).fillMaxHeight()){
-   // The name sits above the card's line and settles in the middle as the line fades.
-   CText(label,z.section.copy(color=ink),Modifier.align(Alignment.CenterStart).graphicsLayer{
-    val t=open.value;val s=1f-0.125f*t;scaleX=s;scaleY=s;transformOrigin=TransformOrigin(0f,0.5f);translationY=-9.dp.toPx()*(1f-t)
-   })
-   CText(summary,z.caption,Modifier.align(Alignment.CenterStart).padding(end=28.dp).graphicsLayer{alpha=1f-open.value;translationY=11.dp.toPx()})
-   SettingIcon(R.drawable.ic_chevron_right,18.dp,MygsColors.Muted,Modifier.align(Alignment.CenterEnd).graphicsLayer{alpha=1f-open.value})
   }
  }
 }

@@ -41,6 +41,8 @@ case ${1:-} in
 		done
 		systemctl --user daemon-reload 2>/dev/null || :
 		rm -rf "$dest"
+		# What MyGS downloaded for the stores, unless a package of the system still uses it.
+		[ -e /usr/lib/mygs ] || rm -rf "$data/mygs/store-content"
 		echo 'MyGS is removed. Your games, saves and settings are still there.'
 		exit 0
 		;;

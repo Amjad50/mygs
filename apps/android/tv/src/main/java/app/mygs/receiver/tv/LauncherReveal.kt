@@ -76,9 +76,10 @@ internal class LauncherReveal(val cold:Boolean){
  /** When Inputs is enabled, its first scan or kept list must be known before Home shows. */
  fun ready(appsKnown:Boolean,inputsKnown:Boolean,showInputs:Boolean)=launcherReady(appsKnown,visibleApps,banners.keys,gradient!=null,inputsKnown,showInputs)
 
- suspend fun showHome(reduced:Boolean){
+ /** The bar, then the Apps row; MyGS TV has no Apps row to wait for. */
+ suspend fun showHome(reduced:Boolean,appsRow:Boolean){
   bar.revealTo(Motion.startReveal(reduced))
-  apps.revealTo(Motion.startReveal(reduced))
+  if(appsRow)apps.revealTo(Motion.startReveal(reduced)) else apps.snapTo(1f)
  }
 }
 
