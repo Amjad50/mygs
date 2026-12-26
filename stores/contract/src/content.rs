@@ -196,9 +196,7 @@ mod tests {
         assert_eq!(names.len(), parsed.len(), "a name is listed twice");
     }
 
-    /// Ignored while a component of the list may still wait for its build.
     #[test]
-    #[ignore = "until every component is published"]
     fn every_listed_component_has_its_final_checksum() {
         for component in parse(LIST).unwrap() {
             assert_ne!(component.sha256, "0".repeat(64), "{}", component.name);
