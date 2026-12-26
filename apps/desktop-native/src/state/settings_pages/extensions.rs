@@ -420,6 +420,10 @@ impl Pages {
                 payload["version"] = d.releases["update"].get("version")?.clone();
                 "extensions.skip_update"
             }
+            // Its question comes first, and only while there is something to go back to.
+            "ext:rollback" if !self.find("Extensions", key).is_some_and(|l| l.enabled) => {
+                return Some(vec![]);
+            }
             "ext:rollback" => {
                 then = Then::Acted(key.into(), "Extensions");
                 "extensions.rollback"
@@ -502,6 +506,8 @@ fn revisions_channels_and_late_detail_replies() {
         Ok(json!({"channels":[{"id":"stable","name":"Stable"},{"id":"stable","name":"Stable"}]})),
     );
     assert_eq!(p.detail.as_ref().unwrap().channels().len(), 1);
+    let back = p.press("Extensions", "ext:rollback");
+    assert!(back.is_empty(), "there is nothing to go back to");
     assert_eq!(
         p.press("Extensions", "channel:stable")[0].op,
         "extensions.set_channel"
