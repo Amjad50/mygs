@@ -1,5 +1,4 @@
-//! Page titles: `ui/PageHeader.svelte` and `ui/SectionHeader.svelte`. (`ui/PageSection.svelte`
-//! renders a page description through rows and cards; it comes with the settings group.)
+//! Page titles: `ui/PageHeader.svelte` and `ui/SectionHeader.svelte`.
 use crate::focus::Rect;
 use crate::tokens::{self, Palette};
 use iced::widget::{Space, column, container, row, text};
@@ -107,61 +106,11 @@ pub fn section_header<'a, M: 'a>(
     .into()
 }
 
-/// A page description after the caller resolves visibility, locks, and job ids.
-/// Decorative progress and card slots never compete for initial focus.
-pub enum Item<'a, M> {
-    Action(String, Element<'a, M>),
-    Value(String, Element<'a, M>),
-    Progress(Option<Element<'a, M>>),
-    Cards(Element<'a, M>),
-}
-
-pub fn section<'a, M: 'a>(
-    title: String,
-    items: Vec<Item<'a, M>>,
-    buttons: bool,
-    p: Palette,
-) -> (Option<String>, Element<'a, M>) {
-    let mut initial = None;
-    let rows = items
-        .into_iter()
-        .filter_map(|item| match item {
-            Item::Action(..) if !buttons => None,
-            Item::Action(key, row) | Item::Value(key, row) => {
-                initial.get_or_insert(key);
-                Some(row)
-            }
-            Item::Progress(row) => row,
-            Item::Cards(cards) => Some(cards),
-        })
-        .collect();
-    (initial, super::row::group(title, rows, p))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::input::layout_boxes;
     use crate::tokens::DARK;
-
-    #[test]
-    fn section_opens_on_the_first_visible_control() {
-        let blank = || -> Element<'static, ()> { Space::new().into() };
-        for (buttons, want) in [(true, "act"), (false, "value")] {
-            let (key, _) = section(
-                "Video".into(),
-                vec![
-                    Item::Progress(None),
-                    Item::Cards(blank()),
-                    Item::Action("act".into(), blank()),
-                    Item::Value("value".into(), blank()),
-                ],
-                buttons,
-                DARK,
-            );
-            assert_eq!(key.as_deref(), Some(want));
-        }
-    }
 
     #[test]
     fn the_first_row_brings_the_top_of_its_page_along() {

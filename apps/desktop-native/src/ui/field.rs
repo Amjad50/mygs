@@ -4,65 +4,12 @@ use super::{
     row::{End, Row, ellipsis},
 };
 use crate::accessibility::{self as a11y, Actions, Spec};
-use crate::i18n::{tr, tr_with};
 use crate::tokens::{self, Palette};
 use accesskit::Role;
 use iced::{
     Alignment, Border, Element, Length,
     widget::{Space, button, column, container, row, text, text_editor, text_input},
 };
-
-pub fn number(
-    draft: &str,
-    integer: bool,
-    min: Option<f64>,
-    max: Option<f64>,
-) -> Result<f64, String> {
-    let n = draft
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|n| n.is_finite())
-        .ok_or(tr("Enter a number"))?;
-    if integer && n.fract() != 0. {
-        return Err(tr("Use a whole number").into());
-    }
-    if min.is_some_and(|v| n < v) || max.is_some_and(|v| n > v) {
-        let bound = |v: Option<f64>| v.map_or_else(|| tr("any").into(), |v| v.to_string());
-        return Err(tr_with(
-            "Use {min} to {max}",
-            &[("min", &bound(min)), ("max", &bound(max))],
-        ));
-    }
-    Ok(n)
-}
-pub fn port(draft: &str, min: u16, max: u16) -> Option<u16> {
-    if !draft.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    draft.parse().ok().filter(|n| (min..=max).contains(n))
-}
-
-#[derive(Clone, Debug)]
-pub struct MultiChoice {
-    pub chosen: Vec<usize>,
-    pub min: usize,
-    pub max: usize,
-}
-impl MultiChoice {
-    pub fn toggle(&mut self, i: usize) {
-        if self.chosen.contains(&i) {
-            self.chosen.retain(|x| *x != i)
-        } else {
-            self.chosen.push(i)
-        }
-    }
-    pub fn done(&self) -> Option<&[usize]> {
-        (self.min..=self.max)
-            .contains(&self.chosen.len())
-            .then_some(&self.chosen)
-    }
-}
 
 #[derive(Clone, Copy)]
 pub enum Value<'a> {
@@ -512,92 +459,6 @@ fn surface(bg: iced::Color, line: iced::Color) -> container::Style {
         ..Default::default()
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_text_row_is_as_high_as_other_rows_and_says_what_is_wrong_under_its_name() {
-        for error in ["", "Use 1024 to 65535"] {
-            let field = text_row::<()>(
-                "Port".into(),
-                input("", "80", false, tokens::DARK),
-                Some("80"),
-                error,
-                true,
-                true,
-                tokens::DARK,
-            );
-            let boxes = crate::input::layout_boxes(field);
-            let height = super::super::row::height(false, !error.is_empty());
-            assert_eq!(boxes[0].height, height);
-            assert!(boxes.iter().any(|b| b.width == 180. && b.height == 34.));
-        }
-    }
-
-    #[test]
-    fn validate_number_and_port() {
-        assert_eq!(number(" 2 ", true, None, Some(2.)), Ok(2.));
-        for n in ["", "NaN", "inf", "2.3", "3"] {
-            assert!(number(n, true, None, Some(2.)).is_err())
-        }
-        for v in ["+1234", " 1234", "65536", "1023", "12.5"] {
-            assert_eq!(port(v, 1024, 65535), None)
-        }
-        assert_eq!(port("65535", 1024, 65535), Some(65535));
-    }
-    #[test]
-    fn done_checks_bounds_without_losing_draft() {
-        let mut m = MultiChoice {
-            chosen: vec![0],
-            min: 1,
-            max: 2,
-        };
-        m.toggle(0);
-        assert_eq!(m.done(), None);
-        m.toggle(2);
-        m.toggle(1);
-        m.toggle(0);
-        assert_eq!(m.done(), None);
-        m.toggle(1);
-        assert_eq!(m.done(), Some([2, 0].as_slice()));
-    }
-    #[test]
-    fn fields_keep_height_on_focus() {
-        for focus in [true, false] {
-            let boxes = crate::input::layout_boxes(field(
-                "Choice",
-                Value::Choice("Medium"),
-                focus,
-                tokens::DARK,
-                (),
-            ));
-            assert_eq!(boxes[0].height, 58.);
-        }
-    }
-}
-
-/// Keep blank rows and a trailing newline during editing, dropping only empty
-/// lines in the value returned to the owner.
-#[derive(Default)]
-pub struct LinesField(pub String);
-impl LinesField {
-    pub fn values(&self) -> Vec<&str> {
-        self.0.lines().filter(|line| !line.is_empty()).collect()
-    }
-    pub fn sync(&mut self, value: &[String]) {
-        if self.values() != value {
-            self.0 = value.join("\n")
-        }
-    }
-}
-#[test]
-fn lines_keep_the_draft_until_an_external_edit() {
-    let mut lines = LinesField("one\r\n\n two \n".into());
-    lines.sync(&["one".into(), " two ".into()]);
-    assert!(lines.0.ends_with('\n'));
-    lines.sync(&["replace".into()]);
-    assert_eq!(lines.0, "replace");
-}
 
 /// Expanded slider. Pointer movement indexes the same legal stops as the pad.
 pub fn slider<'a, M: Clone + 'static>(
@@ -692,4 +553,41 @@ pub fn slider<'a, M: Clone + 'static>(
         container(a11y::control(track, semantic)).padding([tokens::SPACE_2, tokens::SPACE_5])
     ]
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_text_row_is_as_high_as_other_rows_and_says_what_is_wrong_under_its_name() {
+        for error in ["", "Use 1024 to 65535"] {
+            let field = text_row::<()>(
+                "Port".into(),
+                input("", "80", false, tokens::DARK),
+                Some("80"),
+                error,
+                true,
+                true,
+                tokens::DARK,
+            );
+            let boxes = crate::input::layout_boxes(field);
+            let height = super::super::row::height(false, !error.is_empty());
+            assert_eq!(boxes[0].height, height);
+            assert!(boxes.iter().any(|b| b.width == 180. && b.height == 34.));
+        }
+    }
+
+    #[test]
+    fn fields_keep_height_on_focus() {
+        for focus in [true, false] {
+            let boxes = crate::input::layout_boxes(field(
+                "Choice",
+                Value::Choice("Medium"),
+                focus,
+                tokens::DARK,
+                (),
+            ));
+            assert_eq!(boxes[0].height, 58.);
+        }
+    }
 }
