@@ -29,21 +29,21 @@ pub(super) async fn desktop_mode(
     monitor.map(|(_, size)| size)
 }
 
-/// Whether a launch asks for this display's own size: Current display, or a game's own
-/// Follow the game (`auto`), which starts at this display's size and follows.
-pub(super) fn asks_current_display(options: &Value) -> bool {
+fn names_current_display(options: &Value) -> bool {
     options["currentResolution"] == true
         || options["followGame"] == true
         || matches!(options["resolution"].as_str(), Some("current" | "auto"))
-        || !options["width"].is_u64()
-        || !options["height"].is_u64()
+}
+
+/// Whether a launch asks for this display's own size: Current display, or a game's own
+/// Follow the game (`auto`), which starts at this display's size and follows.
+pub(super) fn asks_current_display(options: &Value) -> bool {
+    names_current_display(options) || !options["width"].is_u64() || !options["height"].is_u64()
 }
 
 /// Resolve the playing window's current display before either launch path.
 pub(super) fn apply_current_display(options: &mut Value, current: Option<[u32; 2]>) {
-    let explicit_current = options["currentResolution"] == true
-        || options["followGame"] == true
-        || matches!(options["resolution"].as_str(), Some("current" | "auto"));
+    let explicit_current = names_current_display(options);
     let follow = options["followGame"] == true || options["resolution"] == "auto";
     let Some(options) = options.as_object_mut() else {
         return;
@@ -75,11 +75,15 @@ pub(super) fn apply_current_display(options: &mut Value, current: Option<[u32; 2
     }
 }
 
-pub(super) fn local_launch_request(game: &str, options: &Value) -> Result<Value> {
+fn check_game(game: &str) -> Result<()> {
     ensure!(
         !game.is_empty() && game.len() <= 512 && !game.chars().any(char::is_control),
         "invalid game ID"
     );
+    Ok(())
+}
+pub(super) fn local_launch_request(game: &str, options: &Value) -> Result<Value> {
+    check_game(game)?;
     let mut target = serde_json::Map::new();
     let fps = super::registry_default("display.fps")
         .as_u64()
@@ -188,10 +192,7 @@ fn fixed_options(o: &Value) -> Value {
 
 fn receiver_play_args(game: &str, resume: bool, o: &Value) -> Result<Vec<String>> {
     let o = &fixed_options(o);
-    ensure!(
-        !game.is_empty() && game.len() <= 512 && !game.chars().any(char::is_control),
-        "invalid game ID"
-    );
+    check_game(game)?;
     let mut a = vec![if resume {
         "resume".into()
     } else {
@@ -584,17 +585,6 @@ pub(super) async fn read_startup<R: tokio::io::AsyncRead + Unpin>(reader: &mut R
         }
     }
 }
-/// The launch stages a host may name (`mygs_library::log::LAUNCH_STAGES`).
-const LAUNCH_STAGES: [&str; 8] = [
-    "checking",
-    "starting_steam",
-    "signing_in",
-    "setting_up_steam",
-    "installing_requirements",
-    "syncing_saves",
-    "starting_game",
-    "playing",
-];
 /// Only the owned receiver's versioned progress frames are accepted here: v1 with its two
 /// keys, or v2/v3 with its five (stage names and the note are checked), and a preparing frame
 /// with a store update's `progress` (0 to 1) as a sixth (launch-update-progress-v1).
@@ -603,7 +593,10 @@ pub(super) fn startup_progress(value: &Value) -> Result<Option<&str>> {
         return Ok(None);
     }
     let keys = value.as_object().map_or(0, |o| o.len());
-    let stage = |v: &Value| v.as_str().is_some_and(|s| LAUNCH_STAGES.contains(&s));
+    let stage = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| mygs_library::log::LAUNCH_STAGES.contains(&s))
+    };
     let ready_wait = value["mygs_launch_progress"] == mss_transport::GAME_READY_PROGRESS_VERSION
         && value["phase"] == "starting"
         && value["stage"] == "starting_game";

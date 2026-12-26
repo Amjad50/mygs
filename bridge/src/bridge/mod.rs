@@ -313,6 +313,11 @@ fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 fn host(v: &Value) -> &str {
     v["hostId"].as_str().unwrap_or("local")
 }
+/// Refuses with `message` what only this device's own host does.
+pub(crate) fn local_only(p: &Value, message: &'static str) -> Result<()> {
+    ensure!(host(p) == "local", message);
+    Ok(())
+}
 /// The games a device's library listed: `games`, `entries` or a bare list, each tagged
 /// with its device and whether it answered now.
 fn normalize_games(raw: &Value, id: &str, online: bool) -> Vec<Value> {
@@ -429,14 +434,14 @@ fn extension_id(p: &Value) -> Result<&str> {
     valid_extension_id(text(p, "id")?)
 }
 fn valid_extension_id(id: &str) -> Result<&str> {
-    ensure!(
-        id.len() <= 32
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-        "invalid emulator ID"
-    );
+    ensure!(is_slug(id), "invalid emulator ID");
     Ok(id)
+}
+fn is_slug(id: &str) -> bool {
+    id.len() <= 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 fn token<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
     let v = text(p, key)?;
@@ -461,13 +466,7 @@ fn release_word<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
 /// host checks that the emulator has it.
 fn release_channel(p: &Value) -> Result<&str> {
     let channel = text(p, "channel")?;
-    ensure!(
-        channel.len() <= 32
-            && channel
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-        "unknown channel"
-    );
+    ensure!(is_slug(channel), "unknown channel");
     Ok(channel)
 }
 /// The optional launch variant of a game launch.
@@ -583,6 +582,14 @@ pub async fn dispatch(operation: String, payload: Value) -> std::result::Result<
             .to_owned()
     })
 }
+fn log_reply(game: &str, reply: &Result<Value>) {
+    let result = if reply.is_ok() { "accepted" } else { "refused" };
+    let game = mygs_library::log::short_id(game);
+    mygs_library::log::line(
+        "launch",
+        &format!("game={game} stage=host-replied result={result}"),
+    );
+}
 /// Serialize state mutations and process lifetime operations, but do not block independent reads.
 fn mutation(operation: &str) -> bool {
     matches!(
@@ -655,7 +662,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
         "stores.available" => added_stores_dispatch(op, &p).await,
         // A step of a game's setup plan, on this device's host only.
         "setup.step" => {
-            ensure!(host(&p) == "local", "Set up games on their own device");
+            local_only(&p, "Set up games on their own device")?;
             forward(op, &p).await
         }
         op if op.starts_with("steam.") => steam_dispatch(op, &p).await,
@@ -732,10 +739,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
         }
         "extensions.list" => extensions_list(&p).await,
         "extensions.inspect" => {
-            ensure!(
-                host(&p) == "local",
-                "emulators are added on this device only"
-            );
+            local_only(&p, "emulators are added on this device only")?;
             // One release of an installed extension, or an address.
             let mut request = if p.get("id").is_some_and(|v| !v.is_null()) {
                 json!({"id": extension_id(&p)?})
@@ -750,10 +754,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             control_within(request, "extensions.inspect", EXTENSION_INSTALL).await
         }
         "extensions.install" => {
-            ensure!(
-                host(&p) == "local",
-                "emulators are added on this device only"
-            );
+            local_only(&p, "emulators are added on this device only")?;
             ensure!(
                 p["confirmRunsAsUser"] == true,
                 "confirm that the emulator's code runs as your user"
@@ -789,10 +790,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
         | "extensions.store.image"
         | "extensions.store.about" => host_ops::extension_store(op, &p).await,
         "extensions.install_local" => {
-            ensure!(
-                host(&p) == "local",
-                "extensions are added on this device only"
-            );
+            local_only(&p, "extensions are added on this device only")?;
             ensure!(
                 p["confirmRunsAsUser"] == true,
                 "confirm that the extension's code runs as your user"
@@ -805,10 +803,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             .await
         }
         "extensions.remove" => {
-            ensure!(
-                host(&p) == "local",
-                "emulators are removed from this device only"
-            );
+            local_only(&p, "emulators are removed from this device only")?;
             let mut request = json!({"id": extension_id(&p)?});
             if p["deleteData"] == true {
                 request["delete_data"] = json!(true);
@@ -816,10 +811,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             control(request, "extensions.remove").await
         }
         "extensions.check_updates" => {
-            ensure!(
-                host(&p) == "local",
-                "updates are checked on this device only"
-            );
+            local_only(&p, "updates are checked on this device only")?;
             let mut request = json!({});
             if p.get("id").is_some_and(|v| !v.is_null()) {
                 request["id"] = json!(extension_id(&p)?);
@@ -827,10 +819,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             control_within(request, "extensions.check_updates", EXTENSION_CHECK).await
         }
         "extensions.rollback" => {
-            ensure!(
-                host(&p) == "local",
-                "emulators are rolled back on this device only"
-            );
+            local_only(&p, "emulators are rolled back on this device only")?;
             control_within(
                 json!({"id": extension_id(&p)?}),
                 "extensions.rollback",
@@ -839,10 +828,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             .await
         }
         "extensions.set_enabled" => {
-            ensure!(
-                host(&p) == "local",
-                "emulators are enabled on this device only"
-            );
+            local_only(&p, "emulators are enabled on this device only")?;
             ensure!(p["enabled"].is_boolean(), "enabled must be boolean");
             control(
                 json!({"id": extension_id(&p)?, "enabled": p["enabled"]}),
@@ -851,7 +837,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             .await
         }
         "extensions.releases" => {
-            ensure!(host(&p) == "local", "releases are read on this device only");
+            local_only(&p, "releases are read on this device only")?;
             let mut request = json!({"id": extension_id(&p)?});
             if p["refresh"] == true {
                 request["refresh"] = json!(true);
@@ -859,10 +845,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             control_within(request, "extensions.releases", EXTENSION_CHECK).await
         }
         "extensions.set_channel" => {
-            ensure!(
-                host(&p) == "local",
-                "channels are chosen on this device only"
-            );
+            local_only(&p, "channels are chosen on this device only")?;
             control_within(
                 json!({"id": extension_id(&p)?, "channel": release_channel(&p)?}),
                 "extensions.set_channel",
@@ -871,10 +854,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             .await
         }
         "extensions.skip_update" => {
-            ensure!(
-                host(&p) == "local",
-                "updates are skipped on this device only"
-            );
+            local_only(&p, "updates are skipped on this device only")?;
             control(
                 json!({"id": extension_id(&p)?, "version": release_word(&p, "version")?}),
                 "extensions.skip_update",
@@ -882,10 +862,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             .await
         }
         "extensions.install_release" => {
-            ensure!(
-                host(&p) == "local",
-                "emulators are installed on this device only"
-            );
+            local_only(&p, "emulators are installed on this device only")?;
             ensure!(
                 p["confirmRunsAsUser"] == true,
                 "confirm that the emulator's code runs as your user"
@@ -939,7 +916,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
         // An extension game's inputs, builds and updates: the owner's own host only.
         "game.input.set" | "game.build" | "game.update" | "game.saves.check"
         | "game.saves.bring" => {
-            ensure!(host(&p) == "local", "Change a game's files on its host");
+            local_only(&p, "Change a game's files on its host")?;
             let mut request = json!({"game": token(&p, "game")?});
             if op == "game.build" {
                 request["action"] = json!(text(&p, "action")?);
@@ -963,12 +940,12 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
         | "notifications.dismiss" => control(p, op).await,
         // This host's questions. Another host's go through `feature`.
         "ask.list" | "ask.get" | "ask.answer" | "ask.launch" => {
-            ensure!(host(&p) == "local", "Answer on that host's own route");
+            local_only(&p, "Answer on that host's own route")?;
             control(p, op).await
         }
         // Try another controller type for a game that ignores its pad: own host only.
         "controllers.try" => {
-            ensure!(host(&p) == "local", "Change controllers on their host");
+            local_only(&p, "Change controllers on their host")?;
             control(p, op).await
         }
         // Progress records live in the host.
@@ -1029,12 +1006,12 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
         | "settings.page.list"
         | "settings.page.get"
         | "settings.page.set" => {
-            ensure!(host(&p) == "local", "Change settings on their host");
+            local_only(&p, "Change settings on their host")?;
             control(p, op).await
         }
         // What changed in this device's own host's library since the app's cursor.
         "library.changes" => {
-            ensure!(host(&p) == "local", "Read library changes on their host");
+            local_only(&p, "Read library changes on their host")?;
             control(p, op).await
         }
         // Game information sources and their keys live on this device's own host only.
@@ -1044,12 +1021,12 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
         | "metadata.set_enabled"
         | "metadata.set_order"
         | "metadata.test" => {
-            ensure!(host(&p) == "local", "Change game information on its host");
+            local_only(&p, "Change game information on its host")?;
             control(p, op).await
         }
         // A picture of the game running on this host; the record itself is `/mygs/v1/play`.
         "play.screenshot" => {
-            ensure!(host(&p) == "local", "Take a screenshot on the game's host");
+            local_only(&p, "Take a screenshot on the game's host")?;
             control(json!({"game": p["game"]}), op).await
         }
         "hosting.get" => control(json!({}), "get-preferences").await,
@@ -1187,14 +1164,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
                     }
                     reply => reply,
                 };
-                mygs_library::log::line(
-                    "launch",
-                    &format!(
-                        "game={} stage=host-replied result={}",
-                        mygs_library::log::short_id(game),
-                        if reply.is_ok() { "accepted" } else { "refused" }
-                    ),
-                );
+                log_reply(game, &reply);
                 return reply;
             }
             // Stream to the address that answers now with the member's certificate.
@@ -1221,14 +1191,7 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             let mut command = Command::new(executable(mygs_library::programs::CLIENT)?);
             command.args(args);
             let reply = start_receiver(command, &bootstrap).await;
-            mygs_library::log::line(
-                "launch",
-                &format!(
-                    "game={} stage=host-replied result={}",
-                    mygs_library::log::short_id(game),
-                    if reply.is_ok() { "accepted" } else { "refused" }
-                ),
-            );
+            log_reply(game, &reply);
             reply
         }
         "receiver.continue_here" => {

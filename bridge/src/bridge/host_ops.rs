@@ -18,10 +18,7 @@ pub(super) fn pass_on(p: &Value, request: &mut Value, fields: &[(&str, &str)]) {
 /// The extension store and source ops: this device's own host only, each with its own fields.
 /// Those that fetch from the network use the install timeout, like `extensions.inspect`.
 pub(super) async fn extension_store(op: &str, p: &Value) -> Result<Value> {
-    ensure!(
-        host(p) == "local",
-        "the extension store is on this device only"
-    );
+    local_only(p, "the extension store is on this device only")?;
     let mut request = serde_json::Map::new();
     let (required, optional): (&[&str], &[&str]) = match op {
         "extensions.sources.add" => (&["url"], &[]),
@@ -340,7 +337,7 @@ async fn activity_reports_immediately_then_every_five_seconds() {
     task.abort();
 }
 pub(super) async fn downloads_dispatch(op: &str, p: &Value) -> Result<Value> {
-    ensure!(host(p) == "local", "Manage downloads on their host");
+    local_only(p, "Manage downloads on their host")?;
     if op == "downloads.activity" {
         let receiver = p["gaming"]
             .as_bool()
@@ -397,10 +394,7 @@ pub(super) async fn compatibility_dispatch(op: &str, p: &Value) -> Result<Value>
     if op.starts_with("compatibility.environment.") {
         return management_operation(op, p).await;
     }
-    ensure!(
-        host(p) == "local",
-        "Manage compatibility tools on their host"
-    );
+    local_only(p, "Manage compatibility tools on their host")?;
     static WRITES: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     let _write = if matches!(
         op,
@@ -490,10 +484,7 @@ pub(super) async fn compatibility_dispatch(op: &str, p: &Value) -> Result<Value>
 
 /// Forward game location requests to the local host.
 pub(super) async fn storage_dispatch(op: &str, p: &Value) -> Result<Value> {
-    ensure!(
-        host(p) == "local",
-        "Game locations are managed on their host"
-    );
+    local_only(p, "Game locations are managed on their host")?;
     let field = match op {
         "locations.list" | "locations.sources" | "locations.copies" => None,
         "locations.add" | "locations.remove" | "locations.set-default" => Some("path"),

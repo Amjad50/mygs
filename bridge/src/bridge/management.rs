@@ -65,10 +65,7 @@ pub(super) async fn optional_steam_preparation(payload: &Value) -> Value {
 }
 
 pub(crate) async fn management_operation(operation: &str, payload: &Value) -> Result<Value> {
-    ensure!(
-        host(payload) == "local",
-        "Manage this operation on its host"
-    );
+    local_only(payload, "Manage this operation on its host")?;
     if !runtime()?.join("control.sock").try_exists()? {
         start_backend().await?;
     }
