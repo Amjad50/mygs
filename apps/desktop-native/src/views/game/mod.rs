@@ -1043,6 +1043,12 @@ fn hot<'a>(content: Element<'a, Message>, key: &str) -> Element<'a, Message> {
     crate::views::pointed(ui::found(key, content), key)
 }
 
+/// What went wrong, in red and said at once.
+fn problem<'a>(words: &str, size: f32, p: Palette) -> Element<'a, Message> {
+    let line = text(words.to_owned()).size(size).color(p.danger);
+    crate::accessibility::alert(line, || words.to_owned())
+}
+
 fn press_msg(key: &str) -> Message {
     Message::Game(Msg::Press(key.to_owned()))
 }

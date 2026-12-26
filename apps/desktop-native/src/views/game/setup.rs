@@ -146,10 +146,7 @@ pub(super) fn sheet(app: &App) -> Sheet {
 pub(super) fn status(app: &App, p: Palette) -> Option<Element<'_, Message>> {
     let s = &app.game.setup;
     if let Some(error) = &s.error {
-        return Some(crate::accessibility::alert(
-            text(error.clone()).size(tokens::TYPE_14).color(p.danger),
-            || error.clone(),
-        ));
+        return Some(problem(error, tokens::TYPE_14, p));
     }
     if !s.active() {
         return None;

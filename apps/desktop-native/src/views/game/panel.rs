@@ -266,10 +266,7 @@ fn settings<'a>(app: &'a App, panel: &'a Panel, p: Palette) -> Element<'a, Messa
 fn body<'a>(app: &'a App, game: &Game, panel: &'a Panel, p: Palette) -> Element<'a, Message> {
     let mut body = column![];
     if let Some(error) = &panel.error {
-        body = body.push(crate::accessibility::alert(
-            text(error.clone()).size(tokens::TYPE_12).color(p.danger),
-            || error.clone(),
-        ))
+        body = body.push(problem(error, tokens::TYPE_12, p))
     }
     match panel.tab {
         Tab::Display | Tab::Compatibility | Tab::Advanced => {

@@ -404,10 +404,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         let line = crate::i18n::t(app.language, &refused.words);
         copy = copy
             .push(Space::new().height(tokens::SPACE_2))
-            .push(crate::accessibility::alert(
-                text(line.clone()).size(tokens::TYPE_14).color(p.danger),
-                || line,
-            ));
+            .push(problem(&line, tokens::TYPE_14, p));
     }
     if let Some(status) = super::download::status(app, game, p) {
         copy = copy.push(Space::new().height(tokens::SPACE_4)).push(status);
@@ -418,10 +415,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(line) = app.game.uninstall_error.get(&game.key()) {
         copy = copy
             .push(Space::new().height(tokens::SPACE_4))
-            .push(crate::accessibility::alert(
-                text(line.clone()).size(tokens::TYPE_14).color(p.danger),
-                || line.clone(),
-            ));
+            .push(problem(line, tokens::TYPE_14, p));
     }
     let mut buttons = column![ui::motion::layer(
         hero_buttons.wrap().vertical_spacing(tokens::SPACE_3),
@@ -578,10 +572,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         )
     }
     if let Some(error) = &app.game.page_error {
-        page = page.push(crate::accessibility::alert(
-            text(error.clone()).size(tokens::TYPE_14).color(p.danger),
-            || error.clone(),
-        ))
+        page = page.push(problem(error, tokens::TYPE_14, p))
     }
     for section in app.game.source["sections"]
         .as_array()

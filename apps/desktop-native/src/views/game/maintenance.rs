@@ -177,10 +177,7 @@ pub fn view<'a>(app: &App, panel: &Panel, p: Palette) -> Element<'a, Message> {
     let m = &panel.maintenance;
     let mut out = column![];
     if let Some(err) = &m.error {
-        out = out.push(crate::accessibility::alert(
-            text(err.clone()).size(tokens::TYPE_12).color(p.danger),
-            || err.clone(),
-        ))
+        out = out.push(problem(err, tokens::TYPE_12, p))
     }
     let Some(key) = reset_key(panel) else {
         return out.into();
