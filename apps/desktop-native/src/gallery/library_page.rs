@@ -18,6 +18,13 @@ pub const SCENES: &[Scene] = &[
         r.art();
         library::restore_focus(&mut r.app);
     }),
+    Scene("library/sync-failed", "a", |r| {
+        super::settings_pages::stores(r, "all");
+        r.app.library.games.clear();
+        r.app.accounts.stores.sync_failed.insert("steam".into());
+        r.app.connection = None;
+        library::restore_focus(&mut r.app);
+    }),
     // The first sync after a sign-in, once "account connected" has gone.
     Scene("library/first-sync", "as", |r| {
         super::settings_pages::stores(r, "out");

@@ -466,6 +466,7 @@ pub(super) async fn compatibility_dispatch(op: &str, p: &Value) -> Result<Value>
                     message: "Display overrides must be changed through settings".into(),
                     choice: None,
                     take_over: None,
+                    retry_after: None,
                 }
                 .into());
             }

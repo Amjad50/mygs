@@ -4,7 +4,7 @@
 //! opens the list of the stores without an account; a store there opens its sign-in. The
 //! logic is `state/stores.rs`; this module runs its requests and owns the windows' open state.
 //! The sign-in window is `views/dialogs/sign_in.rs`.
-mod support;
+pub(crate) mod support;
 use crate::app::{App, Message};
 use crate::bridge;
 use crate::focus::{GroupInfo, Item};
@@ -15,7 +15,7 @@ use crate::state::stores::{self, CardAction, Request, Stores, Then, View};
 use crate::ui::cover::Art;
 use crate::ui::dialog::{Hold, Kind};
 use crate::views::dialogs::sign_in;
-use crate::views::window::{Part, Picture, Sheet};
+use crate::views::window::{Part, Sheet};
 use iced::{Subscription, Task};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -61,6 +61,8 @@ pub enum Msg {
     Typed(Field, String),
     Submit(Field),
     Poll,
+    /// The downloads somebody waits for.
+    Fetch,
     Renew,
     /// The pointer came to the accounts in the bar, or left them.
     Over(bool),
@@ -99,6 +101,9 @@ impl std::fmt::Debug for Typed {
 #[derive(Default)]
 pub struct AccountsPage {
     support: Option<support::Support>,
+    /// Downloads whose store was signed in to before they ended: its first sync waits for them.
+    behind: Vec<support::Support>,
+    support_serial: u64,
     /// What the host said of the stores' support; `None` until it has answered.
     available: Option<Vec<Value>>,
     pub stores: Stores,
@@ -110,7 +115,7 @@ pub struct AccountsPage {
     /// The QR code drawn for the current QR step, by its payload.
     pub qr: Option<(String, iced::widget::image::Handle)>,
     /// What the sign-in dialog showed last; a new step moves focus to its first control.
-    pub shown: Option<View>,
+    pub shown: Option<(View, &'static str)>,
     /// The list of stores or an account's menu was open at the last sync (opening it reads the
     /// accounts again).
     pub open: bool,
@@ -207,7 +212,14 @@ pub fn refresh(app: &mut App) -> Task<Message> {
     if !app.accounts.stores.loaded {
         return boot(app);
     }
-    run(app.accounts.stores.sync_connected())
+    let resumed = support::resume(app);
+    Task::batch([resumed, run(app.accounts.stores.sync_connected())])
+}
+
+/// A short result on the status line.
+fn say(app: &mut App, words: String, good: bool) {
+    let until = std::time::Instant::now() + Duration::from_secs(4);
+    app.connection = Some((words, good, until));
 }
 
 fn open_modal(app: &mut App, name: &str, focus: &str) {
@@ -238,7 +250,7 @@ fn begin(app: &mut App, store: &str) -> Task<Message> {
     app.accounts.typed = Typed::default();
     app.accounts.shown = None;
     open_modal(app, SIGN_IN, sign_in::CANCEL);
-    run(requests)
+    Task::batch([run(requests), support::begin(app, store)])
 }
 
 fn open_menu(app: &mut App, store: &str) -> Task<Message> {
@@ -308,9 +320,6 @@ fn choose(app: &mut App, at: usize) -> Task<Message> {
 
 /// A or Enter, or a click, on one of the page's controls or its dialogs'.
 pub fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
-    if key == support::DOWNLOAD {
-        return Some(support::step(app, true));
-    }
     if sign_in::owns(key) {
         return Some(sign_in::confirm(app, key));
     }
@@ -358,20 +367,21 @@ pub fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
 pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     match msg {
         Msg::Available(result) => {
-            if let Ok(v) = result {
-                app.accounts.available = v["stores"].as_array().cloned();
-            }
-            Task::none()
+            let stores = result.ok().and_then(|v| v["stores"].as_array().cloned());
+            stores.map_or_else(Task::none, |stores| support::arrived(app, stores))
         }
-        Msg::Support(rev, r) => support::reply(app, rev, r),
+        Msg::Support(serial, r) => support::reply(app, serial, r),
         Msg::Reply(then, result) => {
-            if support::required(app, &then, &result) {
-                return Task::none();
+            if let Some(task) = support::required(app, &then, &result) {
+                return task;
             }
             if matches!(then, Then::Action(..)) {
                 app.settings_page.store_busy = false;
             }
             let signed_out = matches!(then, Then::SignedOut(_));
+            if let (Then::SignedOut(store), Ok(_)) = (&then, &result) {
+                support::forget(app, store);
+            }
             if let Err(error) = &result {
                 let code = error["code"]
                     .as_str()
@@ -387,14 +397,15 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 app.accounts.typed.answered(&result);
             }
             let failed = result.is_err();
-            let out = app.accounts.stores.reply(then, result, now_secs());
+            let mut out = app.accounts.stores.reply(then, result, now_secs());
+            let deferred = support::defer_sync(app, &mut out.requests);
             if signed_out {
                 app.accounts.confirm = None;
                 if app.route.modal == SIGN_OUT {
                     close_modal(app);
                 }
             }
-            let mut tasks = vec![run(out.requests)];
+            let mut tasks = vec![deferred, run(out.requests)];
             if out.refresh {
                 // The games of a first sync are read now: still no empty library.
                 app.library.loading |=
@@ -406,8 +417,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             }
             let notice = std::mem::take(&mut app.accounts.stores.notice);
             if !notice.is_empty() {
-                let until = std::time::Instant::now() + Duration::from_secs(4);
-                app.connection = Some((notice, !failed, until));
+                say(app, notice, !failed);
             }
             if out.show_window {
                 // The sign-in window had the focus; the app's comes back as it was (`window.show`).
@@ -425,6 +435,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             confirm(app, &key).unwrap_or_else(Task::none)
         }
         Msg::Typed(field, value) => {
+            // What is being changed is not sent by itself any more.
+            app.accounts.stores.release_form();
             let typed = &mut app.accounts.typed;
             match field {
                 Field::User => typed.user = value,
@@ -435,10 +447,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Submit(field) => sign_in::submit(app, field),
         Msg::Renew => run(app.accounts.stores.reload_accounts()),
-        Msg::Poll if app.accounts.support.is_some() => support::step(app, false),
-        Msg::Poll if support::polling(app) && app.accounts.stores.poll_due().is_none() => {
-            support::available()
-        }
+        Msg::Fetch => support::poll(app),
         Msg::Poll => {
             let requests = app.accounts.stores.poll();
             run(requests)
@@ -451,6 +460,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
 pub fn sync(app: &mut App) -> Task<Message> {
     let mut requests = Vec::new();
     keep_pictures(app);
+    if app.discarding.is_some() {
+        // The person is leaving: what was typed is not sent by itself.
+        app.accounts.stores.release_form();
+    }
     let open = matches!(app.route.modal.as_str(), CHOOSE | MENU);
     let opening = open && !app.accounts.open;
     if opening {
@@ -523,19 +536,21 @@ fn settle(app: &mut App) {
 
 /// The sign-in waits on the store or its window: poll it.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    if support::polling(app) {
-        return Some(iced::time::every(STEP_POLL).map(|_| Message::Accounts(Msg::Poll)));
-    }
+    // A download and the sign-in go on beside each other, each with its own clock.
+    let fetch = support::polling(app)
+        .then(|| iced::time::every(support::EVERY).map(|_| Message::Accounts(Msg::Fetch)));
     let every = match app.accounts.stores.poll_due() {
         Some(stores::Poll::Step) => STEP_POLL,
         Some(stores::Poll::Web) => WEB_POLL,
         None => {
             let connecting = app.accounts.stores.connecting();
             let every = if connecting { CONNECTING } else { RENEW };
-            return Some(iced::time::every(every).map(|_| Message::Accounts(Msg::Renew)));
+            let renew = iced::time::every(every).map(|_| Message::Accounts(Msg::Renew));
+            return Some(Subscription::batch(fetch.into_iter().chain([renew])));
         }
     };
-    Some(iced::time::every(every).map(|_| Message::Accounts(Msg::Poll)))
+    let poll = iced::time::every(every).map(|_| Message::Accounts(Msg::Poll));
+    Some(Subscription::batch(fetch.into_iter().chain([poll])))
 }
 
 /// An open list has the pad to itself.
@@ -636,7 +651,7 @@ fn chooser(app: &App) -> Sheet {
 pub(crate) fn sheet(app: &App) -> Option<Sheet> {
     match app.route.modal.as_str() {
         CHOOSE => Some(chooser(app)),
-        SIGN_IN => support::sheet(app).or_else(|| sign_in::sheet(app)),
+        SIGN_IN => sign_in::sheet(app),
         SIGN_OUT => {
             let store = app.accounts.confirm.as_deref()?;
             let stores = &app.accounts.stores;

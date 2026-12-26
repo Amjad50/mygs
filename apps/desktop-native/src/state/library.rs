@@ -24,6 +24,8 @@ pub enum EmptyAction {
     ClearFilters,
     BrowseLibrary,
     SignIn,
+    /// The first sync of a store failed: once more.
+    Sync,
     PairDevice,
 }
 

@@ -42,6 +42,50 @@ pub enum Kind {
     Centred,
 }
 
+/// A download the window goes on with, between its body and its answers, so that it is seen in a
+/// small window too. Without words it only keeps its room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Load {
+    pub words: String,
+    /// At the end of the line, for example how much of it is there.
+    pub detail: String,
+    /// From 0 to 1; without one a piece runs through the track, or it is empty while `idle`.
+    pub value: Option<f64>,
+    pub idle: bool,
+    pub failed: bool,
+}
+const LOAD_LINE: f32 = tokens::SPACE_5;
+const LOAD: f32 = tokens::SPACE_3 + LOAD_LINE + tokens::SPACE_1 + tokens::PROGRESS_HEIGHT;
+
+fn load<'a, M: 'a>(load: Load, p: Palette) -> Element<'a, M> {
+    let ink = if load.failed { p.warn } else { p.muted };
+    if load.words.is_empty() {
+        return Space::new().height(LOAD).into();
+    }
+    let word = move |words: String| {
+        text(super::words(words))
+            .size(tokens::TYPE_12)
+            .color(ink)
+            .shaping(iced::widget::text::Shaping::Advanced)
+            .wrapping(iced::widget::text::Wrapping::None)
+    };
+    let said = load.words.clone();
+    let line = row![
+        container(word(load.words)).width(Length::Fill).clip(true),
+        word(load.detail)
+    ]
+    .spacing(tokens::SPACE_3);
+    let bar = super::progress::bar(load.value, super::progress::Look::Bar, load.idle, p);
+    let bar = crate::accessibility::progress(bar, "window-load", || said, load.value);
+    column![
+        Space::new().height(tokens::SPACE_3),
+        container(line).height(LOAD_LINE),
+        Space::new().height(tokens::SPACE_1),
+        bar,
+    ]
+    .into()
+}
+
 /// What a caller says about a window. The rest is decided here, once: the card, the X, the
 /// scrim, the gaps, the size and scrolling, the order of the parts, and motion.
 pub struct Window<'a, M> {
@@ -53,6 +97,7 @@ pub struct Window<'a, M> {
     /// What was sent and is not answered yet: beside the answers, where it does not scroll away
     /// and moves nothing.
     pub sent: Option<String>,
+    pub load: Option<Load>,
     /// In the order they stand (`state::dialogs::answers`); `layer` takes the same list. A
     /// locked one takes no press.
     pub answers: Vec<Choice>,
@@ -97,6 +142,7 @@ impl<'a, M: Clone + 'static> Window<'a, M> {
             self.kind,
             self.size,
         );
+        let room = room - self.load.as_ref().map_or(0., |_| LOAD);
         let sides = iced::Padding {
             left: tokens::DIALOG_PAD,
             right: tokens::DIALOG_PAD,
@@ -134,6 +180,9 @@ impl<'a, M: Clone + 'static> Window<'a, M> {
             let body = super::scroll::beside(body, tokens::SPACE_2, tokens::SPACE_2);
             let body = super::motion::follow(body, self.focus.clone(), true);
             parts = parts.push(container(body).max_height(room));
+        }
+        if let Some(line) = self.load {
+            parts = parts.push(container(load(line, p)).padding(sides));
         }
         if let Some(words) = self.error {
             let line = text(super::words(words.as_str()))
@@ -788,6 +837,7 @@ mod window_tests {
             body: Some(Space::new().height(high).into()),
             error: None,
             sent: None,
+            load: None,
             answers,
             prefix: "a:",
             close: "close".into(),

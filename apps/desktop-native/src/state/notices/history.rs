@@ -19,6 +19,7 @@ fn action(value: &Action) -> Option<Value> {
     let (kind, target) = match value {
         Action::OpenGame(id) => ("open_game", json!(id)),
         Action::OpenJob(id) => ("open_job", json!(id)),
+        Action::SignIn(store) => ("sign_in", json!(store)),
         Action::ExtensionUpdate {
             id,
             version,

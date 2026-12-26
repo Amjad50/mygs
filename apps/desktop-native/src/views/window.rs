@@ -76,7 +76,6 @@ pub(crate) enum Part {
         high: f32,
         act: fn(text_editor::Action) -> Message,
     },
-    Progress(Option<f64>, String),
     /// Steps by name, and the one that is on.
     Steps(Vec<&'static str>, usize),
     Picture(Picture),
@@ -266,6 +265,7 @@ pub(crate) struct Sheet {
     pub error: Option<String>,
     /// See `Window::sent`.
     pub sent: Option<String>,
+    pub load: Option<ui::dialog::Load>,
     pub answers: Vec<Choice>,
     /// What the answers' focus keys begin with.
     pub prefix: &'static str,
@@ -523,6 +523,7 @@ fn window<'a>(
         body,
         error: sheet.error,
         sent: sheet.sent,
+        load: sheet.load,
         answers: sheet.answers,
         prefix: sheet.prefix,
         close,
@@ -752,11 +753,6 @@ impl<'a> Place<'a, '_> {
                 column![line(label, p.fg), entry]
                     .spacing(tokens::SPACE_2)
                     .into()
-            }
-            Part::Progress(fraction, words) => {
-                let bar = ui::progress::bar(*fraction, ui::progress::Look::Bar, false, p);
-                let said = words.clone();
-                crate::accessibility::progress(bar, "window-progress", || said, *fraction)
             }
             Part::Steps(names, at) => views::library::steps::steps(names, *at, p),
             Part::Picture(picture) => {

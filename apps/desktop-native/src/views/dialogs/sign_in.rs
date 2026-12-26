@@ -19,6 +19,8 @@ pub const CANCEL: &str = "signin:cancel";
 const AGREEMENT: &str = "signin:agreement";
 const CONTINUE: &str = "signin:continue";
 const RETRY: &str = "signin:retry";
+/// Retry of the store's download.
+const FETCH: &str = "signin:fetch";
 const USE_PASSWORD: &str = "signin:use-password";
 const USE_QR: &str = "signin:use-qr";
 const USE_BROWSER: &str = "signin:use-browser";
@@ -76,6 +78,16 @@ fn qr_window(app: &App, view: View) -> bool {
     matches!(view, View::Qr | View::Idle)
         && current(app).is_some_and(|s| s.methods.first().is_some_and(|m| m == "qr"))
         && current(app).is_some_and(|s| s.methods.iter().any(|m| m == "web_page"))
+}
+
+/// What is on screen now.
+pub(crate) fn shown(app: &App) -> View {
+    view_of(app).1
+}
+
+/// What was typed waits for the store's support.
+fn held(app: &App) -> bool {
+    current(app).is_some_and(|s| s.held == Some(stores::Asked::Form))
 }
 
 fn view_of(app: &App) -> (usize, View) {
@@ -215,11 +227,15 @@ pub fn settle(app: &mut App) -> Task<Message> {
         None => app.accounts.qr = None,
     }
     let (_, view) = view_of(app);
-    if app.accounts.shown == Some(view) {
-        return Task::none();
-    }
-    app.accounts.shown = Some(view);
     let key = initial(app);
+    let before = app.accounts.shown.replace((view, key));
+    if let Some((of, first)) = before.filter(|(of, _)| *of == view) {
+        // The ways to sign in can come while the step loads. Who has moved on stays there.
+        let still = app.focus.focused.as_deref() == Some(first);
+        if of != View::Loading || first == key || !still {
+            return Task::none();
+        }
+    }
     app.focus.focus(key);
     if app.discarding.is_some() {
         // The text cursor stays out of the step behind the question.
@@ -247,7 +263,7 @@ pub fn submit(app: &mut App, field: Field) -> Task<Message> {
         Field::Code => View::Code,
         Field::User | Field::Password => View::Password,
     };
-    if busy(app) || view != expected {
+    if busy(app) || held(app) || view != expected {
         return Task::none();
     }
     match field {
@@ -255,12 +271,19 @@ pub fn submit(app: &mut App, field: Field) -> Task<Message> {
             app.focus.focus(PASSWORD);
             operation::focus(PASSWORD)
         }
-        Field::Password => {
-            let typed = &app.accounts.typed;
-            run(app.accounts.stores.password(&typed.user, &typed.password))
-        }
-        Field::Code => run(app.accounts.stores.code(&app.accounts.typed.code)),
+        Field::Password | Field::Code => send_form(app),
     }
+}
+
+/// Sends what the shown form holds.
+pub(crate) fn send_form(app: &mut App) -> Task<Message> {
+    let typed = &app.accounts.typed;
+    let stores = &mut app.accounts.stores;
+    run(match stores::sign_in_view(stores.sign_in.as_ref()).1 {
+        View::Password => stores.password(&typed.user, &typed.password),
+        View::Code => stores.code(&typed.code),
+        _ => Vec::new(),
+    })
 }
 
 /// The link of a code or QR step, opened in the owner's browser.
@@ -315,7 +338,14 @@ pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
         }
         RETRY => {
             app.accounts.shown = None;
-            run(stores.begin_sign_in(&store))
+            let begun = run(stores.begin_sign_in(&store));
+            Task::batch([begun, accounts::support::begin(app, &store)])
+        }
+        FETCH => {
+            // Its button goes, so the focus does not stay on it.
+            app.accounts.shown = None;
+            let again = accounts::support::again(app);
+            Task::batch([again, settle(app)])
         }
         USE_PASSWORD => run(stores.choose("password")),
         USE_QR => {
@@ -388,7 +418,9 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
         }
         View::Qr | View::Idle | View::Loading => {
             let code = app.accounts.qr.as_ref().filter(|_| shown == View::Qr);
-            parts.push(Part::Picture(if shown == View::Idle {
+            // The step cannot come before the store's download.
+            let stopped = shown == View::Loading && !busy && accounts::support::failed(app);
+            parts.push(Part::Picture(if shown == View::Idle || stopped {
                 Picture::Icon("qr-code")
             } else {
                 Picture::Qr(code.map(|(_, data)| data.clone()))
@@ -397,7 +429,7 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
                 // A code any phone camera opens; the store's app is not needed.
                 View::Qr if linked => tr("Scan with your phone").to_owned(),
                 View::Qr => named(later("Scan with the {name} app")),
-                View::Idle => tr("Sign-in stopped").to_owned(),
+                _ if shown == View::Idle || stopped => tr("Sign-in stopped").to_owned(),
                 _ => named(later("Preparing {name} sign-in…")),
             }));
             parts.extend(link.filter(|_| shown == View::Qr));
@@ -491,7 +523,11 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
     let mut answers = answers(choice(CANCEL, tr("Cancel")), None, action);
     answers.splice(1..1, quiet);
     for answer in &mut answers[1..] {
-        answer.waits = busy;
+        answer.waits = busy || held(app);
+    }
+    if matches!(shown, View::Loading | View::Exchanging) && accounts::support::failed(app) {
+        // It arrives late, so it takes neither the fill nor the focus.
+        answers.push(choice(FETCH, tr("Retry")));
     }
     // Focus enters on a way to sign in, so with the mouse Cancel is not the filled one either.
     if initial(app) != CANCEL {
@@ -505,7 +541,8 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
         title: named(later("Sign in to {name}")),
         body: steps.into_iter().chain([stage]).collect(),
         error: error.filter(|words| !words.is_empty()),
-        sent: (busy && matches!(shown, View::Password | View::Code))
+        load: accounts::support::load(app, shown),
+        sent: ((busy || held(app)) && matches!(shown, View::Password | View::Code))
             .then(|| tr("Signing in").to_owned()),
         answers,
         close: Some(CANCEL),

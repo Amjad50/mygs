@@ -562,6 +562,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 app.route.focus_before = Some("library-empty".into());
                 return task;
             }
+            EmptyAction::Sync => return crate::views::settings::accounts::refresh(app),
             EmptyAction::PairDevice => app.go(Section::Devices),
         },
         Msg::Open(key) => open(app, &key),
@@ -643,7 +644,19 @@ pub fn waiting(app: &App) -> bool {
 fn empty_state(app: &App) -> crate::state::library::EmptyState {
     use crate::views::settings::accounts;
     let sign_in = !accounts::known(app) || accounts::more(app);
-    app.library.empty_state(favorites(app), sign_in)
+    let state = app.library.empty_state(favorites(app), sign_in);
+    // The library is only empty because it could not be read.
+    if matches!(state.on, EmptyAction::SignIn | EmptyAction::PairDevice)
+        && app.accounts.stores.first_sync_failed()
+    {
+        return crate::state::library::EmptyState {
+            icon: "circle-alert",
+            line: tr("Sync failed"),
+            action: "common.retry",
+            on: EmptyAction::Sync,
+        };
+    }
+    state
 }
 
 /// Focus back on the shelf (`restoreFocus`): the focused game's tile, else the open section.

@@ -465,11 +465,52 @@ pub const SCENES: &[Scene] = &[
             &[json!({"step": "browser_capture", "url": "https://example.org/sign-in"})],
         );
     }),
-    Scene("settings/sign-in-support", "", |r| {
-        begin(r, "steam", &[]);
-        let then = Account::Step("steam".into(), r.app.accounts.stores.revision());
-        let error = Err(json!({"code": "store-support-required", "message": "Needs support"}));
-        r.send(Message::Accounts(accounts::Msg::Reply(then, error)));
+    // The store's download beside its sign-in.
+    Scene("settings/sign-in-load-notice", "as", |r| {
+        begin(r, "steam", &[notice()]);
+        loads(r, load("downloading", 9_437_184, None));
+    }),
+    Scene("settings/sign-in-load-code", "as", |r| {
+        load_code(r);
+        loads(r, load("downloading", 27_262_976, None));
+    }),
+    Scene("settings/sign-in-load-unpacking", "", |r| {
+        load_code(r);
+        loads(r, load("unpacking", 63_245_127, None));
+    }),
+    Scene("settings/sign-in-load-password", "as", |r| {
+        load_password(r);
+        loads(r, load("downloading", 44_040_192, None));
+    }),
+    Scene("settings/sign-in-load-retrying", "a", |r| {
+        load_code(r);
+        let now = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_secs_f64();
+        loads(r, load("retrying", 27_262_976, Some(now + 12.)));
+    }),
+    Scene("settings/sign-in-load-full", "as", |r| {
+        load_code(r);
+        loads(
+            r,
+            Err(json!({"code": "storage-full", "message": "Full",
+            "choice": {"choice": "free_space", "bytes_needed": 232_450_943}})),
+        );
+    }),
+    Scene("settings/sign-in-load-failed", "", |r| {
+        load_password(r);
+        loads(
+            r,
+            Err(json!({"code": "store-support-failed", "message": "No"})),
+        );
+    }),
+    Scene("settings/sign-in-too-many", "", |r| {
+        begin(r, "steam", &[json!({"step": "password"})]);
+        refused_step(
+            r,
+            json!({"code": "rate-limited", "message": "Wait", "retry_after": 240}),
+        );
     }),
 ];
 
@@ -814,6 +855,45 @@ fn notice() -> Value {
     json!({"step": "notice", "version": "1", "text": "This is not an official client of the \
         store. It signs in as you, on this device.",
         "link": {"label": "Subscriber agreement", "url": "https://example.org/agreement"}})
+}
+
+fn load(step: &str, done: u64, retry_at: Option<f64>) -> Result<Value, Value> {
+    let total = 63_245_127_u64;
+    Ok(
+        json!({"done": false, "job": "j", "step": step, "progress": done as f64 / total as f64,
+        "done_bytes": done, "total_bytes": total, "retry_at": retry_at}),
+    )
+}
+/// The host's word on the download of the open sign-in.
+fn loads(r: &mut Room, reply: Result<Value, Value>) {
+    r.send(Message::Accounts(accounts::Msg::Support(1, reply)));
+}
+fn refused_step(r: &mut Room, error: Value) {
+    let then = Account::Step("steam".into(), r.app.accounts.stores.revision());
+    r.send(Message::Accounts(accounts::Msg::Reply(then, Err(error))));
+}
+fn needs_support() -> Value {
+    json!({"code": "store-support-required", "message": "Needs support"})
+}
+/// The code cannot come before the download.
+fn load_code(r: &mut Room) {
+    let methods = json!({"step": "choose", "methods": ["qr", "password"]});
+    begin(r, "steam", &[notice(), methods]);
+    refused_step(r, needs_support());
+}
+/// Sign in was pressed before the download was there.
+fn load_password(r: &mut Room) {
+    let methods = json!({"step": "choose", "methods": ["password", "qr"]});
+    begin(r, "steam", &[methods, json!({"step": "password"})]);
+    for (field, words) in [
+        (accounts::Field::User, "robin"),
+        (accounts::Field::Password, "made-up"),
+    ] {
+        r.send(Message::Accounts(accounts::Msg::Typed(field, words.into())));
+    }
+    r.app.focus.focus("signin:submit");
+    r.pad("confirm");
+    refused_step(r, needs_support());
 }
 
 /// The sign-in of a store after these steps.

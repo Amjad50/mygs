@@ -109,6 +109,18 @@ fn open(record: &JobRecord) -> Action {
     }
 }
 
+/// What a finished job offers. The support somebody wanted to sign in with leads back there.
+fn ready(record: &JobRecord) -> Action {
+    use super::store_content::{REASON, Reason};
+    if sign_in_support(record) && record.payload[REASON] == Reason::SignIn.word() {
+        return Action {
+            kind: "sign_in".into(),
+            target: record.store.clone().into(),
+        };
+    }
+    open(record)
+}
+
 fn open_job(record: &JobRecord) -> Action {
     Action {
         kind: "open_job".into(),
@@ -222,7 +234,7 @@ pub fn on_job_event(
                 Severity::Info,
                 &format!("{} is ready", name(&record)),
                 "",
-                Some(open(&record)),
+                Some(ready(&record)),
             );
         }
         JobEvent::NeedsOwner(id) => {
@@ -606,6 +618,14 @@ mod tests {
         assert_eq!(list[0].title, "Download is ready");
         assert_eq!(list[0].action.as_ref().unwrap().kind, "open_job");
         assert_eq!(list[0].action.as_ref().unwrap().target, "t1");
+        // Support somebody wanted to sign in with leads back into the sign-in.
+        let mut support = record("t2", JobKind::ToolInstall, JobPhase::Completed);
+        support.game_id = None;
+        support.payload = json!({"signIn": true, "reason": "sign-in"});
+        assert_eq!(ready(&support).kind, "sign_in");
+        assert_eq!(ready(&support).target, "steam");
+        support.payload["reason"] = json!("game-setup");
+        assert_eq!(ready(&support).kind, "open_job");
         for kind in [JobKind::CloudUpload, JobKind::Verify, JobKind::Uninstall] {
             let job = record("q", kind, JobPhase::Completed);
             feed(&s, &[job], JobEvent::Completed("q".into()));

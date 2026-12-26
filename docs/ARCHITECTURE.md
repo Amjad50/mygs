@@ -167,7 +167,8 @@ can have several: the first in the list is what its sign-in needs, the others ar
   full disk, which is checked before the first byte, end the job. `setup.step` and `stores.available` give `done_bytes`,
   `total_bytes`, `progress` and a `step` of `waiting`, `downloading`, `retrying` (with `retry_at`) or `unpacking`, counted
   over the components that are waited for. A `setup.step` that ends on a full disk names `bytes_needed` in its `choice`.
-- **When:** a store without an account downloads nothing by itself. A sign-in asks first, and its download starts at
+- **When:** a store without an account downloads nothing by itself. The press on a store starts its sign-in and this
+  download together, at
   once, also while a game runs; tools that MyGS fetches by itself, such as Proton, wait until it is there. Signing in
   or out never stops it. In the background, and only while no game runs or streams, the host fetches the sign-in
   component of a store with an account, and a new version of any other component that was here before. After an update is installed, the host that still runs fetches what

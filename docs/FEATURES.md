@@ -19,11 +19,11 @@ moves in [design](design.md).
 ## Stores
 
 - Steam, Epic Games, GOG and Amazon Games are built in. A store you are not signed in to runs nothing.
-- One account per store on each host. Sign-in happens on the host's own screen, through the store's own page or QR code. The next step shows at once, also while the store prepares it; a store that only signs in on its page opens its window by itself. What was typed stays in the form until the store has answered and is wiped then: a rejected password keeps the name, a lost connection keeps both.
+- One account per store on each host. Sign-in happens on the host's own screen, through the store's own page or QR code. The next step shows at once, also while the store prepares it; a store that only signs in on its page opens its window by itself. What was typed stays in the form until the store has answered and is wiped then: a rejected password keeps the name, a lost connection keeps both. Only the step that needs the store's support waits for it and then goes on by itself; Epic's QR code and GOG's window need none.
   Session secrets are kept in the desktop's Secret Service.
 - MyGS uses each store's own services with your own account and respects what you own. It does not sell anything.
 - Steam games run with or without the Steam app open.
-- MyGS does not carry what each store needs to work: it downloads this support when you sign in, after asking. The
+- MyGS does not carry what each store needs to work: it downloads this support when you sign in: pressing the store starts it, under the first step. The
   download goes ahead of games, goes on after a lost connection or a restart, and shows how far it is. For stores you use,
   a new version is fetched in the background, never while you play, and after an update of MyGS before its restart if
   there is time.
