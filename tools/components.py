@@ -58,9 +58,8 @@ def address(name, version):
 
 
 def pack(folder, inside, output, only=None):
-    """A tar.zst with the same bytes for the same files. Returns the size of the files in it."""
+    """A tar.zst with the same bytes for the same files. Returns the size it unpacks to, tar headers included."""
     plain = output.with_suffix('')
-    total = 0
     with tarfile.open(plain, 'w', format=tarfile.GNU_FORMAT) as archive:
         for path in sorted(p for p in folder.rglob('*') if p.is_file()):
             relative = path.relative_to(folder)
@@ -73,10 +72,10 @@ def pack(folder, inside, output, only=None):
             info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
             with path.open('rb') as stream:
                 archive.addfile(info, stream)
-            total += info.size
+    unpacked = plain.stat().st_size
     # A window of 128 MB is the most a decoder accepts without being told.
     subprocess.run(['zstd', '-q', '-f', '-19', '--long=27', '-T0', '--rm', str(plain), '-o', str(output)], check=True)
-    return total
+    return unpacked
 
 
 def entries(path=None):

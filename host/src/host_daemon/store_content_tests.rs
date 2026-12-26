@@ -1012,3 +1012,41 @@ async fn a_followed_download_posts_no_notice() {
         .unwrap();
     assert_eq!((notices(&job, &done), notices(&job, &failed)), (0, 0));
 }
+
+/// Every listed component from its real address: stopped on the way, it goes on from the bytes
+/// on disk and ends checked and in place.
+#[test]
+#[ignore = "network"]
+fn every_listed_component_arrives_from_its_server() {
+    let dir = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        for component in ["steam", "epic", "gog", "amazon"]
+            .into_iter()
+            .flat_map(content::components)
+        {
+            let folder = dir.path().join(&component.store).join(&component.name);
+            scope.spawn(move || {
+                let (progress, seen) = watch::channel(Progress::default());
+                let done = || seen.borrow().done.unwrap_or(0);
+                let half = component.size / 2;
+                let run = |stop: &dyn Fn() -> bool| {
+                    fetch_component(&component, &folder, &Curl, &progress, stop, &|| true)
+                };
+                let started = Instant::now();
+                let whole = run(&|| done() > half).unwrap();
+                let kept =
+                    std::fs::metadata(folder.join(component.partial())).map_or(0, |m| m.len());
+                assert!(whole || (kept > half && !component.ready(&folder)));
+                assert!(run(&|| false).unwrap());
+                assert!(component.ready(&folder));
+                println!(
+                    "{}: {} bytes kept of {}, whole after {:?}",
+                    component.name,
+                    kept,
+                    component.size,
+                    started.elapsed()
+                );
+            });
+        }
+    });
+}

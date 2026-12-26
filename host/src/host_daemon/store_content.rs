@@ -929,16 +929,38 @@ fn report_unpacking(component: &Component, progress: &watch::Sender<Progress>) {
 }
 
 fn sync_tree(path: &Path) -> Result<()> {
-    let kind = std::fs::symlink_metadata(path)?.file_type();
-    if kind.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            sync_tree(&entry?.path())?;
+    fn collect(path: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+        let kind = std::fs::symlink_metadata(path)?.file_type();
+        if kind.is_dir() {
+            for entry in std::fs::read_dir(path)? {
+                collect(&entry?.path(), found)?;
+            }
         }
+        if !kind.is_symlink() {
+            found.push(path.to_owned());
+        }
+        Ok(())
     }
-    if !kind.is_symlink() {
-        std::fs::File::open(path)?.sync_all()?;
-    }
-    Ok(())
+    let mut found = vec![];
+    collect(path, &mut found)?;
+    // Side by side: one after the other, the thousands of small files of a component take many seconds.
+    let each = found.len().div_ceil(32).max(1);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = found
+            .chunks(each)
+            .map(|part| {
+                scope.spawn(|| {
+                    part.iter()
+                        .try_for_each(|path| std::fs::File::open(path)?.sync_all())
+                })
+            })
+            .collect();
+        parts.into_iter().try_for_each(|part| {
+            part.join()
+                .map_err(|_| anyhow::anyhow!("Store support not written"))?
+                .map_err(Into::into)
+        })
+    })
 }
 
 fn sha256_file(path: &Path) -> Result<String> {

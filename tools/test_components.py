@@ -43,7 +43,9 @@ class ComponentsTests(unittest.TestCase):
             digests = set()
             for index in range(2):
                 target = root / f'{index}.tar.zst'
-                self.assertEqual(components.pack(folder, 'steam-runtime', target, {'native/run'}), 7)
+                unpacked = components.pack(folder, 'steam-runtime', target, {'native/run'})
+                plain = subprocess.run(['zstd', '-dc', str(target)], check=True, capture_output=True).stdout
+                self.assertEqual(unpacked, len(plain))
                 digests.add(components.digest(target))
                 (folder / 'native/run').touch()
             self.assertEqual(len(digests), 1)
