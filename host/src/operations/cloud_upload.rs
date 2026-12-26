@@ -18,6 +18,18 @@ pub const STORE: &str = "steam";
 pub const EPIC_CLOUD_STORE: &str = "epic-cloud";
 /// Retries the journal entry with this recovery id until the job's stop turns true;
 /// returns the state it ended in.
+/// Steam's components are still on their way, right after an update: the upload looks again in
+/// `CORE_LOOK` seconds instead of an hour.
+#[derive(Debug)]
+pub struct CoreComing;
+impl std::fmt::Display for CoreComing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Steam's components are not downloaded yet")
+    }
+}
+impl std::error::Error for CoreComing {}
+const CORE_LOOK: u32 = 60;
+
 pub type Upload = Arc<
     dyn Fn(
             String,
@@ -49,6 +61,12 @@ fn temporary(message: &str, cause: String) -> JobError {
 /// The job outcome of one Steam retry, decided by the typed code Steam's adapter gives the
 /// failure.
 pub fn outcome(result: Result<CloudState>) -> Result<Outcome, JobError> {
+    if result.as_ref().is_err_and(|error| error.is::<CoreComing>()) {
+        return Err(JobError {
+            retry_after: Some(CORE_LOOK),
+            ..temporary("Waiting for Steam support", CoreComing.to_string())
+        });
+    }
     let error = match result {
         Ok(CloudState::UpToDate) => return Ok(Outcome::Completed(json!({"state": "up_to_date"}))),
         Ok(state) => {
@@ -859,4 +877,21 @@ mod tests {
         );
         registry.shutdown().await;
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_upload_looks_again_soon_while_the_core_is_coming() {
+    let retry = |error: anyhow::Error| {
+        let error = outcome(Err(error)).unwrap_err();
+        assert_eq!(error.category, ErrorCategory::Temporary);
+        error.retry_after
+    };
+    assert_eq!(retry(CoreComing.into()), Some(CORE_LOOK));
+    let offline = mygs_store_contract::StoreError::new(
+        ErrorCategory::Temporary,
+        mygs_store_contract::codes::CONNECTION_REQUIRED,
+        "Offline",
+    );
+    assert_eq!(retry(offline.into()), Some(CLOUD_RETRY_SECONDS));
 }

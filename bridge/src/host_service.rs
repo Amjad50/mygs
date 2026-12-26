@@ -267,31 +267,45 @@ async fn ensure_running_with(
 }
 
 /// A package manager replaced MyGS while its host kept running: that host has lost the programs
-/// it was started with. It is stopped here when nothing runs or downloads; true then. Otherwise
-/// the app offers the restart that finishes an update.
-async fn replaced_host_stopped(systemd: &Systemd) -> bool {
-    let Some(pid) = crate::bridge::host_pid().await else {
-        return false;
+/// it was started with. True when it can make room for the new one: nothing runs or downloads.
+/// Otherwise the app offers the restart that finishes an update.
+async fn gives_way() -> bool {
+    let replaced = async {
+        let pid = crate::bridge::host_pid().await?;
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        // The new one must be there: a removed MyGS keeps the host it has.
+        let path = exe.to_str()?.strip_suffix(" (deleted)")?;
+        Path::new(path).is_file().then_some(())
     };
-    let gone = std::fs::read_link(format!("/proc/{pid}/exe"))
-        .is_ok_and(|exe| exe.to_string_lossy().ends_with(" (deleted)"));
-    if !gone {
+    if replaced.await.is_none() {
+        crate::update::restart_waits(false);
         return false;
     }
-    let say = |text: &str| mygs_library::log::line("update", text);
-    match crate::bridge::restart_blocked().await {
-        Ok(None) => match stop_running(systemd, HOST_STOP).await {
-            Ok(()) => {
-                say("the host of the version before was stopped");
-                return true;
-            }
-            Err(error) => say(&format!("the replaced host did not stop: {error:#}")),
-        },
-        Ok(Some(reason)) => say(&format!("the replaced host stays for now: {reason}")),
-        Err(error) => say(&format!("the replaced host could not be asked: {error:#}")),
+    let blocked = crate::bridge::restart_blocked().await;
+    if !matches!(blocked, Ok(None)) {
+        mygs_library::log::line(
+            "update",
+            &format!("the replaced host stays for now: {blocked:?}"),
+        );
     }
-    crate::update::restart_waits();
-    false
+    let gives_way = matches!(blocked, Ok(None));
+    crate::update::restart_waits(!gives_way);
+    gives_way
+}
+
+async fn replaced_host_stopped(systemd: &Systemd) -> bool {
+    if !gives_way().await {
+        return false;
+    }
+    let stopped = stop_running(systemd, HOST_STOP).await;
+    if let Err(error) = &stopped {
+        crate::update::restart_waits(true);
+        mygs_library::log::line(
+            "update",
+            &format!("the replaced host did not stop: {error:#}"),
+        );
+    }
+    stopped.is_ok()
 }
 
 async fn spawn_detached(launch: Launch) -> Result<HostOwner> {
@@ -821,9 +835,14 @@ sys.stdout.write(ns['host_unit_text'](home/'myhost',env))
         assert_eq!(crate::bridge::host_pid().await, Some(first), "a game runs");
         assert_eq!(crate::update::status()["step"], "restart");
         std::fs::remove_file(f.path().join("playing")).unwrap();
+        // A MyGS that was removed keeps the host it has.
+        std::fs::remove_file(&program).unwrap();
+        assert!(!gives_way().await);
+        install();
         start().await;
         assert!(answers_now().await);
         assert_ne!(crate::bridge::host_pid().await, Some(first));
+        assert!(crate::update::status().is_null(), "nothing left to finish");
         stop_with(&systemd, Duration::from_secs(10)).await.unwrap();
     }
 
