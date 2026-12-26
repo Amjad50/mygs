@@ -10,6 +10,7 @@
 //!   other that was here before, never while a game runs.
 //! - A download goes on from the bytes it has, also after a restart, and is tried again until
 //!   the network is back. A component gets its folder only when it is complete and checked.
+//! - A store hears once of each component that arrived (`HostPolicy::component_arrived`).
 //! - Host start removes the other versions of a component that is there.
 //!
 //! - `stores.available`: every built-in store with its content state, its components and
@@ -21,7 +22,7 @@
 //! `stores.json` and cancels their unfinished support jobs; their shared environments stay on
 //! disk.
 use super::Shared;
-use super::store_registry::{RESERVED_IDS, StoreRegistry};
+use super::store_registry::{ComponentArrived, RESERVED_IDS, StoreRegistry};
 use crate::operations::jobs;
 use crate::operations::transfers::{COMPONENT, Registry, WAITED, WorkFuture, Worker};
 use anyhow::{Context, Result, ensure};
@@ -376,10 +377,11 @@ impl Added {
             };
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                let used = policy
-                    .content
-                    .iter()
-                    .any(|c| name == c.folder() || (name == c.partial() && !c.ready(&folder)));
+                let used = policy.content.iter().any(|c| {
+                    name == c.folder()
+                        || name == unannounced(c)
+                        || (name == c.partial() && !c.ready(&folder))
+                });
                 let replaced = policy
                     .content
                     .iter()
@@ -463,6 +465,7 @@ impl Added {
             return Ok(json!({"done": true}));
         };
         let mut reply = self.progress(id, needed);
+        self.jobs.watched(&current);
         reply["done"] = json!(false);
         reply["job"] = json!(current);
         Ok(reply)
@@ -476,6 +479,18 @@ impl Added {
             .filter(|component| !component.ready(&folder))
             .map(|component| space_for(component, &folder))
             .sum())
+    }
+
+    fn announce_waiting(&self) {
+        for id in self.builtin() {
+            let Ok(policy) = self.stores.policy(&id) else {
+                continue;
+            };
+            for component in &policy.content {
+                let folder = self.content.join(&id);
+                announce(&folder, component, policy.component_arrived.as_ref());
+            }
+        }
     }
 
     /// How far `components` are together: `done_bytes`, `total_bytes`, their `progress` from 0
@@ -614,6 +629,42 @@ fn program_runs_from(path: &Path) -> bool {
         })
 }
 
+/// The file beside a component that its store has not heard of yet. It is written before the
+/// component is in place, so a host that ends in between still tells the store.
+fn unannounced(component: &Component) -> String {
+    format!(".unannounced-{}", component.folder())
+}
+
+/// Tells the store, once, that the component is there. Blocking.
+fn announce(folder: &Path, component: &Component, arrived: Option<&ComponentArrived>) {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let file = folder.join(unannounced(component));
+    let Some(arrived) = arrived.filter(|_| file.exists() && component.ready(folder)) else {
+        return;
+    };
+    match arrived(&component.store, &component.name) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(file);
+        }
+        Err(error) => mygs_library::log::line(
+            "stores",
+            &format!(
+                "{} {} arrived, told again at the next start: {error:#}",
+                component.store, component.name
+            ),
+        ),
+    }
+}
+
+/// At host start, once the stores can be asked for: tells them what arrived before and they
+/// have not dealt with.
+pub(crate) fn announce_waiting(shared: &Arc<Shared>) {
+    if let Ok(added) = Added::of(shared) {
+        tokio::task::spawn_blocking(move || added.announce_waiting());
+    }
+}
+
 /// A version of the component is or was in the store's folder.
 fn was_here(folder: &Path, component: &Component) -> bool {
     std::fs::read_dir(folder)
@@ -685,15 +736,15 @@ type Space = fn(&Path) -> Result<u64>;
 
 fn register_workers_with(added: &Added, fetch: Arc<dyn Fetch + Send + Sync>, space: Space) {
     for id in added.builtin() {
-        if added
-            .stores
-            .policy(&id)
-            .is_ok_and(|policy| !policy.content.is_empty())
+        if let Ok(policy) = added.stores.policy(&id)
+            && !policy.content.is_empty()
         {
             let worker: Arc<dyn Worker> = Arc::new(ContentWorker {
                 folder: added.content.join(&id),
                 fetch: fetch.clone(),
                 space,
+                current: policy.content,
+                arrived: policy.component_arrived,
             });
             added
                 .jobs
@@ -707,6 +758,10 @@ struct ContentWorker {
     folder: PathBuf,
     fetch: Arc<dyn Fetch + Send + Sync>,
     space: Space,
+    /// This version's components; another one, fetched for an update, is announced by the
+    /// host that uses it.
+    current: Vec<Component>,
+    arrived: Option<ComponentArrived>,
 }
 
 impl Worker for ContentWorker {
@@ -719,6 +774,7 @@ impl Worker for ContentWorker {
         let cancelled = record.phase == JobPhase::Cancelled;
         let component = serde_json::from_value::<Component>(record.payload[COMPONENT].clone());
         let (folder, fetch, space) = (self.folder.clone(), self.fetch.clone(), self.space);
+        let (current, arrived) = (self.current.clone(), self.arrived.clone());
         Box::pin(async move {
             // What a cancelled download has stays for the next try.
             if cancelled {
@@ -741,6 +797,11 @@ impl Worker for ContentWorker {
                     &fits,
                 )
                 .map_err(|error| job_error(&error, folder.exists() && !fits()))
+                .inspect(|finished| {
+                    if *finished && current.contains(&component) {
+                        announce(&folder, &component, arrived.as_ref());
+                    }
+                })
             })
             .await
             .map_err(|_| job_error(&anyhow::anyhow!("Store support stopped"), false))??;
@@ -789,6 +850,7 @@ fn fetch_component(
             std::fs::copy(&partial, &tool)?;
             std::fs::set_permissions(&tool, mode(0o755))?;
         }
+        std::fs::File::create(folder.join(unannounced(component)))?;
         // On disk before the name is: after a power cut the folder is whole or not there.
         sync_tree(&made)?;
         let target = folder.join(component.folder());

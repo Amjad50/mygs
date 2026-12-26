@@ -45,7 +45,14 @@ pub struct HostPolicy {
     /// The components the store needs beyond MyGS itself, the one for signing in first; none
     /// for a store that runs an own build.
     pub content: Vec<Component>,
+    /// What follows once one of `content` has arrived.
+    pub component_arrived: Option<ComponentArrived>,
 }
+
+/// Called with the store's id and the component's name, on a blocking thread, once its folder
+/// is in place: right after the download, or at the next host start if it had not answered
+/// `Ok` by then. It holds up the end of the download, so longer work starts from it elsewhere.
+pub type ComponentArrived = Arc<dyn Fn(&str, &str) -> Result<()> + Send + Sync>;
 
 /// A store's games folder, asked when a job is queued.
 pub type GamesFolder = Arc<dyn Fn() -> Option<std::path::PathBuf> + Send + Sync>;
@@ -429,6 +436,7 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
                     || content::own_program("MYGS_STEAM_HELPER_BINARY").is_some(),
                 "steam",
             ),
+            component_arrived: None,
         },
         Box::new({
             let (weak, handle) = (Arc::downgrade(shared), handle.clone());
@@ -479,6 +487,7 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
                 content::own_program("MYGS_LEGENDARY_BINARY").is_some(),
                 "epic",
             ),
+            component_arrived: None,
         },
         Box::new({
             let (weak, handle) = (Arc::downgrade(shared), handle.clone());

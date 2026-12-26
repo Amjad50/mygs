@@ -140,10 +140,12 @@ fn extension_notice(store: &Notifications, record: &JobRecord) {
 
 /// Turns a registry event into notifications. The subscriber forwards extension changes only at
 /// lifecycle edges. For id-only events, `lookup` finds the current record. A needs-owner notice is
-/// resolved when the job reports any other phase.
+/// resolved when the job reports any other phase. A store's support that is `watched` posts
+/// nothing: the screen that waits for it says how it ends.
 pub fn on_job_event(
     store: &Notifications,
     lookup: impl Fn(&str) -> Option<JobRecord>,
+    watched: impl Fn(&str) -> bool,
     event: &JobEvent,
 ) {
     match event {
@@ -163,7 +165,7 @@ pub fn on_job_event(
             // One per store, gone when a new attempt of it runs.
             if sign_in_support(record) {
                 let key = support_failed_key(record);
-                if record.phase == JobPhase::Failed {
+                if record.phase == JobPhase::Failed && !watched(&record.id) {
                     store.post(
                         &key,
                         Kind::Event,
@@ -210,6 +212,7 @@ pub fn on_job_event(
                     r.kind,
                     JobKind::Download | JobKind::Update | JobKind::ToolInstall | JobKind::Import
                 ) && r.payload["automatic"] != true
+                    && !(sign_in_support(r) && watched(id))
             }) else {
                 return;
             };
@@ -351,7 +354,12 @@ pub fn spawn_job_notifications(
                 }
                 _ => None,
             };
-            on_job_event(&shared.notifications, |id| registry.get(id), &event);
+            on_job_event(
+                &shared.notifications,
+                |id| registry.get(id),
+                |id| registry.is_watched(id),
+                &event,
+            );
             // An uninstall's end removes the game's own environment, or asks about its saves.
             let ended = match &event {
                 JobEvent::Changed(record) => super::uninstall_saves::ended_uninstall(record)
@@ -448,6 +456,7 @@ mod tests {
         on_job_event(
             store,
             |id| jobs.iter().find(|r| r.id == id).cloned(),
+            |_| false,
             &event,
         );
     }

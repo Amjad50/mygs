@@ -2495,7 +2495,12 @@ pub(super) mod tests {
         let (host, verify) = integrity_host(found_by);
         let notices = Notifications::open(&host._dir.path().join("notifications.json")).unwrap();
         let lookup = |id: &str| host.jobs.get(id);
-        on_job_event(&notices, lookup, &JobEvent::NeedsOwner(verify.clone()));
+        on_job_event(
+            &notices,
+            lookup,
+            |_| false,
+            &JobEvent::NeedsOwner(verify.clone()),
+        );
         assert!(!notices.list()[0].resolved);
         let mut events = host.jobs.subscribe();
 
@@ -2510,7 +2515,12 @@ pub(super) mod tests {
             JobEvent::Changed(ended) => ended,
             other => panic!("{other:?}"),
         };
-        on_job_event(&notices, lookup, &JobEvent::Changed(ended.clone()));
+        on_job_event(
+            &notices,
+            lookup,
+            |_| false,
+            &JobEvent::Changed(ended.clone()),
+        );
         assert_eq!(jobs.len(), if found_by == kind { 1 } else { 2 });
         assert_eq!(ended.id, verify);
         // An update or repair that left broken files never reads as completed.
@@ -2528,7 +2538,7 @@ pub(super) mod tests {
         assert_eq!(new.kind, kind);
         assert_eq!(new.phase, JobPhase::Queued);
         while let Ok(event) = events.try_recv() {
-            on_job_event(&notices, lookup, &event);
+            on_job_event(&notices, lookup, |_| false, &event);
         }
         assert!(notices.list()[0].resolved);
     }

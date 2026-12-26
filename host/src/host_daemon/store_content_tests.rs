@@ -272,6 +272,7 @@ fn names(folder: &Path) -> Vec<String> {
         .flatten()
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with(".unannounced-"))
         .collect();
     names.sort();
     names
@@ -914,4 +915,100 @@ async fn an_update_brings_its_components_before_the_restart() {
     std::fs::write(&file, "{").unwrap();
     assert!(newer_list(&file).is_err());
     assert!(newer_list(&dir.path().join("none")).is_err());
+}
+
+/// The store hears of a component once, after its folder is in place. What it could not deal
+/// with, and what came while it did not listen, it hears of at the next host start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_hears_once_of_each_arrived_component() {
+    let dir = tempfile::tempdir().unwrap();
+    let component = tool("gog", "core", "1", b"tool");
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let start = |fails: bool| {
+        let stores = Arc::new(StoreRegistry::new());
+        let (heard, seen) = (heard.clone(), component.clone());
+        let folder = content::content_root(dir.path()).join("gog");
+        let policy = super::super::store_registry::HostPolicy {
+            content: vec![component.clone()],
+            component_arrived: Some(Arc::new(move |store, name| {
+                assert!(seen.ready(&folder), "its folder is in place");
+                heard.lock().unwrap().push(format!("{store} {name}"));
+                ensure!(!fails, "not now");
+                Ok(())
+            })),
+            ..super::super::store_registry::contract_store_policy("gog", None)
+        };
+        let store = mygs_store_gog::GogStore::new(
+            mygs_store_gog::GogConfig {
+                data_dir: dir.path().join("data/gog"),
+                gogdl: dir.path().join("none"),
+            },
+            Arc::new(super::super::store_registry::tests::Untouched),
+            Arc::new(super::super::store_registry::tests::Untouched),
+        );
+        stores.register_store(Box::new(store), policy);
+        let clock = Arc::new(SystemClock);
+        let jobs = Registry::open(dir.path().join("jobs"), Default::default(), clock).unwrap();
+        Added::new(stores, Arc::new(jobs), dir.path())
+    };
+    let count = || heard.lock().unwrap().len();
+    let first = start(true);
+    first.announce_waiting();
+    assert_eq!(count(), 0, "nothing arrived");
+    register_workers_with(&first, Arc::new(Server::new(b"tool", &[])), room);
+    first.queue_content("gog", Reason::GameSetup, true).unwrap();
+    until("the job ends", || {
+        jobs_of(&first, "gog")[0].phase.finished()
+    })
+    .await;
+    assert_eq!(jobs_of(&first, "gog")[0].phase, JobPhase::Completed);
+    assert_eq!(*heard.lock().unwrap(), ["gog core"]);
+    drop(first);
+    let next = start(false);
+    next.remove_old();
+    next.announce_waiting();
+    assert_eq!(count(), 2, "it was not dealt with");
+    next.announce_waiting();
+    start(false).announce_waiting();
+    assert_eq!(count(), 2, "once is enough");
+}
+
+/// A screen that follows the job says itself how it ends; without one a notice does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followed_download_posts_no_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let component = tool("gog", "gogdl", "2", b"tool");
+    let list = |id: &str| {
+        if id == "gog" {
+            vec![component.clone()]
+        } else {
+            vec![]
+        }
+    };
+    let added = with(dir.path(), Arc::new(SystemClock), &list);
+    added.queue_content("gog", Reason::SignIn, true).unwrap();
+    let mut job = jobs_of(&added, "gog").remove(0);
+    let notices = |job: &JobRecord, event: &crate::operations::transfers::JobEvent| {
+        let folder = tempfile::tempdir().unwrap();
+        let store = super::super::notifications::Notifications::open(
+            &folder.path().join("mygs/notifications.json"),
+        )
+        .unwrap();
+        super::super::notification_control::on_job_event(
+            &store,
+            |_| Some(job.clone()),
+            |id| added.jobs.is_watched(id),
+            event,
+        );
+        store.list().len()
+    };
+    use crate::operations::transfers::JobEvent;
+    let done = JobEvent::Completed(job.id.clone());
+    job.phase = JobPhase::Failed;
+    let failed = JobEvent::Changed(job.clone());
+    assert_eq!((notices(&job, &done), notices(&job, &failed)), (1, 1));
+    added
+        .setup_step("gog", Some(&job.id), Reason::SignIn)
+        .unwrap();
+    assert_eq!((notices(&job, &done), notices(&job, &failed)), (0, 0));
 }
