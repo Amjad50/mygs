@@ -103,9 +103,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.update.installed(result.map(|_| ()).map_err(code));
             Task::none()
         }
-        Msg::Poll => call(Some(("app.update-status", json!({}))), Msg::Progress),
+        Msg::Poll => waits(),
         Msg::Progress(reply) => {
-            app.update.progress(&reply.unwrap_or_default());
+            app.update
+                .progress(&reply.unwrap_or_default(), env!("CARGO_PKG_VERSION"));
             Task::none()
         }
         Msg::Restarted(Err(error)) => {
@@ -116,6 +117,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     };
     super::downloads::settle(app);
     task
+}
+
+/// Whether a new version is in place whose restart still waits.
+pub fn waits() -> Task<Message> {
+    call(Some(("app.update-status", json!({}))), Msg::Progress)
 }
 
 /// The window came to the front again.

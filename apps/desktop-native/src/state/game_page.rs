@@ -673,11 +673,7 @@ impl GamePage {
         for asked in self.asked.values_mut().filter(|asked| asked.on_this_host()) {
             let store = stores.iter().find(|v| v["id"] == asked.payload["store"]);
             let loading = store.filter(|v| v["content"] != "ready");
-            let held = match loading.and_then(|v| v["step"].as_str()) {
-                Some("retrying") => Some(tr("No connection")),
-                Some("paused") => Some(tr("Paused")),
-                _ => None,
-            };
+            let held = loading.and_then(|v| setup::held(&v["step"]));
             // Nothing runs in the bar of one that is held up.
             let state = if held.is_some() {
                 "waiting_retry"

@@ -604,6 +604,7 @@ fn mutation(operation: &str) -> bool {
             | "receiver.start"
             | "receiver.continue_here"
             | "receiver.disconnect"
+            | "backend.renew"
             | "backend.start"
             | "backend.stop"
             | "host.exit"
@@ -1255,6 +1256,10 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             } else {
                 remote(host(&p), json!({"type":"close"})).await
             }
+        }
+        "backend.renew" => {
+            crate::host_service::renew().await?;
+            Ok(json!({"ok": true}))
         }
         "backend.start" => start_backend().await,
         "host.exit" => {

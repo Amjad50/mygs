@@ -281,6 +281,7 @@ pub const ACTIONS: &[&str] = &[
     "controllers.try",
     "session.close",
     "host.preparation.recover",
+    "backend.renew",
     "backend.start",
     "backend.stop",
     "host.exit",

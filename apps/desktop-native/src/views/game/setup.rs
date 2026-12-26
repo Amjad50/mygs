@@ -171,13 +171,22 @@ pub(super) fn status(app: &App, p: Palette) -> Option<Element<'_, Message>> {
         container(
             column![
                 heading.push(
-                    text(step["label"].as_str().unwrap_or_default())
-                        .size(tokens::TYPE_14)
-                        .font(tokens::face(750))
-                        .color(p.fg)
+                    text(match s.held {
+                        Some(why) =>
+                            format!("{} · {why}", step["label"].as_str().unwrap_or_default()),
+                        None => step["label"].as_str().unwrap_or_default().to_owned(),
+                    })
+                    .size(tokens::TYPE_14)
+                    .font(tokens::face(750))
+                    .color(p.fg)
                 ),
                 crate::accessibility::progress(
-                    ui::progress::bar(s.progress, ui::progress::Look::Bar, false, p),
+                    ui::progress::bar(
+                        s.progress.filter(|_| s.held.is_none()),
+                        ui::progress::Look::Bar,
+                        s.held.is_some(),
+                        p,
+                    ),
                     "game-setup",
                     || format!(
                         "{}: {}",

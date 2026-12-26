@@ -166,6 +166,15 @@ pub async fn ensure_running() -> Result<HostOwner> {
     .await
 }
 
+/// For the start of the app, before it reads anything: a host that an update replaced gives way
+/// to the new one. A host that does not run is not started here.
+pub(crate) async fn renew() -> Result<()> {
+    if answers().await {
+        ensure_running().await?;
+    }
+    Ok(())
+}
+
 pub(crate) fn launch_env(
     home: &Path,
     epic: Option<&Path>,

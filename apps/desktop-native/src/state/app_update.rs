@@ -163,7 +163,9 @@ impl AppUpdate {
             Ok(reply) => {
                 let new = found(&reply);
                 // One started while the check was out goes on.
-                if !self.busy() && self.found != new {
+                // Nor does a version that only waits for its restart go because nothing is newer.
+                let waits = new.is_none() && matches!(self.step, Step::Restart(_));
+                if !self.busy() && !waits && self.found != new {
                     (self.found, self.step) = (new, Step::Idle);
                 }
                 self.good = Some((now, self.channel.clone()));
@@ -252,8 +254,17 @@ impl AppUpdate {
         Some(("app.open-url", json!({ "url": page })))
     }
 
-    /// `app.update-status`, read while the update runs.
-    pub fn progress(&mut self, status: &Value) {
+    /// `app.update-status`, read at the start and while the update runs. `installed` is this
+    /// app's version: the system can have installed it under a host that still runs.
+    pub fn progress(&mut self, status: &Value, installed: &str) {
+        if self.step == Step::Idle && status["step"] == "restart" {
+            self.found = Some(AppUpdateRef {
+                version: installed.into(),
+                page: String::new(),
+                in_place: true,
+            });
+            self.step = Step::Restart(None);
+        }
         if !matches!(self.step, Step::Downloading(_) | Step::Installing) {
             return;
         }
@@ -561,13 +572,13 @@ mod tests {
             Some(("app.update-install", json!({"version": "0.31.0"})))
         );
         assert!(update.start().is_none() && update.ask("stable").is_none());
-        update.progress(&json!({"step": "download", "percent": 42}));
+        update.progress(&json!({"step": "download", "percent": 42}), "0.30.0");
         assert_eq!(update.line(En).0, "Downloading 42%");
-        update.progress(&json!({"step": "install"}));
+        update.progress(&json!({"step": "install"}), "0.30.0");
         assert_eq!(update.line(En).0, "Installing");
         update.installed(Ok(()));
         // A late answer changes nothing.
-        update.progress(&json!({"step": "download", "percent": 99}));
+        update.progress(&json!({"step": "download", "percent": 99}), "0.30.0");
         assert_eq!(update.acts(), [Act::Restart]);
         assert_eq!(update.label(En, Act::Restart, false), "Restart to finish");
         assert_eq!(update.restart(true), None);
@@ -576,6 +587,24 @@ mod tests {
         assert!(update.waits() && update.restart(false).is_none());
         update.stayed(Some("update-downloads-run".into()));
         assert_eq!(update.line(En).0, "Downloads are running");
+        assert!(update.restart(false).is_some());
+    }
+
+    #[test]
+    fn a_version_the_system_installed_offers_the_restart_that_its_old_host_waits_for() {
+        let mut update = AppUpdate::default();
+        update.progress(&Value::Null, "0.31.0");
+        assert_eq!(update.card(En, "0.31.0"), None);
+        update.progress(&json!({"step": "restart"}), "0.31.0");
+        assert!(update.card(En, "0.31.0").unwrap().title.contains("0.31.0"));
+        assert_eq!(update.acts(), [Act::Restart]);
+        assert!(update.notice(En, 1., false).is_none());
+        update.checked(1., Ok(Value::Null));
+        assert_eq!(
+            update.acts(),
+            [Act::Restart],
+            "nothing newer changes nothing"
+        );
         assert!(update.restart(false).is_some());
     }
 
