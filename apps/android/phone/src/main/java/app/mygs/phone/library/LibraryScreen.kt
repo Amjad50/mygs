@@ -79,7 +79,7 @@ fun LibraryScreen(app:PhoneApp){
  val model=app.model
  val titles=model.titles
  if(model.views.isEmpty())return Empty("No host paired","Devices"){app.go(Route.Devices)}
- val wakeHost=libraryFilters.host.takeIf{model.offline(it)&&model.canWake(it)}
+ val wakeHost=libraryFilters.host.takeIf(model::wakes)
  if(wakeHost!=null)return Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
   BasicText(model.wakeStatus[wakeHost]?:"${model.host(wakeHost)?.name.orEmpty()} is offline",style=Phone.Row)
   EmptyAction("Wake"){model.wakeHost(wakeHost)}

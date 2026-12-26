@@ -203,7 +203,6 @@
   <item>@string/s_installed_on_s</item>
   <item>@string/s_not_installed</item>
   <item>@string/s_setup_needed</item>
-  <item>@string/s_installing_on_s</item>
   <item>@string/s_s_could_not_start_the_install</item>
   <item>@string/s_playing_s</item>
   <item>@string/s_d_games_ready</item>

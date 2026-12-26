@@ -198,7 +198,7 @@ fun GameScreen(app:PhoneApp,key:String){
  fun startDownload(copy:Game,launcher:String?=null){
   if(!install.start())return
   model.install(copy,launcher,install::asked){ok->
-   note=installNote(ok,model.host(copy.hostId)?.name,install=false,code=model.installRefusal)
+   note=installNote(ok,model.host(copy.hostId)?.name,code=model.installRefusal)
    if(!ok){install.failed();app.cue(Cue.ERROR)}
   }
  }
@@ -223,7 +223,7 @@ fun GameScreen(app:PhoneApp,key:String){
  val elsewhere=game.now?.let{!it.yours}?:(screenName!=null&&roster?.screenYours!=true)
  var prompt by remember(target,game.running){mutableStateOf<String?>(null)}
  // An offline host that can be woken shows Wake as the main action.
- val wake=targets.isEmpty()&&model.offline(game.hostId)&&model.canWake(game.hostId)
+ val wake=targets.isEmpty()&&model.wakes(game.hostId)
  EntryFocus(if(action==MainAction.BACK&&!wake)openers.getValue(PhoneNav.PANEL) else main,key=key)
  val keyboard=LocalInputModeManager.current.inputMode==InputMode.Keyboard
  val last=remember{arrayOfNulls<String>(1)}

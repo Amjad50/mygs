@@ -25,14 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -88,13 +85,9 @@ class OverlayPlace(start:PlayTab) {
  /** B or Back: true when it left the Advanced page; false when the overlay itself closes. */
  fun back():Boolean{if(!advanced)return false;advanced=false;toAdvancedRow=true;return true}
  /** The rows the open page shows: the main ones, or those of the Advanced page. */
- fun rows(all:List<PlayRow>)=all.filter{it.advanced==advanced}
+ fun rows(all:List<PlayRow>)=pageRows(all,advanced)
  companion object {
   val ORDER=PlayTab.order(phone=false)
-  /** The tab last open comes back at the next opening, except Leave: A there must not close the game by accident. */
-  fun reopen(last:PlayTab)=last.takeIf{it!=PlayTab.LEAVE}?:PlayTab.PICTURE
-  /** What the close prompt names on its one line ([restartPrompt]); null shows no prompt and the overlay closes. */
-  fun prompt(pending:List<PlayRow>)=pending.map{it.title}.takeIf{it.isNotEmpty()}
  }
 }
 
@@ -106,26 +99,16 @@ fun PlayOverlay(app:TvApp){
  val game=(player.phase as? Phase.Playing)?.game
  val live=player.live
  var page by remember(game?.hostId,game?.id,live?.session){mutableStateOf<Page?>(null)}
- if(live!=null)SideEffect{live.save=liveSave(app.playSettings,app.ui.settings)}
  LaunchedEffect(open,game?.hostId,game?.id,live?.session){
   if(open&&game!=null&&live!=null){
-   val fetched=withContext(Dispatchers.IO){
-    app.hostValues.readControllerType(game)
-    app.hostValues.readLayouts(game)
-    app.model.feature(game.hostId,"GET","/mygs/v1/games/${game.id}/page")
-     ?.takeIf{it.status==200}?.let{runCatching{parsePage(it.body.toString(Charsets.UTF_8))}.getOrNull()}
-   }
+   val fetched=withContext(Dispatchers.IO){readPlayPage(app.model,app.hostValues,game)}
    if(player.live===live&&fetched!=null)page=fetched
   }
  }
  val ctx=LocalContext.current
  // The shared rows (core/panel/PlaySettings.kt) and what decides them.
  val c=PlayContext(player,app.ui.settings,app.support,app.playSettings,page=page,guide=if(player.hasPad)player::guideButton else null,keyboard={player.openKeyboard()},paste={clipboardText(ctx)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(game),layout=app.hostValues.layoutChoice(game))
- // A close with a restart-class change pending keeps the overlay open on the prompt ([StreamPlayer.closeMenu]).
- var prompt by remember{mutableStateOf<List<String>?>(null)}
- val now by rememberUpdatedState(c)
- DisposableEffect(player){player.restartAsk={OverlayPlace.prompt(restartPrompt(now))?.also{prompt=it}!=null};onDispose{player.restartAsk=null}}
- LaunchedEffect(open){if(!open)prompt=null}
+ var prompt by rememberRestartLines(c)
  var last by remember{mutableStateOf(PlayTab.PICTURE)}
  AnimatedVisibility(open,enter=fadeIn(Motion.micro()),exit=fadeOut(Motion.micro())){
   Box(Modifier.fillMaxSize().background(Tv.Scrim.copy(alpha=0.3f)))
@@ -138,12 +121,12 @@ fun PlayOverlay(app:TvApp){
    val menu=LocalSettingMenu.current
    BackHandler(menu?.open!=null){menu?.close()}
    LaunchedEffect(open){if(!open)menu?.close(focus=false)}
-   Sheet(app,c,OverlayPlace.reopen(last)){last=it}
+   Sheet(app,c,PlayTab.reopen(last,phone=false)){last=it}
   }}
  }
  // Restart can lose progress: focus opens on Later, and B is Later.
- prompt?.takeIf{open}?.let{names->
-  ConfirmWindow(RestartWords.TITLE,RestartWords.RESTART,listOf(names.joinToString(" · "),RestartWords.WARNING),RestartWords.LATER,
+ prompt?.takeIf{open}?.let{lines->
+  ConfirmWindow(RestartWords.TITLE,RestartWords.RESTART,lines,RestartWords.LATER,
    close={prompt=null;restartLater(c);player.closeMenu()}){prompt=null;player.restartGame()}
  }
 }
@@ -273,6 +256,3 @@ private fun RailTab(tab:PlayTab,selected:Boolean){
 
 @Composable
 private fun Section(text:String)=Txt(text,Tv.Caption.copy(fontWeight=FontWeight.SemiBold),Modifier.padding(start=6.dp,top=6.dp))
-
-/** Where a live overlay pick is saved: the game's settings, or nowhere while the stream plays on the general ones (a matrix run). */
-internal fun liveSave(play:ClientSettings,general:ClientSettings):(Map<String,Any?>)->Unit=if(play===general){_->}else play::saveLive

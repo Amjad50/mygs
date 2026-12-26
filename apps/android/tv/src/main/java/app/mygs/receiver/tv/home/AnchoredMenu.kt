@@ -128,11 +128,7 @@ internal fun AnchoredMenu(app:TvApp,anchor:Rect,anchorId:String,choices:List<Men
  LaunchedEffect(inputMode){
   if(inputMode==InputMode.Keyboard)repeat(10){if(state[0])return@LaunchedEffect;runCatching{first.requestFocus()};kotlinx.coroutines.delay(30)}
  }
- DisposableEffect(Unit){
-  val hook={close();true}
-  app.nav.onBack=hook;app.nav.panelOpen=true
-  onDispose{if(app.nav.onBack===hook)app.nav.onBack=null;app.nav.panelOpen=false}
- }
+ BackLayer(over=true){close();true}
  val density=LocalDensity.current
  val panelShape=remember{RoundedCornerShape(Tv.CardRadius)}
  BoxWithConstraints(Modifier.fillMaxSize()){

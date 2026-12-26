@@ -14,7 +14,6 @@ class HomeAppTest {
   assertEquals(listOf(
    "HomeApp.kt",
    "JobsScreen.kt",       // Open Home or Open Library
-   "LibraryScreen.kt",    // B on an empty Library
    "NoticePanel.kt",      // other apps' notifications
    "SettingsPages.kt",    // where Show date is
    "SettingsScreen.kt",   // Settings > Home, Android Settings, Turn off after

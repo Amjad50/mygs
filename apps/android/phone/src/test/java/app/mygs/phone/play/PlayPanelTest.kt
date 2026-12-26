@@ -4,6 +4,8 @@ import app.mygs.core.panel.Applies
 import app.mygs.core.panel.PlayRow
 import app.mygs.core.panel.PlayTab
 import app.mygs.core.panel.RestartWords
+import app.mygs.core.panel.pageRows
+import app.mygs.core.panel.restartLines
 import app.mygs.core.settings.RowSpec
 import app.mygs.core.settings.SettingInfo
 import org.junit.Assert.assertEquals
@@ -46,10 +48,9 @@ class PlayPanelTest {
  }
 
  @Test fun the_rail_keeps_controls_first_and_leave_last_and_the_panel_never_reopens_on_leave(){
-  assertEquals(PlayTab.order(phone=true),PanelPage.entries.map{it.tab})
-  assertEquals(listOf("Controls","Picture","Stream","Sound","Info","Leave"),PanelPage.entries.map{it.label})
-  assertEquals(PanelPage.SOUND,PanelPage.reopen(PanelPage.SOUND))
-  assertEquals(PanelPage.CONTROLS,PanelPage.reopen(PanelPage.LEAVE))
+  assertEquals(listOf("Controls","Picture","Stream","Sound","Info","Leave"),PlayTab.order(phone=true).map{it.label})
+  assertEquals(PlayTab.SOUND,PlayTab.reopen(PlayTab.SOUND,phone=true))
+  assertEquals(PlayTab.CONTROLS,PlayTab.reopen(PlayTab.LEAVE,phone=true))
  }
 
  @Test fun the_main_list_holds_the_main_rows_and_the_advanced_page_the_rest(){

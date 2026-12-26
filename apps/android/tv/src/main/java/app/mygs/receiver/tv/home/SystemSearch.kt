@@ -96,10 +96,12 @@ fun SystemSearch(app:TvApp){
  val launcher=app.ui.settings.launcher
  val apps=arrangeApps(lists?.apps.orEmpty(),launcher.appOrder,launcher.hiddenApps)
  val activity=context as android.app.Activity
- val settings=androidx.compose.runtime.remember(app.support,app.updates){settingHits(app,activity)}
- val shown=androidx.compose.runtime.remember(app.model.titles,app.model.views,app.model.playFirst){libraryShown(app.model)}
+ val shown=app.libraryShelf?.tiles.orEmpty()
  val within=androidx.compose.runtime.remember{nav.searchScope}
  var query by androidx.compose.runtime.remember{androidx.compose.runtime.mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))}
+ // Built with the first letter, not as the search opens: its first frames are the opening move's.
+ val wanted=within==SearchScope.ALL&&query.text.isNotBlank()
+ val settings=androidx.compose.runtime.remember(wanted,app.support,app.updates){if(wanted)settingHits(app,activity) else emptyList()}
  val found=androidx.compose.runtime.remember(query.text,apps,shown,settings){searchAll(query.text,apps,shown.map{it.title.key to it.title.name},settings).within(within)}
  val field=androidx.compose.runtime.remember{androidx.compose.ui.focus.FocusRequester()}
  val firstApp=androidx.compose.runtime.remember{androidx.compose.ui.focus.FocusRequester()}
@@ -112,17 +114,14 @@ fun SystemSearch(app:TvApp){
  val open=androidx.compose.runtime.remember{androidx.compose.animation.core.Animatable(0f)}
  val scope=androidx.compose.runtime.rememberCoroutineScope()
  val spec=androidx.compose.animation.core.tween<Float>(if(app.ui.reduced)Motion.MICRO else Motion.DRILL,easing=Motion.Easing)
- androidx.compose.runtime.LaunchedEffect(Unit){open.animateTo(1f,spec)}
+ androidx.compose.runtime.LaunchedEffect(Unit){open.animateTo(1f,spec);if(within==SearchScope.ALL)app.readPages(activity)}
  fun close(){nav.searchOpen=false}
  fun back(){scope.launch{open.animateTo(0f,spec);nav.searchOpen=false}}
  // B closes the search before anything under it answers (nav.overlayOpen keeps the screen under it from taking focus or
  // changing tabs). Closed, the screens put focus back where it was and the next search looks through everything again.
  androidx.compose.runtime.DisposableEffect(Unit){
-  val hook={back()}
-  nav.closeSearch=hook
-  val cover={coversScreen(nav.searchOpen,open.value)}
-  nav.covers+=cover
-  onDispose{nav.covers-=cover;if(nav.closeSearch===hook)nav.closeSearch=null;nav.searchScope=SearchScope.ALL;nav.windowFocus++}
+  nav.search.back={back();true};nav.search.covers={coversScreen(open.value)}
+  onDispose{nav.search.back={false};nav.search.covers={false};nav.searchScope=SearchScope.ALL;nav.windowFocus++}
  }
  androidx.compose.runtime.LaunchedEffect(Unit){androidx.compose.runtime.withFrameNanos{};runCatching{field.requestFocus()}}
  /** Focus [to], the first item of a row, with the row back at its start; false when there is no such row. */
@@ -255,7 +254,7 @@ private fun Named(name:String,reduced:Boolean,row:androidx.compose.foundation.la
  val p=rememberFocusProgress()
  val scope=androidx.compose.runtime.rememberCoroutineScope()
  androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
-  .onFocusChanged{f->scope.launch{p.animateTo(if(f.hasFocus)1f else 0f,if(reduced||f.hasFocus)Motion.micro() else Motion.peer())}},
+  .onFocusChanged{f->scope.launch{p.settle(if(f.hasFocus)1f else 0f,if(reduced||f.hasFocus)Motion.micro() else Motion.peer())}},
   horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally,verticalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp)){
   content(p)
   Txt(name,Tv.Row.copy(textAlign=androidx.compose.ui.text.style.TextAlign.Center),androidx.compose.ui.Modifier

@@ -42,9 +42,8 @@ import app.mygs.ui.LogosAround
 private val TILE_WIDTH=106.dp
 
 /** The Library's games in their order, as the screen shows them now. */
-internal fun libraryShown(model:LibraryModel)=
- shelf(model.titles,libraryFilters.inEffect(model.titles){model.host(it)!=null},{!model.offline(it)},model::jobs,{model.host(it)?.name},model.playFirst,model::online)
-private fun wakeHost(model:LibraryModel)=libraryFilters.host.takeIf{model.offline(it)&&model.canWake(it)}
+internal fun libraryShown(model:LibraryModel)=ShelfSnapshot(model.titles,model.views,libraryFilters,model.playFirst).build(emptyList()).tiles
+private fun wakeHost(model:LibraryModel)=libraryFilters.host.takeIf(model::wakes)
 /** The width a tile's cover is decoded at. */
 fun coverPx(density:androidx.compose.ui.unit.Density)=with(density){TILE_WIDTH.roundToPx()}
 
@@ -115,7 +114,7 @@ internal fun LibraryBody(app:TvApp){
 
 internal fun emptyOwnsFocus(placed:Boolean,active:Boolean,overlay:Boolean,hidden:Boolean)=placed&&active&&!overlay&&!hidden
 
-/** Nothing passes the filters: one line and the way out. */
+/** Nothing passes the filters: one line and the way out. B on Reset is Home's own ([HomeRows]); MyGS TV has nothing above the games, so it leaves. */
 @Composable
 private fun NoTiles(app:TvApp,f:Filters,active:()->Boolean,modifier:Modifier,reset:()->Unit){
  val nav=app.nav
@@ -139,26 +138,21 @@ private fun NoTiles(app:TvApp,f:Filters,active:()->Boolean,modifier:Modifier,res
    }
   }
  }}
- val up=nav::aboveGames
- // MyGS TV: nothing above the games, so B leaves.
- val back=remember{{if(HOME_APP)up();HOME_APP}}
  Box(modifier.fillMaxSize().onPlaced{placed=true}){
   Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
    Txt(f.emptyLine(),Tv.ItemTitle)
    if(button){
     Spacer(Modifier.height(18.dp))
     TvButton("Reset",reset,
-     Modifier.focusRequester(focus).remembered("library","empty",first=true,active=active)
-      .onFocusChanged{if(it.isFocused)nav.onBack=back},glyph=Glyph.CLOSE)
+     Modifier.focusRequester(focus).remembered("library","empty",first=true,active=active),glyph=Glyph.CLOSE)
    }
   }
   if(!button){
    val tools=rememberToolsMorph{true}
    val choices=remember{gamesTools(app){takeFocus()}}
-   RowTools(app,choices,tools,Modifier.align(Alignment.CenterStart).padding(start=SHELF_INFO_START),up,focus)
+   RowTools(app,choices,tools,Modifier.align(Alignment.CenterStart).padding(start=SHELF_INFO_START),nav::aboveGames,focus)
   }
  }
- DisposableEffect(Unit){onDispose{if(nav.onBack===back)nav.onBack=null}}
 }
 
 /** The next screen of covers in the direction the viewport moved. */

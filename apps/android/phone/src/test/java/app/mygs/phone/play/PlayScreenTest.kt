@@ -68,6 +68,6 @@ class PlayScreenTest {
   val rows=panel.indexOf("SettingMenuHost(Modifier.weight(1f).fillMaxHeight(),menu)")
   val rail=panel.indexOf("Column(Modifier.width(RAIL).fillMaxHeight()")
   assertTrue(rows>=0&&rail>rows)
-  assertTrue(panel.contains("if(p==PanelPage.LEAVE)Spacer(Modifier.weight(1f))"))
+  assertTrue(panel.contains("if(p==PlayTab.LEAVE)Spacer(Modifier.weight(1f))"))
  }
 }

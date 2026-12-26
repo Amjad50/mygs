@@ -62,7 +62,6 @@ class GamePageTest {
   assertEquals("The host could not start the download",installNote(false,null))
   assertEquals("Installing from other devices is off on Box.",installNote(false,"Box",code="remote-install-off"))
   assertEquals("Installing from other devices is off on this device.",installNote(false,null,code="remote-install-off"))
-  assertEquals("the phone keeps its Install wording","Installing on Box",installNote(true,"Box",install=true))
  }
 
  @Test fun the_page_shows_only_a_job_downloads_lists() {

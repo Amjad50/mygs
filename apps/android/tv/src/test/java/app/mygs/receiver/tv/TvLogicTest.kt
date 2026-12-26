@@ -18,11 +18,11 @@ class TvLogicTest {
 
  @Test fun back_closes_an_open_search_before_the_screen_answers(){
   val nav=TvNav();var closed=0;var screen=0
-  nav.onBack={screen++;false}
-  nav.closeSearch={closed++}
+  nav.layers.set(Layer(over=false){screen++;false},true)
+  nav.searchOpen=true;nav.search.back={closed++;true}
   assertTrue(nav.goBack())
   assertEquals(1,closed);assertEquals(0,screen)
-  nav.closeSearch=null
+  nav.searchOpen=false
   assertEquals(HOME_APP,nav.goBack())   // The first tab: MyGS TV may exit, MyGS Launcher stays.
   assertEquals(1,screen)
  }

@@ -9,7 +9,6 @@ import app.mygs.core.join.closeGame
 import app.mygs.core.join.closeUnpaired
 import app.mygs.core.join.parseRoster
 import app.mygs.core.join.swapPlayers
-import org.json.JSONObject
 
 /** What the hosts run now, and Close game and Swap players on them; [post] runs on the main thread. */
 class Rosters(private val model:LibraryModel,private val post:(()->Unit)->Unit){
@@ -17,7 +16,7 @@ class Rosters(private val model:LibraryModel,private val post:(()->Unit)->Unit){
  var all by mutableStateOf(mapOf<String,Roster>())
  /** Asks [hostId] for its running game, on the model's threads. */
  fun poll(hostId:String)=model.submit{
-  val r=model.feature(hostId,"GET","/mygs/v1/controller-session")?.takeIf{it.status==200}?.let{parseRoster(JSONObject(String(it.body)))}
+  val r=model.feature(hostId,"GET","/mygs/v1/controller-session")?.takeIf{it.status==200}?.json()?.let(::parseRoster)
   post{all=if(r==null)all-hostId else all+(hostId to r)}
  }
  /** Close game: the game running on [hostId], whichever device shows it, over [live] when this one plays it; [done] gets null or why not. */

@@ -66,7 +66,7 @@ import app.mygs.ui.*
 import app.mygs.ui.Strings
 
 /** The categories with the desktop's icons and card lines; hosting, input, downloads and compatibility belong to a host. */
-private enum class Cat(val id:String,val label:String,val icon:Int,val summary:String,val about:String){
+internal enum class Cat(val id:String,val label:String,val icon:Int,val summary:String,val about:String){
  HOME("home","Home",R.drawable.ic_tv,"Start, rows, clock and hidden apps","How Home opens and what it shows on this TV."),
  APP("app","App",R.drawable.ic_palette,"Look, feel and interface sounds","Motion and interface sounds on this TV."),
  PICTURE("picture","Picture",R.drawable.ic_monitor,"Resolution, frame rate and HDR","What this TV asks a host to send."),
@@ -86,10 +86,38 @@ internal fun categoryIds(home:Boolean)=categories(home).map{it.id}
 private const val SCREEN="settings"
 
 /**
+ * Where Settings is: the category it shows, whether that is open beside the rail or a card among the others, and the group
+ * whose Advanced page stands in place of its rows. No focus and no drawing: the screen follows it. [saved] is the category
+ * it was left on, [rows] the row each page (a category, an Advanced or an add-on's page) was left on, for the next time.
+ */
+internal class SettingsPane(saved:String?,val rows:MutableMap<String,String> =lastRow){
+ /** What the panes draw: the open category, or the one being left while they fade. */
+ var shown by mutableStateOf(CATS.firstOrNull{it.id==saved}?:CATS.first());private set
+ /** False while only the cards show. */
+ var open by mutableStateOf(false);private set
+ /** The group whose Advanced page is open; null on the category itself. */
+ var advanced by mutableStateOf<String?>(null)
+ fun choose(c:Cat){advanced=null;shown=c;open=true}
+ /** LT and RT: the category [by] places from the open one, or from the card [card] while only the cards show; null past an end. */
+ fun beside(by:Int,card:String?):Cat?{
+  val from=if(open)shown else CATS.firstOrNull{it.id==card}?:shown
+  return stepIndex(CATS.size,CATS.indexOf(from),by)?.let{CATS[it]}
+ }
+ /** One Back: out of an add-on's page ([extensionOpen], which the screen closes), an Advanced page to the row that opened it, then the category to the cards. */
+ fun back(extensionOpen:Boolean):SettingsBack=when{
+  !open->SettingsBack.PASS
+  shown==Cat.EXTENSIONS&&extensionOpen->SettingsBack.CLOSE_EXTENSION
+  advanced!=null->{rows[shown.id]=advancedKey(advanced!!);advanced=null;SettingsBack.CLOSE_ADVANCED}
+  else->{open=false;SettingsBack.TO_CARDS}
+ }
+}
+
+/**
  * Every row the system search can find: this TV's own categories (not the hosts' extensions or About). A row on a
  * group's Advanced page lands on that group's Advanced row.
  */
-fun settingHits(app:TvApp,activity:android.app.Activity,described:DescribedSettings=tvDescribed(app,activity).also{d->SERVED_PAGES.forEach(d::load)}):List<SettingHit>{
+fun settingHits(app:TvApp,activity:android.app.Activity):List<SettingHit>{
+ val described=app.described(activity)
  fun rows(c:Cat):List<RowGroup> =when(c){
   Cat.HOME->homePage(app,activity,emptyMap())
   Cat.APP->appPage(app,described){}
@@ -120,13 +148,6 @@ private val EDGE=24.dp
 private val lastRow=mutableMapOf<String,String>()
 
 enum class SettingsBack { PASS, CLOSE_EXTENSION, CLOSE_ADVANCED, TO_CARDS }
-/** What B does here. Nothing once the tab was left: the screen stays composed while it slides away, and its hook with it. A group's Advanced page closes to its Advanced row. */
-fun settingsBack(onSettings:Boolean,categoryOpen:Boolean,extensionOpen:Boolean,advancedOpen:Boolean=false)=when {
- !onSettings||!categoryOpen->SettingsBack.PASS
- extensionOpen->SettingsBack.CLOSE_EXTENSION
- advancedOpen->SettingsBack.CLOSE_ADVANCED
- else->SettingsBack.TO_CARDS
-}
 /** The opening focus may ask (again): Settings is still the page, nothing of it holds focus, no list is open and no direction key was pressed since it opened. */
 fun opensFocus(onSettings:Boolean,held:String?,listOpen:Boolean,lastMoveAt:Long,opened:Long)=onSettings&&held==null&&!listOpen&&lastMoveAt<opened
 /** The row the information column explains once [row] lost focus: still that row while its own list is open over it. */
@@ -152,11 +173,9 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
  val activity=androidx.compose.ui.platform.LocalContext.current as android.app.Activity
  val support=app.support
  val extensions=remember{ExtensionPane(app)}
- val described=remember{tvDescribed(app,activity)}
- /** The open category; null while only the cards show. */
- var cat by remember{mutableStateOf<Cat?>(null)}
- /** The category the panes draw: the open one, or the one being left while they fade. */
- var shown by remember{mutableStateOf(CATS.firstOrNull{it.id==nav.focus[SCREEN]}?:CATS.first())}
+ val described=remember{app.described(activity)}
+ val state=remember{SettingsPane(nav.focus[SCREEN])}
+ val shown=state.shown
  // A served category reads its page when it shows and again when the online hosts, the language or this TV's
  // decoder facts (read off the main thread at start) change.
  val servingHosts by rememberOnline(app)
@@ -164,14 +183,12 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
  LaunchedEffect(shown,servingHosts,Strings.revision,support){if(shown.id in SERVED_PAGES)described.load(shown.id)}
  /** The focused row; null while focus is on the categories or outside the screen. Read by the information column only, so a move between rows recomposes that alone. */
  val focusKey=remember{mutableStateOf<String?>(null)}
- /** The group whose Advanced page is open in place of the category's rows; null on the category itself. */
- var advanced by remember{mutableStateOf<String?>(null)}
  var refocus by remember{mutableStateOf(0)}
  /** A category was entered before it had rows (extensions still being read): enter when they arrive. */
  var pending by remember{mutableStateOf(false)}
  /** The category or row of this screen that holds focus now, if one does. */
  val held=remember{arrayOfNulls<String>(1)}
- fun railHeld()=cat!=null&&CATS.any{it.id==held[0]}
+ fun railHeld()=state.open&&CATS.any{it.id==held[0]}
  val menu=LocalSettingMenu.current
  val catFocus=remember{CATS.associateWith{FocusRequester()}}
  val rowFocus=remember{mutableMapOf<String,FocusRequester>()}
@@ -180,22 +197,24 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
  /** The anchor was asked for on purpose; reached by a direction key instead, it hands focus on to the rows. */
  val parked=remember{booleanArrayOf(false)}
  fun park(){parked[0]=true;runCatching{anchor.requestFocus()}}
- val open=animateFloatAsState(if(cat!=null)1f else 0f,if(ui.reduced)snap() else Motion.drill(),label="settings")
+ val open=animateFloatAsState(if(state.open)1f else 0f,if(ui.reduced)snap() else Motion.drill(),label="settings")
  // About has nothing to focus: the anchor scrolls it and presses its update button, and it opens at the top.
  var anchored by remember{mutableStateOf(false)}
  val anchorPressed=remember{booleanArrayOf(false)}
  val aboutScroll=rememberScrollState();val page=rememberCoroutineScope()
- LaunchedEffect(shown,cat!=null){if(cat!=null)aboutScroll.scrollTo(0)}
+ LaunchedEffect(shown,state.open){if(state.open)aboutScroll.scrollTo(0)}
  val panes by remember{derivedStateOf{open.value>0f}}
 
- /** This TV's own rows, each group ending with its Advanced row, or the open Advanced page alone. */
  /** The rows where the key towards the rail (Left, in Arabic Right) has nothing left to change, so it goes on to the rail. Filled as the page is built. */
  val leftFree=HashSet<String>()
  // The keys towards the rail and back to its rows: the rail is at the right in Arabic.
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  val toRail=if(rtl)Key.DirectionRight else Key.DirectionLeft
  val toRows=if(rtl)Key.DirectionLeft else Key.DirectionRight
- fun own(rows:List<RowGroup>)=withAdvanced(rows,advanced){g->advanced=g;park();refocus++}
+ /** The key towards the rail is spent on focusing the open category there. */
+ fun goToRail(e:androidx.compose.ui.input.key.KeyEvent):Boolean{if(e.type==KeyEventType.KeyDown)runCatching{catFocus.getValue(state.shown).requestFocus()};return true}
+ /** This TV's own rows, each group ending with its Advanced row, or the open Advanced page alone. */
+ fun own(rows:List<RowGroup>)=withAdvanced(rows,state.advanced){g->state.advanced=g;park();refocus++}
   .onEach{g->g.rows.forEach{if(it.leftAtStart())leftFree+=it.key}}.map{it.tv()}
  // Hidden apps' names, from the installed apps Home keeps; a package name for one that is not among them.
  val installed=app.homeLists?.apps
@@ -222,47 +241,46 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
   Cat.ABOUT->emptyList()
  }
  val items=groups.flatMap{it.items}
- val pane=extensions.open?.takeIf{shown==Cat.EXTENSIONS}?.let{"extensions/${it.target.hostId}/${it.extension.id}"}?:advanced?.let{"${shown.id}/advanced/$it"}?:shown.id
+ val pane=extensions.open?.takeIf{shown==Cat.EXTENSIONS}?.let{"extensions/${it.target.hostId}/${it.extension.id}"}?:state.advanced?.let{"${shown.id}/advanced/$it"}?:shown.id
  val current by rememberUpdatedState(pane to items)
  /** Focus to where it belongs now: the open category's row, the anchor when it has none, or the card while only the cards show. */
  val enter=remember{{
   val (p,list)=current
-  val target=rowFocus[entryRow(list.map{it.key},lastRow[p])]
-  pending=cat!=null&&target==null
-  if(cat==null)runCatching{catFocus.getValue(shown).requestFocus()} else if(target!=null)runCatching{target.requestFocus()} else park()
+  val target=rowFocus[entryRow(list.map{it.key},state.rows[p])]
+  pending=state.open&&target==null
+  if(!state.open)runCatching{catFocus.getValue(state.shown).requestFocus()} else if(target!=null)runCatching{target.requestFocus()} else park()
   Unit
  }}
  /** Opens [c]: focus waits on the anchor (no ring) until its rows are drawn, never on the rail. */
- fun choose(c:Cat){advanced=null;shown=c;cat=c;nav.focus[SCREEN]=c.id;park();refocus++}
+ fun choose(c:Cat){state.choose(c);nav.focus[SCREEN]=c.id;park();refocus++}
  // The system search chose a row: its category opens on it.
  LaunchedEffect(nav.settingsTarget){
   val (catId,row)=nav.settingsTarget?:return@LaunchedEffect
   nav.settingsTarget=null
   if(catId==ANDROID){runCatching{activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS))};return@LaunchedEffect}
-  CATS.firstOrNull{it.id==catId}?.let{c->lastRow[c.id]=row;choose(c)}
+  CATS.firstOrNull{it.id==catId}?.let{c->state.rows[c.id]=row;choose(c)}
  }
  /** LT and RT: the previous or next category, opened in place; at an end nothing changes. */
  fun page(d:Int){
-  val from=if(cat!=null)shown else CATS.firstOrNull{it.id==nav.focus[SCREEN]}?:shown
-  val next=stepIndex(CATS.size,CATS.indexOf(from),d)?.let{CATS[it]}
+  val next=state.beside(d,nav.focus[SCREEN])
   if(next==null){ui.cue(Cue.ERROR);return}
   ui.cue(Cue.PAGE)
-  pending=false;if(shown==Cat.EXTENSIONS)extensions.close()
+  pending=false;if(state.shown==Cat.EXTENSIONS)extensions.close()
   choose(next)
  }
- // One Back hook for this visit: out of an extension's page, then back to the cards.
- val hook=remember{{
-  when(settingsBack(nav.top==Route.Home(Tab.SETTINGS),cat!=null,shown==Cat.EXTENSIONS&&extensions.open!=null,advanced!=null)){
-   SettingsBack.PASS->false
-   SettingsBack.CLOSE_EXTENSION->{park();extensions.close();refocus++;true}
-   // Back to the row that opened the page.
-   SettingsBack.CLOSE_ADVANCED->{park();advanced?.let{lastRow[shown.id]=advancedKey(it)};advanced=null;refocus++;true}
+ BackLayer{
+  val step=state.back(extensions.open!=null)
+  when(step){
+   SettingsBack.PASS->{}
+   SettingsBack.CLOSE_EXTENSION->{park();extensions.close();refocus++}
+   SettingsBack.CLOSE_ADVANCED->{park();refocus++}
    // An extension's page that was asked for and has not answered is not opened behind the cards.
-   // The card takes focus once cat is null (beside an open category the rail is not focusable), and again after the next frames if it could not yet.
-   SettingsBack.TO_CARDS->{pending=false;extensions.close();advanced=null;cat=null;runCatching{catFocus.getValue(shown).requestFocus()};refocus++;true}
+   // The card takes focus now, and again after the next frames if it could not yet.
+   SettingsBack.TO_CARDS->{pending=false;extensions.close();runCatching{catFocus.getValue(state.shown).requestFocus()};refocus++}
   }
- }}
- DisposableEffect(Unit){nav.onBack=hook;onDispose{extensions.close();if(nav.onBack===hook)nav.onBack=null}}
+  step!=SettingsBack.PASS
+ }
+ DisposableEffect(Unit){onDispose{extensions.close();app.settingsClosed()}}
  // A category or an extension's page opened or closed: focus goes to its rows once they are drawn.
  LaunchedEffect(refocus){if(refocus>0){withFrameNanos{};withFrameNanos{};enter()}}
  LaunchedEffect(pane,items.isNotEmpty()){if(pending&&items.isNotEmpty()){withFrameNanos{};withFrameNanos{};if(pending&&!railHeld())enter()}}
@@ -276,14 +294,14 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
   val opened=android.os.SystemClock.uptimeMillis()
   repeat(20){if(opensFocus(nav.top==Route.Home(Tab.SETTINGS),held[0],menu?.open!=null,ui.lastMoveAt,opened))enter();delay(50)}
  }
- val online=servingHosts
  // The anchor takes focus before a reload drops the focused row (its host went offline), then the rows that are left do.
- LaunchedEffect(cat==Cat.EXTENSIONS,online){if(cat==Cat.EXTENSIONS)extensions.load(online){got->
+ val onExtensions=state.open&&shown==Cat.EXTENSIONS
+ LaunchedEffect(onExtensions,servingHosts){if(onExtensions)extensions.load(servingHosts){got->
   if(extensions.open==null&&extensionRowGone(held[0],got)){park();refocus++}
  }}
 
  // A slide comes from the side the language reads towards.
- val side=if(androidx.compose.ui.platform.LocalLayoutDirection.current==androidx.compose.ui.unit.LayoutDirection.Rtl)-1f else 1f
+ val side=if(rtl)-1f else 1f
  Box(Modifier.fillMaxSize().onPreviewKeyEvent{e->
   // LT and RT step through the categories from anywhere in Settings (docs/design.md); LB and RB stay the tabs'.
   if(e.key!=Key.ButtonL2&&e.key!=Key.ButtonR2||nav.top!=Route.Home(Tab.SETTINGS))false
@@ -293,7 +311,7 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
   // pass only: nothing recomposes while it moves.
   // The cards sit centred and slide to the rail's place as a category opens (To the content start).
   // Down from the top bar lands on the remembered category (Home by default), never on Android Settings above it.
-  Column(Modifier.focusProperties{onEnter={if(cat==null&&requestedFocusDirection==androidx.compose.ui.focus.FocusDirection.Down)runCatching{catFocus.getValue(shown).requestFocus()}}}.focusGroup().layout{m,c->
+  Column(Modifier.focusProperties{onEnter={if(!state.open&&requestedFocusDirection==androidx.compose.ui.focus.FocusDirection.Down)runCatching{catFocus.getValue(state.shown).requestFocus()}}}.focusGroup().layout{m,c->
    val t=open.value;val home=HOME_WIDTH.roundToPx().coerceAtMost(c.maxWidth);val w=lerp(home,RAIL_WIDTH.roundToPx(),t)
    val p=m.measure(Constraints(w,w,0,c.maxHeight))
    // The folded Android Settings entry still leaves its gap: lift the rail by it so it lines up with the rows.
@@ -306,7 +324,7 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
     layout(p.width,(p.height*(1f-t)).roundToInt()){p.placeRelativeWithLayer(0,0){alpha=1f-t}}
    }){
     LauncherRailItem(R.drawable.ic_settings,"Android Settings",home=true,selected=false,open=open,
-     modifier=Modifier.focusProperties{canFocus=cat==null}
+     modifier=Modifier.focusProperties{canFocus=!state.open}
       .onFocusChanged{if(it.isFocused){held[0]=ANDROID;focusKey.value=null;nav.inTabs=false} else if(held[0]==ANDROID)held[0]=null}
       .onKeyEvent{e->e.key==Key.DirectionRight||e.key==Key.DirectionLeft}){
      runCatching{activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS))}
@@ -318,7 +336,7 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
       val m=Modifier.focusRequester(catFocus.getValue(c))
        // Beside an open category the rail takes focus too (Left from the rows); focusing an entry shows it.
        .focusProperties{
-        if(cat!=null){
+        if(state.open){
          CATS.getOrNull(i-1)?.let{up=catFocus.getValue(it)}
          down=CATS.getOrNull(i+1)?.let{catFocus.getValue(it)}?:FocusRequester.Cancel
         }
@@ -326,25 +344,25 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
        .onFocusChanged{
         if(!it.isFocused){if(held[0]==c.id)held[0]=null;return@onFocusChanged}
         held[0]=c.id;focusKey.value=null;nav.focus[SCREEN]=c.id;nav.inTabs=false;nav.lastFocused=catFocus.getValue(c)
-        if(cat!=null){
+        if(state.open){
          pending=false
-         if(shown!=c){if(shown==Cat.EXTENSIONS)extensions.close();advanced=null;shown=c;cat=c}
+         if(state.shown!=c){if(state.shown==Cat.EXTENSIONS)extensions.close();state.choose(c)}
         }
        }
        // Nothing is reached sideways or below the cards; beside an open category Right goes back to its rows.
        .onKeyEvent{e->
-        if(e.key==toRows&&cat!=null){if(e.type==KeyEventType.KeyDown)enter();true}
-        else e.key==Key.DirectionRight||e.key==Key.DirectionLeft||(e.key==Key.DirectionDown&&cat==null&&c==CATS.last())
+        if(e.key==toRows&&state.open){if(e.type==KeyEventType.KeyDown)enter();true}
+        else e.key==Key.DirectionRight||e.key==Key.DirectionLeft||(e.key==Key.DirectionDown&&!state.open&&c==CATS.last())
        }
-      LauncherRailItem(c.icon,c.label,home=cat==null,selected=cat!=null&&shown==c,open=open,modifier=m){choose(c)}
+      LauncherRailItem(c.icon,c.label,home=!state.open,selected=state.open&&shown==c,open=open,modifier=m){choose(c)}
      }
     }
     val index=CATS.indexOf(shown)
-    PadHint(PadKey.L2,ui,Modifier.align(Alignment.TopStart).padding(start=RAIL_ICON_INSET).offset(y=-EDGE),show=cat!=null&&stepIndex(CATS.size,index,-1)!=null)
-    PadHint(PadKey.R2,ui,Modifier.align(Alignment.BottomStart).padding(start=RAIL_ICON_INSET).hang(),show=cat!=null&&stepIndex(CATS.size,index,1)!=null)
+    PadHint(PadKey.L2,ui,Modifier.align(Alignment.TopStart).padding(start=RAIL_ICON_INSET).offset(y=-EDGE),show=state.open&&stepIndex(CATS.size,index,-1)!=null)
+    PadHint(PadKey.R2,ui,Modifier.align(Alignment.BottomStart).padding(start=RAIL_ICON_INSET).hang(),show=state.open&&stepIndex(CATS.size,index,1)!=null)
    }
   }
-  if(panes||cat!=null)Row(Modifier.fillMaxSize().padding(start=RAIL_WIDTH+GAP+RAIL_START,end=RAIL_START).graphicsLayer{alpha=open.value;translationX=side*(1f-open.value)*32.dp.toPx()},horizontalArrangement=Arrangement.spacedBy(GAP)){
+  if(panes||state.open)Row(Modifier.fillMaxSize().padding(start=RAIL_WIDTH+GAP+RAIL_START,end=RAIL_START).graphicsLayer{alpha=open.value;translationX=side*(1f-open.value)*32.dp.toPx()},horizontalArrangement=Arrangement.spacedBy(GAP)){
    // About fills the width: it has no information column, as on the desktop.
    if(shown==Cat.ABOUT)AboutPage(app,support,aboutScroll,Modifier.weight(1f).fillMaxHeight(),anchored)
    else {
@@ -355,7 +373,7 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
      CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides edgeSpec){
      Column(Modifier.weight(1f).fillMaxHeight().edgeFade(fadeTop={scroll.value>0}).verticalScroll(scroll)
       .padding(top=PANE_TOP,bottom=EDGE),verticalArrangement=Arrangement.spacedBy(8.dp)){
-      if(items.isEmpty())Txt(extensionsQuiet(paired,extensions,online),Tv.Caption,
+      if(items.isEmpty())Txt(extensionsQuiet(paired,extensions,servingHosts),Tv.Caption,
        Modifier)
       groups.forEachIndexed{g,group->
        // The first heading stays short, so the first row sits near the top; Up from it finds the tab bar.
@@ -369,23 +387,20 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
          item.row(Modifier.focusRequester(rowFocus.getOrPut(item.key){FocusRequester()})
           .onFocusChanged{
            if(it.hasFocus){
-            held[0]=item.key;focusKey.value=item.key;lastRow[pane]=item.key;pending=false;nav.inTabs=false;nav.lastFocused=rowFocus[item.key]
+            held[0]=item.key;focusKey.value=item.key;state.rows[pane]=item.key;pending=false;nav.inTabs=false;nav.lastFocused=rowFocus[item.key]
             // The first row brings its section's heading back with it.
             if(item===items.first())scope.launch{scroll.animateScrollTo(0)}
            // Its explanation stays while its own list is open over it.
            } else {if(held[0]==item.key)held[0]=null;focusKey.value=infoAfterBlur(focusKey.value,item.key,menu?.open!=null)}
           }
           // A control on its first value, an off switch or a slider at its minimum passes Left on to the rail.
-          .onPreviewKeyEvent{
-           if(it.key!=toRail||item.key !in leftFree)false
-           else {if(it.type==KeyEventType.KeyDown)runCatching{catFocus.getValue(shown).requestFocus()};true}
-          }
+          .onPreviewKeyEvent{it.key==toRail&&item.key in leftFree&&goToRail(it)}
           // Left does nothing on a row that does not use it (a control takes Left itself): the rail is never reached.
           // Down stops at the last row: the anchor lies below it.
           .onKeyEvent{
            when {
             // Left reaches the open category on the rail.
-            it.key==toRail->{if(it.type==KeyEventType.KeyDown)runCatching{catFocus.getValue(shown).requestFocus()};true}
+            it.key==toRail->goToRail(it)
             it.key==Key.DirectionDown->item===items.last()&&extensions.open==null
             else->false
            }
@@ -401,7 +416,7 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
   }
   // The anchor: invisible, under the rail at the bottom, outside every row's Up and Down. On About Up and Down scroll the page.
   Box(Modifier.align(Alignment.BottomStart).size(1.dp).focusRequester(anchor)
-   .focusProperties{canFocus=cat!=null}
+   .focusProperties{canFocus=state.open}
    .onFocusChanged{
     anchored=it.isFocused;anchorPressed[0]=false
     if(!it.isFocused){parked[0]=false;if(held[0]==ANCHOR)held[0]=null;return@onFocusChanged}
@@ -417,10 +432,8 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
      return@onKeyEvent true
     }
     val down=e.key==Key.DirectionDown
-    if(!down&&e.key!=Key.DirectionUp){
-     if(e.key==toRail&&e.type==KeyEventType.KeyDown)runCatching{catFocus.getValue(shown).requestFocus()}
-     return@onKeyEvent e.key==Key.DirectionLeft||e.key==Key.DirectionRight
-    }
+    if(e.key==toRail)return@onKeyEvent goToRail(e)
+    if(!down&&e.key!=Key.DirectionUp)return@onKeyEvent e.key==toRows
     val by=if(shown==Cat.ABOUT)aboutScrollBy(down,aboutScroll.value,aboutScroll.maxValue,aboutScroll.viewportSize) else 0
     if(by!=0&&e.type==KeyEventType.KeyDown)page.launch{aboutScroll.animateScrollBy(by.toFloat(),if(ui.reduced)snap() else Motion.peer())}
     true
@@ -446,12 +459,17 @@ fun edgeScroll(offset:Float,size:Float,container:Float,margin:Float):Float{
  val m=margin.coerceAtMost(((container-size)/2).coerceAtLeast(0f))
  return when{offset<m->offset-m;offset+size>container-m->offset+size-(container-m);else->0f}
 }
-/** Fades content into nothing over [edge] at the top and bottom: one offscreen layer, no per-frame allocation. */
+/** Fades content into nothing over [edge] at the top and bottom: one offscreen layer, masked at its two edges only, no per-frame allocation. */
 internal fun Modifier.edgeFade(edge:androidx.compose.ui.unit.Dp=EDGE,fadeTop:()->Boolean={true})=graphicsLayer{compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.Offscreen}.drawWithCache{
- val f=(edge.toPx()/size.height).coerceIn(0f,0.5f)
- val brush=androidx.compose.ui.graphics.Brush.verticalGradient(0f to androidx.compose.ui.graphics.Color.Transparent,f to androidx.compose.ui.graphics.Color.Black,1f-f to androidx.compose.ui.graphics.Color.Black,1f to androidx.compose.ui.graphics.Color.Transparent)
- val bottom=androidx.compose.ui.graphics.Brush.verticalGradient((1f-f) to androidx.compose.ui.graphics.Color.Black,1f to androidx.compose.ui.graphics.Color.Transparent)
- onDrawWithContent{drawContent();drawRect(if(fadeTop())brush else bottom,blendMode=androidx.compose.ui.graphics.BlendMode.DstIn)}
+ val e=edge.toPx().coerceAtMost(size.height/2);val strip=size.copy(height=e);val y=size.height-e
+ val ink=listOf(androidx.compose.ui.graphics.Color.Transparent,androidx.compose.ui.graphics.Color.Black)
+ val top=androidx.compose.ui.graphics.Brush.verticalGradient(ink,0f,e)
+ val bottom=androidx.compose.ui.graphics.Brush.verticalGradient(ink.reversed(),y,size.height)
+ onDrawWithContent{
+  drawContent()
+  if(fadeTop())drawRect(top,size=strip,blendMode=androidx.compose.ui.graphics.BlendMode.DstIn)
+  drawRect(bottom,androidx.compose.ui.geometry.Offset(0f,y),strip,blendMode=androidx.compose.ui.graphics.BlendMode.DstIn)
+ }
 }
 
 /**

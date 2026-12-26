@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,7 +62,7 @@ fun DevicesScreen(app:TvApp){
  var edit by remember{mutableStateOf<TvEdit?>(null)}
  var adding by remember{mutableStateOf(false)}
  var leaving by remember{mutableStateOf(false)}
- val join=rememberJoinRequest(group);val joining by androidx.compose.runtime.rememberUpdatedState(join)
+ val join=rememberJoinRequest(group)
  // A refusal shows once on its own card; Close hides that code until the page has none or this TV asks again.
  val refused=refusalOf(screen)
  var closedRefusal by remember{mutableStateOf<String?>(null)}
@@ -73,10 +72,10 @@ fun DevicesScreen(app:TvApp){
  // Leave and Add device belong to the group page: gone with it.
  LaunchedEffect(screen is Screen.InGroup){if(screen !is Screen.InGroup){leaving=false;adding=false}}
  // Back: an edit, a card or Add device closes; a request closes and stays for another member; an ask is cancelled.
- val hook=remember{{
+ BackLayer{
   when{
    edit!=null->{edit=null;true}
-   joining.back()->true
+   join.back()->true
    group.screen is Screen.Approving||group.screen is Screen.Invited->{group.dismiss();true}
    group.screen is Screen.Asking->{group.cancel();true}
    group.screen==Screen.Removed->{group.dismiss();true}
@@ -86,10 +85,6 @@ fun DevicesScreen(app:TvApp){
    adding&&group.screen is Screen.InGroup->{adding=false;true}
    else->false
   }
- }}
- DisposableEffect(Unit){
-  app.nav.onBack=hook
-  onDispose{if(app.nav.onBack===hook)app.nav.onBack=null}
  }
  val lifecycle=LocalLifecycleOwner.current.lifecycle
  // Nearby: looked for every 30 s while the screen shows.
@@ -297,11 +292,7 @@ fun DeviceScreen(app:TvApp,hostId:String){
  val v=app.model.views.firstOrNull{it.host.id==hostId}
  var confirm by remember{mutableStateOf(false)}
  // Back closes the question first.
- val hook=remember{{if(confirm){confirm=false;true}else false}}
- DisposableEffect(Unit){
-  app.nav.onBack=hook
-  onDispose{if(app.nav.onBack===hook)app.nav.onBack=null}
- }
+ BackLayer{if(confirm){confirm=false;true}else false}
  if(confirm)return ConfirmCard("Remove ${member.name} from the $groupName group?",null,"Remove",danger=true,
   TAB_START,{confirm=false}){confirm=false;app.group.remove(hostId);app.nav.back()}
  val online=v?.status==HostStatus.ONLINE||(v==null&&member.online)

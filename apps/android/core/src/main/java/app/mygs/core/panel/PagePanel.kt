@@ -23,7 +23,7 @@ data class PageNotice(val code: String?, val text: String)
 typealias PageFeature = (host: String, method: String, path: String, body: JSONObject?, etag: String?) -> PanelReply?
 
 fun LibraryModel.pageFeature(host: String, method: String, path: String, body: JSONObject?, etag: String?) =
-    feature(host, method, path, body, etag)?.let { PanelReply(it.status, String(it.body, Charsets.UTF_8), it.etag?.ifEmpty { null }) }
+    feature(host, method, path, body, etag)?.let { PanelReply(it.status, it.text, it.etag?.ifEmpty { null }) }
 
 /** Recent host snapshots and their in-flight reads. The panel calls this on the UI thread. */
 class PageReadCache(private val capacity: Int = 6) {

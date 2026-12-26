@@ -41,7 +41,6 @@ class SettingsLogicTest {
 
  /** B goes back a level; a served page opens on its first row, never on a Back control (there is none). */
  @Test fun b_is_back_and_focus_never_lands_on_back(){
-  assertEquals(SettingsBack.TO_CARDS,settingsBack(true,true,false))
   val keys=describedGroups(served("settings-built-streaming.json"),"GamingPc"){}.flatMap{it.rows}.map{it.key}
   assertEquals(keys.first(),entryRow(keys,null))
   assertFalse(keys.any{it.contains("back",ignoreCase=true)})
@@ -76,17 +75,35 @@ class SettingsLogicTest {
  }
 
 
- @Test fun back_closes_one_level_and_does_nothing_once_the_tab_was_left(){
-  assertEquals(SettingsBack.PASS,settingsBack(true,false,false))
-  assertEquals(SettingsBack.TO_CARDS,settingsBack(true,true,false));assertEquals(SettingsBack.CLOSE_EXTENSION,settingsBack(true,true,true))
+ @Test fun back_closes_one_level(){
+  val rows=mutableMapOf<String,String>();val pane=SettingsPane("streaming",rows)
+  // Only the cards show: B leaves Settings.
+  assertEquals(SettingsBack.PASS,pane.back(false))
+  pane.choose(Cat.STREAMING);assertTrue(pane.open)
   // A group's Advanced page closes to its Advanced row before the category closes to the cards.
-  assertEquals(SettingsBack.CLOSE_ADVANCED,settingsBack(true,true,false,advancedOpen=true));assertEquals(SettingsBack.PASS,settingsBack(false,true,false,advancedOpen=true))
-  // Still composed while it slides away: B belongs to the page that replaced it.
-  assertEquals(SettingsBack.PASS,settingsBack(false,true,false));assertEquals(SettingsBack.PASS,settingsBack(false,true,true))
+  pane.advanced="streaming-video"
+  assertEquals(SettingsBack.CLOSE_ADVANCED,pane.back(false));assertEquals(null,pane.advanced)
+  assertEquals(advancedKey("streaming-video"),rows["streaming"]);assertTrue(pane.open)
+  assertEquals(SettingsBack.TO_CARDS,pane.back(false));assertFalse(pane.open)
+  // The panes still draw it as they fade, and its card takes focus.
+  assertEquals(Cat.STREAMING,pane.shown)
+  // An add-on's page closes to the add-ons first.
+  pane.choose(Cat.EXTENSIONS)
+  assertEquals(SettingsBack.CLOSE_EXTENSION,pane.back(true));assertTrue(pane.open)
+  assertEquals(SettingsBack.TO_CARDS,pane.back(false))
   // An open list: B closes it on its own screen and is passed on, list untouched, once that screen was left.
   var closed=0
   assertTrue(menuBack(true){closed++});assertEquals(1,closed)
   assertFalse(menuBack(false){closed++});assertEquals(1,closed)
+ }
+
+ /** LT and RT go from the open category, or from the focused card while only the cards show; another category closes the Advanced page. */
+ @Test fun lt_and_rt_step_from_what_is_open(){
+  val pane=SettingsPane(null,mutableMapOf())
+  assertEquals(Cat.STREAMING,pane.beside(1,"picture"))
+  pane.choose(Cat.PICTURE);pane.advanced="x"
+  assertEquals(Cat.APP,pane.beside(-1,"about"))
+  pane.choose(Cat.ABOUT);assertEquals(null,pane.advanced);assertEquals(null,pane.beside(1,null))
  }
 
  @Test fun the_opening_focus_asks_until_something_on_the_screen_holds_it(){

@@ -373,9 +373,6 @@ fun PhoneRoot(app:PhoneApp){
  }
 }
 
-/** Keeps a live pick ([values]) as the playing game's own; nowhere while the stream plays on the [general] settings (a game continued from another device). */
-internal fun saveLive(play:ClientSettings,general:ClientSettings,values:Map<String,Any?>){if(play!==general)play.saveLive(values)}
-
 @Composable
 private fun Screens(app:PhoneApp){
   val nav=app.nav

@@ -84,6 +84,8 @@ fun GamePanel(
  app:TvApp,open:Boolean,title:Title,game:Game,target:PageTarget,page:Page?,
  data:GamePanelData,launch:(String)->Unit,onClose:()->Unit,
 ){
+ // Closed, none of its tabs and rows are built: the page around it recomposes often.
+ val progress=panelSlide(open)?:return
  val ui=app.ui
  // This game's values, read again after a reset or once its host's values arrive.
  var values by remember(title.key,game.hostId,game.id,app.hostValues.version){mutableStateOf(app.valuesFor(title,game))}
@@ -134,7 +136,7 @@ fun GamePanel(
  var tip by remember{mutableStateOf(false)}
  LaunchedEffect(active.id,open){if(open){tip=true;kotlinx.coroutines.delay(1200);tip=false}}
  // The anchor takes focus only while parked: a focused row that leaves (Pause, once the download ends) hands it to the rows.
- PanelSheet(open,PANEL_WIDTH,{if(advanced)showAdvanced(false) else onClose()},anchor.focus,rows){
+ PanelSheet(open,PANEL_WIDTH,{if(advanced)showAdvanced(false) else onClose()},anchor.focus,progress,rows){
   Column(Modifier.fillMaxSize().tabKeys(::step)){
    Row(Modifier.weight(1f).fillMaxWidth().padding(top=10.dp)){
     // The rail shows where you are; it never takes focus. Over the rows, so a tab's name can float on them.

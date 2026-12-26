@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -89,7 +88,7 @@ fun homePage(app:TvApp,context:android.content.Context,names:Map<String,String>,
 internal val SERVED_PAGES=setOf("app","picture","streaming")
 
 /** The TV's Settings pages ([describedSettings]). */
-fun tvDescribed(app:TvApp,context:android.content.Context)=describedSettings("tv",context,app.model,app.ui.settings,{app.support},emptyList(),app.ui.sounds,{app.updates},app.ui.post)
+fun tvDescribed(app:TvApp,context:android.content.Context)=describedSettings("tv",context.applicationContext,app.model,app.ui.settings,{app.support},emptyList(),app.ui.sounds,{app.updates},app.ui.post)
 
 /** A served page with the rows the TV still draws itself where they stood: Automatic bitrate, the update install row. */
 fun servedPage(app:TvApp,described:DescribedSettings,id:String)=withChrome(described.groups(id).orEmpty(),app.ui.settings,

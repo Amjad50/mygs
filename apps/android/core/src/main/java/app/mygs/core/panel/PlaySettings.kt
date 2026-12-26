@@ -1,5 +1,13 @@
 package app.mygs.core.panel
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import app.mygs.core.pads.FAMILY_NAMES
 import app.mygs.core.settings.*
 import app.mygs.core.stream.*
@@ -7,6 +15,7 @@ import app.mygs.receiver.DecodeSupport
 import org.json.JSONObject
 import kotlin.math.roundToInt
 import app.mygs.core.library.Game
+import app.mygs.core.library.LibraryModel
 
 // The play overlay's model, shared by the TV and the phone: tabs, one flat
 // row list per tab, the rows of its Advanced page, and for each row when a change applies. The
@@ -30,6 +39,8 @@ enum class PlayTab(val label:String){
  companion object {
   /** The rail from top to bottom: as declared on the TV; the phone keeps Controls first. */
   fun order(phone:Boolean)=if(phone)listOf(CONTROLS)+entries.filter{it!=CONTROLS} else entries.toList()
+  /** The tab last open comes back at the next opening, except Leave: a stray press there must not close the game. */
+  fun reopen(last:PlayTab,phone:Boolean)=last.takeIf{it!=LEAVE}?:order(phone).first()
  }
 }
 
@@ -108,6 +119,16 @@ fun padChoices(automatic:String?):List<Choice<String>> {
  return PAD_CHOICES.map{if(it.value=="auto")Choice("auto","${it.label} ($named)") else it}
 }
 
+/** What the panel reads of [game] from its host when it opens, blocking: its controller type, its layouts and its page, null when the host did not send one. */
+fun readPlayPage(model:LibraryModel,values:HostGameValues,game:Game):Page? {
+ values.readControllerType(game)
+ values.readLayouts(game)
+ return model.feature(game.hostId,"GET","/mygs/v1/games/${game.id}/page")?.takeIf{it.status==200}?.let{runCatching{parsePage(it.text)}.getOrNull()}
+}
+
+/** The rows the open page of a tab shows: its main rows, or those of its Advanced page. */
+fun pageRows(all:List<PlayRow>,advanced:Boolean)=all.filter{it.advanced==advanced}
+
 /**
  * [tab]'s rows in order: its main rows, then those of its Advanced page ([PlayRow.advanced]). A row is there only
  * where the setting exists on this device. Leave holds no row: its actions are [StreamPlayer.restartGame] (while
@@ -141,6 +162,18 @@ fun restartPrompt(c:PlayContext,rows:List<PlayRow> =playRows(c)):List<PlayRow> {
  if(!c.player.canRestart)return emptyList()
  val keys=c.player.restart?.prompt(restartValues(c.game),rows.mapNotNull{it.restartKey},sameStart(c)).orEmpty()
  return keys.mapNotNull{k->rows.firstOrNull{it.restartKey==k}}
+}
+/** The close prompt's lines under its title: the changed rows on one line, then the warning; null shows no prompt and the panel closes. */
+fun restartLines(pending:List<PlayRow>)=pending.takeIf{it.isNotEmpty()}?.let{listOf(it.joinToString(" · "){r->r.title},RestartWords.WARNING)}
+/** The lines of the open prompt, else null. A close with a restart-class change pending keeps the panel open on it ([StreamPlayer.closeMenu]). */
+@Composable
+fun rememberRestartLines(c:PlayContext):MutableState<List<String>?> {
+ val player=c.player
+ val prompt=remember{mutableStateOf<List<String>?>(null)}
+ val now by rememberUpdatedState(c)
+ DisposableEffect(player){player.restartAsk={restartLines(restartPrompt(now))?.also{prompt.value=it}!=null};onDispose{player.restartAsk=null}}
+ LaunchedEffect(player.menu){if(!player.menu)prompt.value=null}
+ return prompt
 }
 /** Later was chosen: the prompt stays away until another restart value changes. */
 fun restartLater(c:PlayContext,rows:List<PlayRow> =playRows(c)){c.player.restart?.later(restartValues(c.game),rows.mapNotNull{it.restartKey},sameStart(c))}

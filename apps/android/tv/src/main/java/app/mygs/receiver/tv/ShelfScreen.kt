@@ -75,10 +75,8 @@ internal const val SHELF_LANDING="landing"
  * The Shelf's covers from [key]'s place, as the slot holds it after a game, [first] when it is not shown:
  * [ArtCache.preload] decodes them before they are composed.
  */
-fun shelfPage(model:LibraryModel,key:String?,first:Int):List<Game>{
- val shown=libraryShown(model)
- return shown.drop(shelfSelection(shown.map{it.title.key},key,first)).take(SHELF_AHEAD).map{it.game}
-}
+fun shelfPage(shown:List<Shown>,key:String?,first:Int)=
+ shown.drop(shelfSelection(shown.map{it.title.key},key,first)).take(SHELF_AHEAD).map{it.game}
 
 /** The selected cover's index: [wanted]'s, else the previous index within the list (the game left), else 0. */
 fun shelfSelection(keys:List<String>,wanted:String?,previousIndex:Int):Int{
@@ -93,10 +91,6 @@ internal fun leftOnBar(inTabs:Boolean,lastMoveAt:Long)=inTabs&&lastMoveAt>0
 internal fun coverTakesFocus(zone:ShelfZone,onBar:Boolean,held:Boolean)=zone==ShelfZone.COVER&&!onBar&&!held
 
 internal fun shelfGameLeft(zone:ShelfZone,shown:String,keys:List<String>)=zone==ShelfZone.DETAILS&&shown !in keys
-
-enum class MainRun{RUN,WAIT,SKIP}
-/** A on a cover asked for [runFor]'s main action: run it only once the details hold that very game, never the one they showed before. */
-fun mainFor(runFor:String?,bodyKey:String,shownKey:String?):MainRun=when{runFor==null->MainRun.SKIP;runFor!=bodyKey||shownKey!=runFor->MainRun.WAIT;else->MainRun.RUN}
 
 /**
  * The TV Library as a Shelf: a row of covers, the focused one in a fixed slot at the row's start, and under it the
@@ -140,9 +134,6 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  val rowOnTop=remember{derivedStateOf{zone==ShelfZone.COVER&&morph.p.value==0f}}
  // The selected cover hides while its double travels; read in the covers' draw alone, so it costs no step along the row.
  val hidden=remember{derivedStateOf{if(morph.p.value>0f)sel.value else null}}
- // A pressed on a cover: its game's main action runs once the body for it is composed.
- val run=remember{mutableStateOf<String?>(null)}
- var runFor by run
  val onButtons=remember{booleanArrayOf(false)}
  // Y on the Shelf opens that game's More once its body is composed.
  val more=remember{mutableStateOf<String?>(null)}
@@ -152,14 +143,16 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  var tools by nav.shelfTools
  // The dots morph into the tools and back as they open and close.
  val toolsMorph=rememberToolsMorph{tools}
- // Only a new Left on the first cover opens them: a held one stops there ([ToolsGate]).
- val toolsGate=remember{ToolsGate()}
- val toolsFirst=remember{FocusRequester()}
+ ToolsFocus(nav,toolsMorph)
  // Whether focus is in the Shelf: the remote's first press after touch brings it back to the selected cover.
  val holds=remember{booleanArrayOf(false)}
  val enter=remember{FocusRequester()}
  val requesters=remember{HashMap<String,FocusRequester>()}
  fun requester(key:String)=requesters.getOrPut(key){FocusRequester()}
+ /** Cover [i], [s], is the selected one; its place in the row and focus are the caller's. */
+ fun select(i:Int,s:Shown){at[0]=i;sel.value=s.title.key;nav.shelfKey=s.title.key;nav.backdrop=s.game}
+ /** The game view folds back into its cover, the page at rest, and focus no longer comes back to its buttons. */
+ fun foldBack(){zone=ShelfZone.COVER;nav.focus.remove("shelf");page.requestScrollToItem(0)}
  // Opened on a game further along (after a game, a refresh while away): it is in the slot from the first frame.
  remember{if(row.firstVisibleItemIndex!=at[0])row.requestScrollToItem(at[0])}
  // A new filter or sort selects the first game, in the slot; declared before the poll rule below,
@@ -173,10 +166,7 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
   val reset=filtered[0]!=filters
   filtered[0]=filters
   val fold=shelfGameLeft(zone,bodyKey,keys)
-  if(fold){
-   zone=ShelfZone.COVER;nav.focus.remove("shelf");page.requestScrollToItem(0)
-   runFor=null;moreFor=null
-  }
+  if(fold){foldBack();moreFor=null}
   val i=if(reset)0 else shelfSelection(keys,nav.shelfKey?:sel.value,at[0])
   if(reset||fold||i!=at[0])row.requestScrollToItem(i)
   val key=keys[i]
@@ -188,15 +178,13 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
    if(runCatching{requester(key).requestFocus()}.getOrDefault(false)&&sel.value==key)return@LaunchedEffect
    withFrameNanos{}
   }
-  nav.backdrop=tiles[i].game
-  at[0]=i;sel.value=key;nav.shelfKey=key
+  select(i,tiles[i])
  }
  // A game landed here while the Shelf stayed open (a home entry): that game in the slot, its buttons focused.
  val landedAt=remember{nav.landed}
  LaunchedEffect(nav.landed){
   if(nav.landed==landedAt)return@LaunchedEffect
-  val i=shelfSelection(keys,nav.shelfKey,at[0]);at[0]=i;sel.value=keys[i];bodyKey=keys[i];nav.shelfKey=keys[i]
-  nav.backdrop=tiles[i].game
+  val i=shelfSelection(keys,nav.shelfKey,at[0]);select(i,tiles[i]);bodyKey=keys[i]
   zone=if(nav.focus["shelf"]==SHELF_LANDING)ShelfZone.DETAILS else ShelfZone.COVER
   page.requestScrollToItem(0);row.requestScrollToItem(i);nav.windowFocus++
  }
@@ -207,8 +195,7 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
   if(pick==null||pick===pickedAt)return@LaunchedEffect
   val k=pick.key;val i=keys.indexOf(k)
   if(i<0)return@LaunchedEffect
-  tools=false;zone=ShelfZone.COVER
-  at[0]=i;sel.value=k;nav.shelfKey=k;nav.backdrop=tiles[i].game;page.requestScrollToItem(0);row.requestScrollToItem(i)
+  tools=false;foldBack();select(i,tiles[i]);row.requestScrollToItem(i)
   withFrameNanos{};runCatching{requester(k).requestFocus()}
  }
  // The details composed ahead go before the game changes: the new game's are never composed on the way past. They go a
@@ -216,7 +203,7 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  // trace on the TV: 38 ms of recompose, 12.8 ms of it forgetting). Not cancelled midway: a move between the two frames
  // would leave the old game's details dropped and never staged again.
  LaunchedEffect(Unit){snapshotFlow{sel.value}.collectLatest{k->if(k!=bodyKey){delay(SETTLE_MS)
-  kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable){morph.ready=false;morph.staged=0;withFrameNanos{};bodyKey=k}
+  kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable){morph.staged=0;withFrameNanos{};bodyKey=k}
  }}}
  val latest=remember{arrayOfNulls<GameBodyState>(1)}
  // A variant change can update the selected tile's art without moving its focus.
@@ -239,6 +226,19 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
    if(latest[0]?.title?.key==sel.value&&enter.requestFocus(FocusDirection.Enter))return@launch
   }}
  }
+ /** A on a cover: its game's main action at once, by the rules of its body ([rememberGameBody]), which need not be composed yet. */
+ fun runCover(s:Shown){
+  val model=app.model
+  val title=titleFor(model.titles,s.title.key,s.title.copies.mapTo(HashSet()){it.id})?:return
+  val game=title.best(model.playFirst,model::online)
+  val wake=model.wakes(game.hostId)
+  when(coverA(mainAction(game,model.online(game.hostId)),wake)){
+   CoverA.RUN->if(wake)model.wakeHost(game.hostId) else app.play(title,game)
+   // A never starts an install: the game view opens on its Install button.
+   CoverA.OPEN->toDetails()
+   CoverA.NONE->{app.ui.cue(Cue.ERROR);toDetails()}
+  }
+ }
  val inputMode=LocalInputModeManager.current.inputMode
  // The Shelf is Home's Games row; it takes focus and Back only while that row is Home's focused one.
  fun onHomeRow()=nav.homeRow==HomeRow.GAMES
@@ -253,35 +253,27 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  LaunchedEffect(inputMode){
   if(inputMode==InputMode.Keyboard&&coverTakesFocus(zone,leftOnBar(nav.inTabs,app.ui.lastMoveAt),tools||nav.overlayOpen||holds[0]||!onHomeRow())){delay(30);runCatching{requester(sel.value).requestFocus()}}
  }
- // The tools take focus once composed; the search opened from their tool gives it back to them when it closes.
- // Read in the effect, not in this composition: opening the tools recomposes none of the Shelf.
- LaunchedEffect(Unit){snapshotFlow{tools&&!nav.searchOpen}.collectLatest{want->
-  if(want)repeat(10){if(runCatching{toolsFirst.requestFocus()}.getOrDefault(false))return@collectLatest;delay(30)}
- }}
- // The hook is built once: it reads the covers as they are now, not as first composed.
- val keysNow by rememberUpdatedState(keys);val tilesNow by rememberUpdatedState(tiles)
- val back=remember{{
-  if(shelfKey(zone,ShelfInput.B,true) is ShelfMove.Focus){toCover();true}
+ // Before the tools below are composed: while they have focus, theirs answers first.
+ BackLayer{
+  if(!onHomeRow())false
+  else if(shelfKey(zone,ShelfInput.B,true) is ShelfMove.Focus){toCover();true}
   // On a cover: B goes to the first game, then up to MyGS Launcher's Apps row, or out of MyGS TV.
   else when(homeBack(HomeRow.GAMES,at[0])){
-   HomeBack.FIRST->{at[0]=0;val k=keysNow[0];sel.value=k;nav.shelfKey=k;nav.backdrop=tilesNow[0].game;row.requestScrollToItem(0);scope.launch{withFrameNanos{};runCatching{requester(k).requestFocus()}};true}
+   HomeBack.FIRST->{val s=tiles[0];select(0,s);row.requestScrollToItem(0);scope.launch{withFrameNanos{};runCatching{requester(s.title.key).requestFocus()}};true}
    // Home moves focus up to the Apps row ([HomeRows]).
    else->HOME_APP&&run{nav.aboveGames();true}
   }
- }}
- // Out of the tools: the selected cover takes focus as the row slides back, and the Shelf keeps its Back.
- fun closeTools(){runCatching{requester(sel.value).requestFocus()};tools=false;if(nav.onBack==null)nav.onBack=back}
+ }
+ // Out of the tools: the selected cover takes focus as the row slides back.
+ fun closeTools(){runCatching{requester(sel.value).requestFocus()};tools=false}
  // A tool's menu closed: B steps back one layer, so the tools stay open with focus on the tool it opened from.
  fun toolMenuClosed(){scope.launch{repeat(10){withFrameNanos{};if(toolsMorph.focusTool())return@launch}}}
  // Down on Apps lands on the selected cover, wherever the row was left.
  val focusCover=remember{{tools=false;runCatching{requester(sel.value).requestFocus()}.getOrDefault(false)}}
  DisposableEffect(Unit){
-  // Composed again under an open panel (a filter emptied and refilled the list): the panel keeps Back.
-  if(!nav.panelOpen&&onHomeRow())nav.onBack=back
   nav.focusShelf=focusCover
   onDispose{
    tools=false
-   if(nav.onBack===back)nav.onBack=null
    if(nav.focusShelf===focusCover)nav.focusShelf=null
    // Back from another tab or a game: the selected cover, the page at rest.
    if(zone!=ShelfZone.COVER){nav.focus.remove("shelf");page.requestScrollToItem(0)}
@@ -292,13 +284,13 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  LaunchedEffect(Unit){snapshotFlow{nav.homeRow==HomeRow.GAMES}.collect{on->
   if(on)return@collect
   tools=false
-  if(zone!=ShelfZone.COVER){zone=ShelfZone.COVER;nav.focus.remove("shelf");page.requestScrollToItem(0)}
+  if(zone!=ShelfZone.COVER)foldBack()
  }}
  // Home stays composed under the other pages ([KeptHome]): leaving it folds the game view back into its
  // cover, as this screen's disposal did, so Back from a tab finds the selected cover and the page at rest.
  val pageHidden=LocalPageHidden.current
  LaunchedEffect(Unit){snapshotFlow{pageHidden()}.collect{h->
-  if(h&&zone!=ShelfZone.COVER){tools=false;zone=ShelfZone.COVER;nav.focus.remove("shelf");page.requestScrollToItem(0)}
+  if(h&&zone!=ShelfZone.COVER){tools=false;foldBack()}
  }}
  val keyed=Modifier.onPreviewKeyEvent{e->
   val native=e.nativeKeyEvent
@@ -322,8 +314,7 @@ app.ui.cueMove();nav.aboveGames();true}
     run{scope.launch{page.animateScrollBy(page.layoutInfo.viewportSize.height*0.6f,Motion.page(app.ui.fastMove))};true})
   }
  }
- // The Shelf's keys and Back hook cover the row and the page, not the layers over them (a side panel has its own).
- // A side panel's close clears the Back hook (PanelSheet): focus coming back to the page sets it again.
+ // The Shelf's keys cover the row and the page, not the layers over them (a side panel has its own).
 
  val buttonsChanged=remember(menu,page,scope){ {has:Boolean->
   onButtons[0]=has
@@ -338,12 +329,10 @@ app.ui.cueMove();nav.aboveGames();true}
  } }
  val active=remember{mutableStateOf<ShelfHeadSlot?>(null)}
  val warm=remember{mutableStateOf<ShelfHeadSlot?>(null)}
- val details=rememberUpdatedState(::toDetails)
- ShelfBodies(app,shelfActive,sel,bodySelection,shelfZone,morph,run,more,latest,details,active,warm)
+ ShelfBodies(app,shelfActive,sel,bodySelection,shelfZone,morph,more,latest,active,warm)
  Box(Modifier.fillMaxSize()){
   BoxWithConstraints(Modifier.fillMaxSize().onPlaced{morph.container=it}
-   // Focus coming down from Apps takes Back from Home's rows.
-   .onFocusChanged{holds[0]=it.hasFocus;if(it.hasFocus&&!tools&&(nav.onBack==null||!nav.panelOpen))nav.onBack=back}.then(keyed)){
+   .onFocusChanged{holds[0]=it.hasFocus}.then(keyed)){
    val area=maxHeight
    val columns=pageCardColumns(maxWidth-SHELF_INFO_START)
    // Room after the last cover so it can reach the slot.
@@ -381,27 +370,26 @@ app.ui.cueMove();nav.aboveGames();true}
        val travel=remember(key){Modifier.drawWithContent{if(hidden.value!=key)drawContent()}}
        // Its focus look waits for its double to land (ungrown), then grows and rings in, so nothing pops.
        val away by remember(key){derivedStateOf{hidden.value==key}}
-       fun select(){sel.value=key;at[0]=i;nav.shelfKey=key;nav.backdrop=s.game}
        val keepCover={frost.anchor==GAME_FROST_ANCHOR&&sel.value==key}
        val softened=frost.run{Modifier.aroundMenu(keepCover,outset=28.dp)}
        // Three dots before the first cover say the row's tools lie past it.
        val dots=if(i==0)Modifier.toolDots(toolsMorph,SHELF_LIFT+TOOL_DOTS_GAP,LocalRowShade.current) else Modifier
        Tile(app,s,px,dots.then(travel).width(SHELF_COVER).then(softened).focusRequester(requester(key)).then(entry)
-        .then(rowEnds(i,tiles.size){e->if(toolsGate.opens(app.ui,e)){app.ui.cue(Cue.NAVIGATE);tools=true}}),
-        onFocused={select();if(i==0)toolsGate.arrived(app.ui.directionHeld,app.ui.directionUps)},look=!away,kind=FocusLook.COVER,holdLook=keepCover){
+        .then(rowEnds(i,tiles.size){e->if(toolsMorph.asked(app.ui,e))tools=true}),
+        onFocused={select(i,s);if(i==0)toolsMorph.arrived(app.ui)},look=!away,kind=FocusLook.COVER,holdLook=keepCover){
         // A tap or click on another cover selects it, to the slot; on the selected one it is A.
         tools=false
         nav.homeRow=HomeRow.GAMES
         menu.scroll.allowFocusScroll()
-        if(sel.value!=key){select();runCatching{requester(key).requestFocus()};scope.launch{row.animateScrollToItem(i)}}
-        else{bodyKey=key;runFor=key}
+        if(sel.value!=key){select(i,s);runCatching{requester(key).requestFocus()};scope.launch{row.animateScrollToItem(i)}}
+        else{bodyKey=key;runCover(s)}
        }
       }
      }
     }
     // Composed while closed too, so Left only flips state ([RowTools]).
     RowTools(app,remember{gamesTools(app,::toolMenuClosed)},toolsMorph,Modifier.align(Alignment.CenterStart).padding(start=ROW_BLEED+SHELF_INFO_START),
-     onExitRight=::closeTools,firstFocus=toolsFirst)
+     onExitRight=::closeTools)
    }
    // Over the row, so the travelling cover passes above its neighbours.
    CompositionLocalProvider(LocalBringIntoViewSpec provides detailsScroll){
@@ -442,7 +430,7 @@ private fun ShelfLayers(app:TvApp,active:State<ShelfHeadSlot?>,menu:ShelfGameMen
 
 @Composable
 private fun ShelfBodies(app:TvApp,shelfActive:Boolean,sel:State<String>,selection:State<String>,zone:State<ShelfZone>,
- morph:ShelfMorph,run:MutableState<String?>,more:MutableState<String?>,latest:Array<GameBodyState?>,toDetails:State<()->Unit>,
+ morph:ShelfMorph,more:MutableState<String?>,latest:Array<GameBodyState?>,
  active:MutableState<ShelfHeadSlot?>,warm:MutableState<ShelfHeadSlot?>){
  val nav=app.nav
  val header=LocalGamesHeader.current
@@ -463,16 +451,15 @@ private fun ShelfBodies(app:TvApp,shelfActive:Boolean,sel:State<String>,selectio
  }
  active.value=shown;warm.value=incoming
  val body=shown?.body?.value
- val runFor=run.value;val moreFor=more.value
+ val moreFor=more.value
  latest[0]=body
  // The details of the game whose info shows are composed and measured ahead once focus has rested on it: Down then
  // opens them without a frame that composes them all (round 2 on the TV: 330 to 1,400 ms). A new game drops them
  // first, so passing over covers composes none.
  // They come in one item a frame (the details, then each section), so no one frame at rest composes them all either.
- LaunchedEffect(bodyKey,showBody){morph.ready=false;morph.staged=0;if(showBody){delay(DETAILS_AHEAD_MS);morph.ready=true}}
- // Keyed on the count too: the page often loads after the first items were staged, and its sections still come in ahead.
- val ahead=1+(body?.banners?.size?:0)
- LaunchedEffect(bodyKey,ahead){morph.stageAhead(ahead){withFrameNanos{}}}
+ // The page often loads after the first items were staged: the count is read as it stands, so its sections still come in ahead.
+ val ahead=rememberUpdatedState(1+(body?.banners?.size?:0))
+ LaunchedEffect(bodyKey,showBody){morph.staged=0;if(showBody){delay(DETAILS_AHEAD_MS);morph.stageAhead({ahead.value}){withFrameNanos{}}}}
  val bodyShown=body?.title?.key
  // After a game: the played game's own first button (Wake, its main action, else More), not one it may not draw.
  // Derived: nav.focus changes on every focus move anywhere (the Apps row above too), which must not recompose the Shelf.
@@ -484,18 +471,6 @@ private fun ShelfBodies(app:TvApp,shelfActive:Boolean,sel:State<String>,selectio
   val b=latest[0]?.takeIf{moreFor!=null&&it.title.key==moreFor}?:return@LaunchedEffect
   more.value=null;b.panel.tab=null;b.moreOpen=true
  }
- LaunchedEffect(bodyKey,runFor,bodyShown){
-  if(mainFor(runFor,bodyKey,bodyShown)!=MainRun.RUN)return@LaunchedEffect
-  run.value=null
-  val b=latest[0]?:return@LaunchedEffect
-  when(coverA(b.main,b.wake)){
-   CoverA.RUN->b.runMain()
-   // A never starts an install: the game view opens on its Install button.
-   CoverA.OPEN->toDetails.value()
-   CoverA.NONE->{app.ui.cue(Cue.ERROR);toDetails.value()}
-  }
- }
-
 }
 
 /**

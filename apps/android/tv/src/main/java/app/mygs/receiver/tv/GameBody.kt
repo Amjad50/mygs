@@ -29,9 +29,11 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -52,6 +54,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import app.mygs.core.art.*
 import app.mygs.core.library.*
 import app.mygs.core.panel.*
@@ -128,19 +132,10 @@ class GameBodyState internal constructor(
  fun jobAction(action:String){job?.let{panel.job(target,action,it)}}
 
  fun like()=app.model.mark(title,favorite=!title.favorite){who->note="$who could not save it";app.ui.cue(Cue.ERROR)}
-
- /** What the main button does: Wake a sleeping host, else Play, Resume or Install. False when the game has none. */
- fun runMain():Boolean{
-  when{
-   wake->app.model.wakeHost(game.hostId)
-   main==MainAction.PLAY||main==MainAction.RESUME->app.play(title,game)
-   main==MainAction.INSTALL->askInstall()
-   else->return false
-  }
-  return true
- }
 }
 
+/** How long a game's info has shown before its host's values are read ahead of More. */
+private const val HOST_VALUES_REST_MS=1000L
 /** The game that ended is the one of page [key]: only that page clears its note and question as it goes. */
 internal fun endedOn(phase:Phase,key:String)=(phase as? Phase.Ended)?.title?.key==key
 
@@ -172,8 +167,12 @@ fun rememberGameBody(app:TvApp,key:String,active:Boolean=true,opened:()->Boolean
  val jobs=model.jobs(game.hostId)
  val jobStates=jobs.map{it.id to it.state}
  if(active)LaunchedEffect(panel,target,online,moreOpen.value,game.running,jobStates){panel.load(target,online)}
- // This game's own values for this TV, read from the copy's host while its page is open.
- if(active)LaunchedEffect(title.key,game.hostId,game.id,online){if(online)app.hostValues.refreshLater(title,game)}
+ // This game's own values for this TV, read from the copy's host. Only More shows them (Play and the overlay read their
+ // own): read as the game view or More opens, else once focus has rested, so covers passed at a walk ask their hosts nothing.
+ if(active)LaunchedEffect(title.key,game.hostId,game.id,online){if(online){
+  withTimeoutOrNull(HOST_VALUES_REST_MS){snapshotFlow{opened()||moreOpen.value}.first{it}}
+  app.hostValues.refreshLater(title,game)
+ }}
  val hero=page?.sectionsFor("hero").orEmpty().firstOrNull{section->section.items.any{it.kind=="button"}}
  val heroItem=remember(hero){hero?.items?.firstOrNull{it.kind=="button"}?.let{it.copy(icon=it.icon?:hero.icon)}}
  val banners=page?.sectionsFor("banner").orEmpty()
@@ -187,7 +186,7 @@ fun rememberGameBody(app:TvApp,key:String,active:Boolean=true,opened:()->Boolean
  // A running game shows where it plays and who plays it (the host's controller roster), in the head and the Shelf's details.
  val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
  if(active)LaunchedEffect(game.hostId,game.isPlaying){if(game.isPlaying)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(true){app.running.poll(game.hostId);kotlinx.coroutines.delay(3000)}}}
- val wake=model.offline(game.hostId)&&model.canWake(game.hostId)
+ val wake=model.wakes(game.hostId)
  return remember(app,title,game,online,host?.name,target,page,panel,install,listed,ended,assets,hero,heroItem,banners,lock,wake,
   variantsOpen,moreOpen,note,prompt){
   GameBodyState(app,title,game,online,host?.name,target,page,panel,install,listed,ended,assets,hero,heroItem,banners,lock,wake,
@@ -226,14 +225,8 @@ fun GameBodyLayers(app:TvApp,body:GameBodyState){
  val nav=app.nav
  val title=body.title;val game=body.game
  GameVariants(app,body)
- // More is composed only while it is open or sliding: closed, its settings tabs and rows were built again on every
- // recomposition of the page (the Shelf's per game). Composed shut for a frame first, so it still slides in.
- val more=remember(title.key){mutableStateOf(false)};val moreShown=remember(title.key){mutableStateOf(false)}
- LaunchedEffect(title.key,body.moreOpen){
-  if(body.moreOpen){more.value=true;androidx.compose.runtime.withFrameNanos{};moreShown.value=true}
-  else{moreShown.value=false;kotlinx.coroutines.delay(Motion.DRILL+100L);more.value=false}
- }
- if(more.value)GamePanel(app,moreShown.value,title,game,body.target,body.page,body.panel,body::launch){body.moreOpen=false}
+ // Another game's More never slides out with this one's rows.
+ key(title.key){GamePanel(app,body.moreOpen,title,game,body.target,body.page,body.panel,body::launch){body.moreOpen=false}}
  val playing=playingDevice(game.now?.device,app.rosters[game.hostId],game,body.hostName)?:"another device"
  /** The question goes and the page's first button has focus: what asked may be gone by then. */
  fun answered(){body.prompt=null;nav.focus["shelf"]="main";nav.windowFocus++}

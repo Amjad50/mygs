@@ -112,8 +112,8 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
 
  override fun onCreate(savedInstanceState:Bundle?){
   StartLog.once("create")
-  // The first frame shows the kept libraries: their file is read while the window is set up.
-  val kept=LibrarySnapshot(java.io.File(filesDir,"library.json")).also{Thread(it::read,"library-kept").start()}
+  // The first frame shows the kept libraries: their files are read while the window is set up.
+  val kept=LibrarySnapshot(java.io.File(filesDir,"library.json")).also{Thread(it::preload,"library-kept").start()}
   super.onCreate(savedInstanceState)
   MenuKeys.bit={app.player.input.menuBit(it)}
   volumeControlStream=AudioManager.STREAM_MUSIC
@@ -181,8 +181,6 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   inputManager.registerInputDeviceListener(this,null)
   // Asked when Microphone is switched on, in Settings or the overlay; never at Play.
   lifecycleScope.launch{androidx.compose.runtime.snapshotFlow{settings.microphone}.drop(1).collect{on->if(on)askMicrophone()}}
-  // A live pick is read against the values of its moment: a game continued from another device plays on Settings' own.
-  lifecycleScope.launch{androidx.compose.runtime.snapshotFlow{player.live}.collect{it?.save={v->saveLive(app.playSettings,settings,v)}}}
   setContent{LanguageRoot(settings.language){PhoneRoot(app)}}
   // After the first frame, the decoder query (MediaCodecList) runs on a worker, not on the main thread when Settings, the game panel or the overlay first needs it.
   window.decorView.post{model.submit{val t=SystemClock.uptimeMillis();PlayingDisplayProbe.support(this,phone=true);StartLog.once("decoders","ms=${SystemClock.uptimeMillis()-t}")}}

@@ -33,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
@@ -63,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import app.mygs.core.panel.PlayContext
 import app.mygs.core.panel.padChoice
 import app.mygs.core.panel.layoutChoice
-import app.mygs.core.panel.PlayRow
 import app.mygs.core.panel.PlayTab
 import app.mygs.core.panel.RestartWords
 import app.mygs.ui.icon
@@ -71,7 +69,9 @@ import app.mygs.ui.linkOf
 import app.mygs.core.panel.pendingRestart
 import app.mygs.core.panel.playRows
 import app.mygs.core.panel.restartLater
-import app.mygs.core.panel.restartPrompt
+import app.mygs.core.panel.pageRows
+import app.mygs.core.panel.readPlayPage
+import app.mygs.core.panel.rememberRestartLines
 import app.mygs.core.panel.status
 import app.mygs.core.panel.stepTab
 import app.mygs.core.settings.RowSpec
@@ -116,25 +116,10 @@ import kotlin.math.roundToInt
 import app.mygs.ui.AppDirection
 import app.mygs.core.stream.Phase
 import app.mygs.core.panel.Page
-import app.mygs.core.panel.parsePage
 import app.mygs.ui.LeftToRight
 
-/** The panel's tabs ([PlayTab.order]): Controls first, then the TV's, Leave last at the bottom of the rail. */
-enum class PanelPage(val tab:PlayTab){
- CONTROLS(PlayTab.CONTROLS),PICTURE(PlayTab.PICTURE),STREAM(PlayTab.STREAM),SOUND(PlayTab.SOUND),INFO(PlayTab.INFO),LEAVE(PlayTab.LEAVE);
- val label get()=tab.label
- val icon get()=tab.icon()
- companion object {
-  /** The tab last open comes back at the next opening, except Leave: a stray press there must not close the game. */
-  fun reopen(last:PanelPage)=last.takeIf{it!=LEAVE}?:CONTROLS
- }
-}
-
-/** The rows the open page of a tab shows: its main rows, or those of its Advanced page. */
-fun pageRows(all:List<PlayRow>,advanced:Boolean)=all.filter{it.advanced==advanced}
-
-/** The close prompt's lines under its title: the changed rows on one line, then the warning; null shows no prompt and the panel closes. */
-fun restartLines(pending:List<PlayRow>)=pending.takeIf{it.isNotEmpty()}?.let{listOf(it.joinToString(" · "){r->r.title},RestartWords.WARNING)}
+/** The panel's tabs from top to bottom. */
+private val TABS=PlayTab.order(phone=true)
 
 /** The Leave tab's two actions, each asked in place before it acts. */
 enum class LeaveAsk(val question:String){RESTART("Restart the game?"),CLOSE("Close the game?")}
@@ -159,7 +144,7 @@ internal fun panelSnapsOpen(
 @Composable
 internal fun SlidingPlayPanel(app: PhoneApp, phone: PerfItem?, modifier: Modifier) {
  val player = app.player
- val page = remember { mutableStateOf(PanelPage.CONTROLS) }
+ val page = remember { mutableStateOf(TABS.first()) }
  val preferences = (LocalContext.current as PhoneActivity).panelHandlePreferences
  var position by remember(preferences) { mutableStateOf(preferences.load()) }
  var handleDrag by remember { mutableStateOf<Offset?>(null) }
@@ -272,13 +257,13 @@ internal fun SlidingPlayPanel(app: PhoneApp, phone: PerfItem?, modifier: Modifie
  * [phone] is the battery figure the play screen reads.
  */
 @Composable
-private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,edge:PanelEdge,sheetWidth:Dp,contentCutout:WindowInsets,sheetOffset:Modifier){
+private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PlayTab>,edge:PanelEdge,sheetWidth:Dp,contentCutout:WindowInsets,sheetOffset:Modifier){
  val player=app.player;val s=app.settings
  val activity=LocalContext.current as Activity
  val sup=remember{PlayingDisplayProbe.support(activity,phone=true)}
  val hz=remember{PlayingDisplayProbe.refreshRates(activity)}
  val link=remember{linkOf(activity)}
- var tab by remember{mutableStateOf(PanelPage.reopen(page.value))}
+ var tab by remember{mutableStateOf(PlayTab.reopen(page.value,phone=true))}
  /** The tab's Advanced page is open; [toAdvancedRow]: Back left it, so focus goes to the Advanced row. */
  var advanced by remember{mutableStateOf(false)}
  var toAdvancedRow by remember{mutableStateOf(false)}
@@ -295,7 +280,7 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,
  /** The tab switched while focus was in its rows: it goes to the new tab's first row, the rows leaving having dropped it. */
  var stepped by remember{mutableStateOf(false)}
  val held=remember{booleanArrayOf(false)}
- fun show(t:PanelPage){if(t==tab)return;app.cue(Cue.PAGE);menu.close(false);controllers=false;sure=null;stepped=held[0];advanced=false;toAdvancedRow=false;tab=t;page.value=t}
+ fun show(t:PlayTab){if(t==tab)return;app.cue(Cue.PAGE);menu.close(false);controllers=false;sure=null;stepped=held[0];advanced=false;toAdvancedRow=false;tab=t;page.value=t}
  fun advancedPage(open:Boolean){stepped=held[0];advanced=open;toAdvancedRow=!open}
  /** Closes what is open in the panel (a list, the controller sheet, a Leave question, the Advanced page) and returns true, else false. */
  fun inner():Boolean {
@@ -331,20 +316,13 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,
  var hostPage by remember(playing?.hostId,playing?.id){mutableStateOf<Page?>(null)}
  LaunchedEffect(player.menu,playing?.hostId,playing?.id){
   if(player.menu&&playing!=null)kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
-   app.hostValues.readControllerType(playing)
-   app.hostValues.readLayouts(playing)
-   app.model.feature(playing.hostId,"GET","/mygs/v1/games/${playing.id}/page")
-    ?.takeIf{it.status==200}?.let{runCatching{parsePage(it.body.toString(Charsets.UTF_8))}.getOrNull()}
+   readPlayPage(app.model,app.hostValues,playing)
   }?.let{hostPage=it.copy(standard=it.standard.filterKeys{k->k.startsWith("display.")})}
  }
  val c=PlayContext(player,s,sup,app.playSettings,phone=true,hz=hz,page=hostPage,keyboard={player.openKeyboard()},paste={clipboardText(activity)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(playing),layout=app.hostValues.layoutChoice(playing))
- val all=playRows(tab.tab,c)
+ val all=playRows(tab,c)
  val pending=pendingRestart(c)
- // A close with a restart-class change pending keeps the panel open on the prompt ([app.mygs.core.stream.StreamPlayer.closeMenu]).
- var prompt by remember{mutableStateOf<List<String>?>(null)}
- val now by rememberUpdatedState(c)
- DisposableEffect(player){player.restartAsk={restartLines(restartPrompt(now))?.also{prompt=it}!=null};onDispose{player.restartAsk=null}}
- LaunchedEffect(player.menu){if(!player.menu)prompt=null}
+ var prompt by rememberRestartLines(c)
 
  Box(Modifier.fillMaxSize().tap(Cue.BACK){player.closeMenu()}.onPreviewKeyEvent{e->
   val down=e.type==KeyEventType.KeyDown
@@ -353,7 +331,7 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,
    // Consumed whole, so Android does not also send B as the system Back key.
    Key.ButtonB->{if(!down)back();true}
    Key.ButtonL1,Key.ButtonL2,Key.ButtonR1,Key.ButtonR2->{
-    if(down&&menu.open==null&&!controllers&&e.nativeKeyEvent.repeatCount==0)show(stepTab(PanelPage.entries,tab,if(e.key==Key.ButtonL1||e.key==Key.ButtonL2)-1 else 1))
+    if(down&&menu.open==null&&!controllers&&e.nativeKeyEvent.repeatCount==0)show(stepTab(TABS,tab,if(e.key==Key.ButtonL1||e.key==Key.ButtonL2)-1 else 1))
     true
    }
    else->false
@@ -370,10 +348,10 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,
     CompositionLocalProvider(LocalRowFill provides MygsColors.Raised.copy(alpha=0.8f)){
      // Up on the first row and Down on the last scroll the rest into view: the Info facts below the bar's rows.
      Column(Modifier.fillMaxSize().padding(8.dp).focusRequester(rows).onFocusChanged{held[0]=it.hasFocus;if(it.hasFocus)stepped=false}.focusGroup().sheetScroll(scroll).padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-      if(tab==PanelPage.LEAVE)LeaveRows(app,sure,pad){sure=it}
+      if(tab==PlayTab.LEAVE)LeaveRows(app,sure,pad){sure=it}
       if(advanced)SettingSection("Advanced")
       // Controls starts with the phone's own rows: the on-screen controller, the playing controller, vibration, the gyro.
-      if(tab==PanelPage.CONTROLS)controlsRows(app){controllers=true}.forEach{r->key(r.key){
+      if(tab==PlayTab.CONTROLS)controlsRows(app){controllers=true}.forEach{r->key(r.key){
        SpecControl(r,if(r.key==CONTROLLER_ROW)Modifier.focusRequester(controllerRow) else Modifier)
       }}
       pageRows(all,advanced).forEach{row->key(row.key){
@@ -381,11 +359,11 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,
        row.status(c,pending)?.let{BasicText(it,style=Phone.Hint,modifier=Modifier.padding(start=12.dp),maxLines=2)}
       }}
       if(!advanced){
-       if(tab==PanelPage.CONTROLS)player.session.virtual?.takeIf{it.hasKeyboardOrMouse()&&!player.input.allowed.keyboard}?.let{
+       if(tab==PlayTab.CONTROLS)player.session.virtual?.takeIf{it.hasKeyboardOrMouse()&&!player.input.allowed.keyboard}?.let{
         BasicText(KEYBOARD_NOTE,style=Phone.Hint.copy(color=MygsColors.Warn),modifier=Modifier.padding(start=8.dp,top=4.dp))
        }
        // What the player knows of this stream, one line each, then this phone's battery; nothing here takes focus.
-       if(tab==PanelPage.INFO)(player.info(link)+listOfNotNull(phone?.copy(label="Battery"))).forEach{f->key(f.label){
+       if(tab==PlayTab.INFO)(player.info(link)+listOfNotNull(phone?.copy(label="Battery"))).forEach{f->key(f.label){
         LinkRow(f.label,f.value,ink=if(f.level==Level.OK)null else levelColor(f.level))
        }}
        if(all.any{it.advanced})SpecControl(RowSpec.Link("overlay:advanced",SettingInfo("Advanced",""),"",open={advancedPage(true)}),Modifier.focusRequester(advancedRow))
@@ -397,9 +375,9 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PanelPage>,
    }}
    // The rail, as the TV overlay's: icon and name, Leave last at the bottom; touch only.
    LeftToRight{Column(Modifier.width(RAIL).fillMaxHeight().background(MygsColors.Scrim.copy(alpha=0.2f)).padding(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
-    PanelPage.entries.forEach{p->
-     if(p==PanelPage.LEAVE)Spacer(Modifier.weight(1f))
-     RailTab(p.icon,p.label,p==tab,named=true){show(p)}
+    TABS.forEach{p->
+     if(p==PlayTab.LEAVE)Spacer(Modifier.weight(1f))
+     RailTab(p.icon(),p.label,p==tab,named=true){show(p)}
     }
    }}
   }}

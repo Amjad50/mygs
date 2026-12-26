@@ -7,9 +7,12 @@ class FeatureResponse private constructor(
  val status:Int,
  val contentType:String,
  val etag:String?,
- private val bytes:ByteArray
+ /** The reply's own bytes, not a copy: readers leave them as they are. */
+ val body:ByteArray
 ) {
- val body:ByteArray get()=bytes.copyOf()
+ val text get()=String(body,Charsets.UTF_8)
+ /** The body as a JSON object, null when it is not one. */
+ fun json():JSONObject?=runCatching{JSONObject(text)}.getOrNull()
  companion object {
   /** Public for the tests of the modules that read replies. */
   fun decode(frame:ByteArray,expectedRequestId:Long):FeatureResponse {

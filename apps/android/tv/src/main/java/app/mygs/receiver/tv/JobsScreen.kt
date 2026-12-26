@@ -14,12 +14,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -30,11 +27,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 import app.mygs.core.library.*
 import app.mygs.core.updates.UpdateRow
 import app.mygs.ui.*
@@ -51,28 +43,10 @@ fun JobsScreen(app: TvApp) {
     val active = app.nav.top == Route.Home(Tab.DOWNLOADS)
     val views = model.views
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val unreachable = remember { mutableStateMapOf<String, Boolean>() }
-    val busy = remember { mutableStateMapOf<Pair<String, String>, String>() }
-    val scope = rememberCoroutineScope()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    views.forEach { view ->
-        val host = view.host
-        key(host.id) {
-            LaunchedEffect(active, host, view.status, lifecycle) {
-                if (!active || view.status != HostStatus.ONLINE || model.frozen) return@LaunchedEffect
-                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    while (isActive) {
-                        val jobs = model.onJobsWorker { model.jobList(host.id) }
-                        if (model.host(host.id) != host) break
-                        unreachable[host.id] = jobs == null
-                        if (jobs != null) model.downloadJobs[host.id] = jobs
-                        nowMs = System.currentTimeMillis()
-                        delay(JOBS_READ_MS)
-                    }
-                }
-            }
-        }
+    LaunchedEffect(active, lifecycle) {
+        if (active) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.followJobs { nowMs = it } }
     }
 
     // Every other host's games, for a job whose game this host does not list: made again only when a library changes.
@@ -80,7 +54,7 @@ fun JobsScreen(app: TvApp) {
     val elsewhere = remember(libraries) { libraries.associate { (id, _) -> id to libraries.filter { it.first != id }.flatMap { it.second } } }
 
     val visible = views.filter { it.status != HostStatus.REMOVED }
-    val rows = jobRows(visible.map { it.host.id to model.listedJobs(it) })
+    val rows = jobRows(visible.map { it.host.id to model.listed(it) })
     val update = app.updates?.row()
     if (rows.isEmpty()) {
         Column(Modifier.fillMaxSize()) {
@@ -123,25 +97,14 @@ fun JobsScreen(app: TvApp) {
         items(list, key = { "job:${it.hostId}:${it.job.id}" }) { row ->
             val hostId = row.hostId
             val view = byId[hostId]
-            val online = view?.status == HostStatus.ONLINE && unreachable[hostId] != true
-            val jobKey = hostId to row.job.id
+            val online = view?.answers == true
             JobItem(
                 app, row, view?.games.orEmpty(), elsewhere[hostId].orEmpty(),
                 device = if (several) view?.host?.name else null,
-                offline = !online, now = { nowMs }, first = update == null && row === first, busy = busy[jobKey],
+                offline = !online, now = { nowMs }, first = update == null && row === first, busy = model.jobAsked[hostId to row.job.id],
                 holds = { held.key = row.focusKey; held.movedAt = app.ui.lastMoveAt },
             ) { button ->
-                if (!active || !model.online(hostId) || unreachable[hostId] == true || busy[jobKey] != null) return@JobItem
-                busy[jobKey] = button.action
-                scope.launch {
-                    try {
-                        val (ok, jobs) = model.onJobsWorker { model.controlJob(hostId, row.job, button.action) } ?: (false to null)
-                        // Shown at once, not at the next read.
-                        if (!ok) app.ui.cue(Cue.ERROR) else if (jobs != null && model.host(hostId) != null) model.downloadJobs[hostId] = jobs
-                    } finally {
-                        busy.remove(jobKey)
-                    }
-                }
+                if (active && online) model.controlJob(hostId, row.job, button.action) { app.ui.cue(Cue.ERROR) }
             }
         }
     }
@@ -182,13 +145,6 @@ private fun EmptyDownloads(app: TvApp, first: Boolean, modifier: Modifier) {
             Modifier.remembered("downloads", "empty", first = first), glyph = Tab.LIBRARY.glyph())
     }
 }
-
-private suspend fun <T> LibraryModel.onJobsWorker(block: () -> T): T? =
-    suspendCancellableCoroutine { continuation ->
-        submit {
-            if (continuation.isActive) continuation.resume(runCatching(block).getOrNull())
-        }
-    }
 
 /** The card with focus, and the user's last move when it got it. */
 private class HeldCard(var key: String? = null, var movedAt: Long = 0L)

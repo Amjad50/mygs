@@ -3,6 +3,9 @@ package app.mygs.core.library
 import app.mygs.core.hosts.PairedHost
 import app.mygs.core.settings.FakePrefs
 import app.mygs.receiver.FeatureResponse
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -296,11 +299,12 @@ class LibraryPollTest {
   fun poll(){val before=ran.get();model.refreshHost(a.id);assertTrue(waitFor(5000){ran.get()>=before+3})}
   try {
    poll()
-   assertTrue(file.delete())
+   val kept=java.io.File(file.parentFile,"library/${a.id}")
+   assertTrue(kept.delete())
    val (views,titles)=model.views to model.titles
    poll()
    assertSame(views,model.views);assertSame(titles,model.titles)
-   assertFalse("an unchanged body rewrote the kept library",file.exists())
+   assertFalse("an unchanged body rewrote the kept library",kept.exists())
   }finally{model.close();main.shutdown()}
  }
 
@@ -460,23 +464,75 @@ class LibraryPollTest {
   }finally{model.close()}
  }
 
- @Test fun a_taken_action_brings_the_list_after_it_and_downloads_starts_with_the_librarys_jobs(){
+ /** Downloads' own reads: one list with the background jobs, which change nothing for the library. */
+ @Test fun downloads_in_front_reads_the_jobs_faster_and_the_library_at_its_own_pace(){
+  val reads=ConcurrentHashMap<String,AtomicInteger>();val a=host(1);val answers=java.util.concurrent.atomic.AtomicBoolean(true);val state=java.util.concurrent.atomic.AtomicReference("running")
+  fun asked(path:String)=reads[path]?.get()?:0
+  val (model,_)=model(a){_,request->
+   val r=JSONObject(request);val path=r.getString("path");reads.getOrPut(path){AtomicInteger()}.incrementAndGet()
+   when{
+    path=="/mygs/v1/library"->reply(request,200,games(),"e1")
+    path!="/mygs/v1/jobs"->null
+    !answers.get()->reply(request,503,"{}")
+    else->{
+     assertEquals("""["downloads","game","background"]""",r.getJSONObject("body").getJSONArray("categories").toString())
+     reply(request,200,"""{"jobs":[{"id":"m","kind":"move","category":"background","phase":{"state":"${state.get()}"}},{"id":"d","kind":"download","category":"downloads","phase":{"state":"paused_by_user"}}]}""")
+    }
+   }
+  }
+  fun view()=model.views.single()
+  fun own()=model.background[view().host.id].orEmpty()
+  val ticks=AtomicInteger()
+  try{
+   model.resume()
+   assertTrue(waitFor(5000){own().size==1})
+   assertEquals(listOf("d"),view().jobs.map{it.id});assertEquals(listOf("d","m"),model.listed(view()).map{it.id})
+   // A background job sets no pace of its own.
+   assertEquals(LibraryModel.POLL_MS,pollInterval(model.views));Thread.sleep(300);assertEquals(1,asked("/mygs/v1/jobs"))
+   val follow=CoroutineScope(Dispatchers.Default).launch{model.followJobs{ticks.incrementAndGet()}}
+   assertTrue("at once",waitFor(1000){asked("/mygs/v1/jobs")==2})
+   state.set("completed")
+   assertTrue(waitFor(JOBS_READ_MS+1500){own().single().isFinished()})
+   assertEquals("the end of a background job changes no game",1,asked("/mygs/v1/library"))
+   // A read that failed shows the host as away until the next one.
+   answers.set(false);assertTrue(waitFor(JOBS_READ_MS+1500){!view().answers});assertEquals(2,model.listed(view()).size)
+   answers.set(true);assertTrue(waitFor(JOBS_READ_MS+1500){view().answers})
+   assertTrue(ticks.get()>=3)
+   follow.cancel();assertTrue(waitFor(2000){follow.isCompleted});Thread.sleep(500)
+   val left=asked("/mygs/v1/jobs");Thread.sleep(JOBS_READ_MS+500);assertTrue("no longer in front",asked("/mygs/v1/jobs")<=left+1)
+  }finally{model.close()}
+ }
+
+ @Test fun a_taken_action_shows_the_list_after_it_before_its_buttons_are_free(){
   val a=host(1);val asked=java.util.concurrent.CopyOnWriteArrayList<String>();var status=200
+  val taken=java.util.concurrent.atomic.AtomicBoolean();val refused=AtomicInteger();val hold=CountDownLatch(1)
   val (model,_)=model(a){_,request->
    val path=JSONObject(request).getString("path").also(asked::add)
-   if(path=="/mygs/v1/jobs")reply(request,200,DOWNLOAD.replace("running","paused_by_user")) else reply(request,status,"{}")
+   when(path){
+    "/mygs/v1/library"->reply(request,200,games(),"e1")
+    "/mygs/v1/jobs"->reply(request,200,if(taken.get())DOWNLOAD.replace("running","paused_by_user") else DOWNLOAD)
+    else->{hold.await(5,TimeUnit.SECONDS);if(status==200)taken.set(true);reply(request,status,"{}")}
+   }
   }
   try{
-   val job=parseJobs(DOWNLOAD).single()
-   val (ok,jobs)=model.controlJob(a.id,job,"pause")
-   assertTrue(ok);assertEquals(listOf("/mygs/v1/jobs/pause","/mygs/v1/jobs"),asked)
-   assertEquals("no Pause to press again",listOf("resume","cancel"),jobActions(jobs!!.single()))
-   asked.clear();status=409
-   assertEquals("refused: nothing new to show",false to null,model.controlJob(a.id,job,"pause"));assertEquals(1,asked.size)
-   // Until Downloads' own first answer, what the library read.
-   val view=HostView(a,jobs=listOf(job))
-   assertEquals(listOf(job),model.listedJobs(view))
-   model.downloadJobs[a.id]=emptyList();assertEquals(emptyList<GameJob>(),model.listedJobs(view))
-  }finally{model.close()}
+   model.refreshHost(a.id);assertTrue(waitFor(5000){model.jobs(a.id).size==1})
+   val job=model.jobs(a.id).single();val key=a.id to "j1"
+   asked.clear()
+   model.controlJob(a.id,job,"pause"){refused.incrementAndGet()}
+   assertEquals("pause",model.jobAsked[key])
+   // Pressed again while the host has not answered: asked once.
+   model.controlJob(a.id,job,"pause"){refused.incrementAndGet()}
+   hold.countDown()
+   assertTrue(waitFor(5000){key !in model.jobAsked})
+   assertEquals("no Pause to press again",listOf("resume","cancel"),jobActions(model.jobs(a.id).single()))
+   assertEquals(listOf("/mygs/v1/jobs/pause","/mygs/v1/jobs"),asked.take(2));assertEquals(1,asked.count{it.endsWith("/pause")})
+   assertTrue("the games may have changed with it",waitFor(5000){"/mygs/v1/library" in asked})
+   assertEquals(0,refused.get())
+   // Refused by the host: said once, and the buttons are free again. One the job does not offer is not sent.
+   status=409;model.controlJob(a.id,model.jobs(a.id).single(),"resume"){refused.incrementAndGet()}
+   assertTrue(waitFor(5000){refused.get()==1});assertTrue(model.jobAsked.isEmpty())
+   model.controlJob(a.id,job.copy(state="completed"),"pause"){refused.incrementAndGet()}
+   assertEquals(2,refused.get());assertEquals(1,asked.count{it.endsWith("/pause")})
+  }finally{hold.countDown();model.close()}
  }
 }

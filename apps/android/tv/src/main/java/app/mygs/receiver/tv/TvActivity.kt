@@ -24,8 +24,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -92,7 +90,6 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  private var matrix:StreamMatrix?=null
  private var groupAsk:GroupAskHook?=null
  private var playing=false
- private var gameModeActive=false
  private var wifiLock:StreamWifiLock?=null
  private var xboxUsb:XboxUsbDriver?=null
 
@@ -361,12 +358,12 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   * After a game, the kept art of the screen it returns to is decoded before that screen is composed: the game's
   * background and logo, then the row of covers from its place. A cover still drawn without its picture logs an `MygsArt` late line.
   */
- private fun restoreArt(game:Game){
+ private fun restoreArt(game:Game,shown:List<Shown>){
   val post:(()->Unit)->Unit={block->runOnUiThread(block)}
   val density=androidx.compose.ui.unit.Density(this)
   app.art.preload(listOf(game),ArtKind.BACKGROUND,BACKDROP_PX,post)
   if(game.hasLogo)app.art.preload(listOf(game),ArtKind.TITLE,ArtKind.TITLE_WIDTH,post)
-  app.art.preload(shelfPage(app.model,app.nav.shelfKey,app.nav.libraryShelf.firstVisibleItemIndex),ArtKind.COVER,coverPx(density),post)
+  app.art.preload(shelfPage(shown,app.nav.shelfKey,app.nav.libraryShelf.firstVisibleItemIndex),ArtKind.COVER,coverPx(density),post)
  }
  /** The covers the Shelf shows now. */
  private fun shelfKeys()=libraryShown(app.model).map{it.title.key}
@@ -379,16 +376,15 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    cancelShortcutHold();app.nav.shortcutsOpen=false;app.nav.noticesOpen=false
    // Nothing asks during play.
    app.asks.show()
-   // Game mode is always on.
-   gameModeActive=true
    multicast.groupBackground()
    app.model.pause();app.art.pause((phase as? Phase.Starting)?.let{p->p.title.copies.firstOrNull{it.hasLogo}?:p.game});app.ui.sounds.release()
-   Runtime.getRuntime().gc()
    // Ask the TV for its game mode: picture processing (motion smoothing, noise reduction) adds many frames of delay.
    if(android.os.Build.VERSION.SDK_INT>=30)window.setPreferMinimalPostProcessing(true)
    wifiLock=StreamWifiLock(this)
    GameMode.enter(this)
    audioFocus()
+   // Last, so the stream holds everything above before it: what the launcher just let go makes room for the decoder's buffers.
+   Runtime.getRuntime().gc()
   } else if(!nowPlaying&&playing){
    playing=false
    app.playSettings=app.ui.settings
@@ -397,22 +393,20 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    abandonAudioFocus()
    window.colorMode=ActivityInfo.COLOR_MODE_DEFAULT
    app.ui.sounds.open();app.model.resume();app.asks.show()
-   if(gameModeActive){
-    gameModeActive=false
-    GameMode.leave(this)
-    if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))multicast.groupForeground()
-   }
+   GameMode.leave(this)
+   if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))multicast.groupForeground()
    if(phase is Phase.Ended){
     val titles=app.model.titles
     lifecycleScope.launch(Dispatchers.IO){
      val entries=homeEntries(titles,phase.game,System.currentTimeMillis()/1000)
      HomeChannel.refresh(this@TvActivity,entries,entries.firstOrNull{it.link==LaunchLink.of(phase.game)})
     }
-    app.nav.landAfterGame(phase.title.key,shelfKeys())
+    val shown=app.libraryShelf?.tiles?.takeIf{app.shelfReady()}?:libraryShown(app.model)
+    app.nav.landAfterGame(phase.title.key,shown.map{it.title.key})
     // The host asks which tool to use instead: its question opens over the game.
     if(phase.code=="runtime-required")app.asks.askAbout(phase.game.hostId,phase.game.id)
     // After the landing: the Shelf's covers are decoded from the selected game's place.
-    restoreArt(phase.game)
+    restoreArt(phase.game,shown)
    }
   }
   if(phase is Phase.Playing)window.colorMode=if(app.player.facts?.hdr==true)ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
@@ -459,8 +453,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   matrix?.register()
   // Test hook: join a group by address, for an emulator the LAN search cannot see.
   if(BuildConfig.TEST_HOOKS)groupAsk=GroupAskHook(this,app.group,"app.mygs.receiver.GROUP_ASK").also{it.register()}
-  if(!gameModeActive)multicast.groupForeground()
-  if(!playing){app.ui.sounds.open();if(app.snapshotReady)resumeLibrary()}
+  if(!playing){multicast.groupForeground();app.ui.sounds.open();if(app.snapshotReady)resumeLibrary()}
   network=NetworkWatch(this){app.model.networkChanged()}
  }
  override fun onResume(){super.onResume();app.updates?.resume()}
@@ -644,4 +637,4 @@ private inline fun <T> startTrace(stage:String,block:()->T):T{
 }
 
 /** The Home button closes Shortcuts, Search, Notifications and the current item menu. */
-internal fun closeOverlays(nav:TvNav){nav.shortcutsOpen=false;nav.searchOpen=false;nav.noticesOpen=false;if(nav.layer!=null)nav.onBack?.invoke()}
+internal fun closeOverlays(nav:TvNav){nav.shortcutsOpen=false;nav.searchOpen=false;nav.noticesOpen=false;if(nav.layer!=null)nav.layers.back()}

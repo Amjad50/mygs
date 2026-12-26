@@ -211,7 +211,6 @@
  <string name="s_installed_on_s" formatted="false">مثبتة على %s</string>
  <string name="s_not_installed">غير مثبتة</string>
  <string name="s_setup_needed">يلزم التجهيز</string>
- <string name="s_installing_on_s" formatted="false">جارٍ التثبيت على %s</string>
  <string name="s_s_could_not_start_the_install" formatted="false">تعذّر على %s بدء التثبيت</string>
  <string name="s_playing_s" formatted="false">يلعب %s</string>
  <string name="s_d_games_ready" formatted="false">الألعاب الجاهزة: %d</string>

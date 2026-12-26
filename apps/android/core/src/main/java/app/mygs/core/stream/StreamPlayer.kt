@@ -596,8 +596,11 @@ open class StreamPlayer(
   resolutionQuestion=null
   live?.request(JSONObject().put(RESOLUTION_KEY,if(yes)FOLLOW_GAME else KEEP_SIZE),::liveCommand)
  }
- /** A session's live changes; the values the host saved become the playing game's own here too. */
- private fun liveFor(generation:Long)=LiveOverlaySettings(generation).also{l->l.save={saved()?.saveLive(it)}}
+ /**
+  * A session's live changes; the values the host saved become the playing game's own here too, and are kept nowhere while
+  * the stream plays on Settings' own (a game continued from another device, a matrix run).
+  */
+ private fun liveFor(generation:Long)=LiveOverlaySettings(generation).also{l->l.save={v->saved()?.takeIf{it.ofGame}?.saveLive(v)}}
  /** Sends a live settings command; a seam for tests, which have no session. */
  internal open fun liveCommand(json:String)=command(json)
  /** Close the game on the host. */

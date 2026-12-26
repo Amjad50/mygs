@@ -134,7 +134,7 @@ internal fun QuestionWindows(app:TvApp){
 internal const val WINDOW_DIM=0.72f
 
 /** Back in a card's window: what is open in it (a choice list, a text field) closes first. */
-internal fun windowBack(inside:TvNav,close:()->Unit){if(inside.onBack?.invoke()!=true)close()}
+internal fun windowBack(inside:TvNav,close:()->Unit){if(!inside.layers.back())close()}
 
 /**
  * A card over the dimmed screen in a window of its own, so it works over an open panel and gives focus back where it was.
@@ -260,7 +260,7 @@ internal fun QuestionToast(app:TvApp,modifier:Modifier){
  DisposableEffect(seen){nav.questionUp=seen;onDispose{nav.questionUp=false}}
  BannerSlide(toast.takeIf{seen},modifier.width(400.dp),app.ui.reduced){t->
   val quiet:(Int)->Modifier={Modifier.focusProperties{canFocus=false}}
-  val hint:(@Composable androidx.compose.foundation.layout.RowScope.()->Unit)?=if(nav.panelShown&&!nav.noticesOpen)null else{{
+  val hint:(@Composable androidx.compose.foundation.layout.RowScope.()->Unit)?=if(nav.panelOpen)null else{{
    val family=app.ui.padFamily
    if(family!=null)PadGlyph(PadKey.SELECT,family)
    else Txt("Hold Back",Tv.Caption.copy(color=Tv.Foreground),Modifier.clip(RoundedCornerShape(Tv.ControlRadius)).background(Tv.Raised).padding(horizontal=8.dp,vertical=3.dp))

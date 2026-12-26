@@ -1,6 +1,6 @@
 package app.mygs.receiver.tv
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,11 +68,9 @@ private val PANEL_WIDTH=400.dp
  */
 @Composable
 fun SidePanel(open:Boolean,title:String,onClose:()->Unit,content:@Composable ColumnScope.()->Unit){
- val progress=panelProgress(open)
- val sliding by remember(progress){derivedStateOf{progress.value>0f}}
- if(!open&&!sliding)return
+ val progress=panelSlide(open)?:return
  val focus=remember{FocusRequester()}
- PanelSheet(open,PANEL_WIDTH,onClose,focus,progress=progress){
+ PanelSheet(open,PANEL_WIDTH,onClose,focus,progress){
   val scroll=rememberScrollState();val scope=rememberCoroutineScope();val focusManager=LocalFocusManager.current
   // Up on the first row and Down on the last show what lies past them: the title, the end of a long description.
   Column(Modifier.focusRequester(focus).onKeyEvent{e->
@@ -88,41 +87,39 @@ fun SidePanel(open:Boolean,title:String,onClose:()->Unit,content:@Composable Col
  }
 }
 
+/** How far a panel is in, 0 to 1, always from shut; null while it is closed and has slid out: compose nothing of it then. */
 @Composable
-private fun panelProgress(open:Boolean)=animateFloatAsState(if(open)1f else 0f,
- if(LocalTvUi.current.reduced)Motion.micro() else Motion.drill(),label="panel")
+internal fun panelSlide(open:Boolean):State<Float>?{
+ val reduced=LocalTvUi.current.reduced
+ val slide=remember{Animatable(0f)}
+ LaunchedEffect(open){slide.settle(if(open)1f else 0f,if(reduced)Motion.micro() else Motion.drill())}
+ val sliding by remember{derivedStateOf{slide.value>0f}}
+ return if(open||sliding)slide.asState() else null
+}
 
 /**
  * The floating sheet a panel is drawn on, [width] wide at the right: it softens the Shelf, slides
  * in, keeps focus inside while open and answers Back with [back] (which closes it, or steps back inside first). Focus goes to [focus] when it
  * opens and whenever it is lost inside (a focused row that leaves), or to [rows] when [focus]
- * cannot take it.
+ * cannot take it. Composed only while [slide] ([panelSlide]) is there.
  */
 @Composable
-fun PanelSheet(open:Boolean,width:Dp,back:()->Unit,focus:FocusRequester,rows:FocusRequester?=null,
- progress:androidx.compose.runtime.State<Float>?=null,content:@Composable ColumnScope.()->Unit){
+fun PanelSheet(open:Boolean,width:Dp,back:()->Unit,focus:FocusRequester,slide:State<Float>,rows:FocusRequester?=null,
+ content:@Composable ColumnScope.()->Unit){
  val nav=LocalNav.current;val ui=LocalTvUi.current
  val isOpen by rememberUpdatedState(open)
- val onBack by rememberUpdatedState(back)
- val slide=progress?:panelProgress(open)
- val leaving by remember(slide){derivedStateOf{slide.value>0f}}
  var held by remember{mutableStateOf(false)}
  // The Shelf softens around the sheet as it slides.
  val shelfMenu=LocalShelfGameMenu.current
- if(open||leaving)DisposableEffect(shelfMenu){
+ DisposableEffect(shelfMenu){
   val close=shelfMenu.show{slide.value}
   onDispose{close()}
  }
- DisposableEffect(open){
-  if(!open)return@DisposableEffect onDispose{}
-  // Closed while its list was open, the list's close puts this hook back: then it passes Back on.
-  val hook={if(isOpen)onBack();isOpen}
-  // The screen's own items (a tile that becomes the first one as a filter changes) must not
-  // take focus from under the panel.
-  nav.onBack=hook;nav.panelOpen=true
-  // Closed: the item that opened the panel takes focus again.
-  onDispose{if(nav.onBack===hook)nav.onBack=null;nav.panelOpen=false;nav.windowFocus++}
- }
+ // Over the page, whose own items (a tile that becomes the first one as a filter changes) must not take focus from
+ // under the panel.
+ BackLayer(open,over=true){back();true}
+ // Closed: the item that opened the panel takes focus again.
+ DisposableEffect(open){onDispose{if(open)nav.windowFocus++}}
  // The rows arrive a frame after the panel opens, and a focused row may leave (Install, once
  // started): ask until focus is inside again.
  LaunchedEffect(open,held){if(open&&!held)repeat(20){
@@ -130,7 +127,6 @@ fun PanelSheet(open:Boolean,width:Dp,back:()->Unit,focus:FocusRequester,rows:Foc
   if(!held)runCatching{rows?.requestFocus()}
   kotlinx.coroutines.delay(30)
  }}
- if(!open&&!leaving)return
  // A slide comes from the side the language reads towards.
  val side=if(androidx.compose.ui.platform.LocalLayoutDirection.current==androidx.compose.ui.unit.LayoutDirection.Rtl)-1f else 1f
  // A pointer over the sheet's backdrop cannot drag or click the Shelf beneath it.

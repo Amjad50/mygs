@@ -77,8 +77,8 @@ class UpdateShots {
   val host=PairedHost("den","Den","192.0.2.1:9",ByteArray(0),quiet=true)
   val games=listOf("Hollow Pines","Castle Quest").mapIndexed{i,n->Game("den","$i".repeat(64),n,n.lowercase(),true,true,false,"local",false)}
   val model=LibraryModel({listOf(host)},{it()},post,call={_,_->null},clientSettings=settings)
-  model.preview(listOf(HostView(host,HostStatus.ONLINE,games,libraryKnown=true)))
-  if(jobs)model.downloadJobs["den"]=parseJobs("""{"jobs":[{"id":"j1","kind":"install","category":"downloads","store":"local","title":"Hollow Pines","state":"running","status":"Downloading","fraction":0.6,"done":6000000000,"total":10000000000,"updated":1,"order":1}]}""")
+  val running=if(!jobs)emptyList() else parseJobs("""{"jobs":[{"id":"j1","kind":"install","category":"downloads","store":"local","title":"Hollow Pines","state":"running","status":"Downloading","fraction":0.6,"done":6000000000,"total":10000000000,"updated":1,"order":1}]}""")
+  model.preview(listOf(HostView(host,HostStatus.ONLINE,games,jobs=running,libraryKnown=true)))
   val ui=TvUi(Sounds(activity),settings,post)
   val quiet=object:HapticActuator{override val available=false;override val amplitudeControl=false;override fun play(pattern:HapticPattern){};override fun cancel(){}}
   val app=TvApp(ui,TvNav(),model,{ArtCache(activity,model)},{TvPlayer(HapticRouter(quiet){0L},{JSONObject()},{null})},

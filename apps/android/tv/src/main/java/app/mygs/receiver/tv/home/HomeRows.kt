@@ -201,18 +201,17 @@ fun HomeRows(app:TvApp,lists:HomeLists){
  val start=app.launcherReveal
  val all=lists.apps
  val showInputs=launcher.showInputs
- val shownInputs=if(showInputs)visibleInputs(lists.inputs.orEmpty(),launcher.hiddenInputs) else emptyList()
+ // Both rows as they stand when called: read here for the drawing, and again by what runs later.
+ fun inputsNow()=if(launcher.showInputs)visibleInputs(lists.inputs.orEmpty(),launcher.hiddenInputs) else emptyList()
+ fun appsNow()=lists.apps?.let{arrangeApps(it,launcher.appOrder,if(lists.showHidden)emptySet() else launcher.hiddenApps)}
+ val shownInputs=inputsNow()
  val rows=homeRows(lists.inputs?.let{shownInputs.size},showInputs)
  LaunchedEffect(rows){if(nav.homeRow !in rows)nav.homeRow=HomeRow.APPS}
  val hidden=launcher.hiddenApps
- val arranged=all?.let{arrangeApps(it,launcher.appOrder,if(lists.showHidden)emptySet() else hidden)}
+ val arranged=appsNow()
  val apps=arranged?.let{a->appTiles(a)}.orEmpty()
- val visible=apps.mapNotNull{(it as? AppTile.App)?.app?.pkg}
- // Each app's Android notifications, counted once, so a notice change does not recount on every tile.
- val notices=LocalNotices.current
- val counts=remember(notices){notices.groupingBy{it.pkg}.eachCount()}
- // The menu of an app or an input, and the app being moved.
- var menuApp by remember{mutableStateOf<HomeApp?>(null)};var menuInput by remember{mutableStateOf<HomeInput?>(null)}
+ val visible=arranged.orEmpty().map{it.pkg}
+ // The app being moved.
  var moving by remember{mutableStateOf<String?>(null)}
  // The order before Move started: B puts it back, A keeps the new one.
  var moveFrom by remember{mutableStateOf(emptyList<String>())}
@@ -221,19 +220,16 @@ fun HomeRows(app:TvApp,lists:HomeLists){
  var tools by remember{mutableStateOf(false)}
  // The dots morph into the tools and back as they open and close.
  val toolsMorph=rememberToolsMorph{tools}
- // Only a new Left on the first app opens them: a held one stops there ([ToolsGate]).
- val toolsGate=remember{ToolsGate()}
- val toolsFirst=remember{androidx.compose.ui.focus.FocusRequester()}
+ ToolsFocus(nav,toolsMorph)
  val gamesEntry=remember{androidx.compose.ui.focus.FocusRequester()}
  // The tile a closed menu hands focus back to: the panel's own restore loses the race to the tab bar.
  val requesters=remember{HashMap<String,androidx.compose.ui.focus.FocusRequester>()}
  fun requester(id:String)=requesters.getOrPut(id){androidx.compose.ui.focus.FocusRequester()}
  var refocus by remember{mutableStateOf<String?>(null)}
- // The Apps row's apps as they stand now (read when needed, not from this composition).
- fun shownApps()=lists.apps?.let{arrangeApps(it,launcher.appOrder,if(lists.showHidden)emptySet() else launcher.hiddenApps)}.orEmpty().map{it.pkg}
+ fun shownApps()=appsNow().orEmpty().map{it.pkg}
  fun appsEntry()=rowEntry(mem.lastApp,shownApps().map{"app:$it"})?:"app:unhide"
- fun firstApp()=shownApps().firstOrNull()
- fun shownInputIds()=visibleInputs(lists.inputs.orEmpty(),launcher.hiddenInputs).map{"input:${it.id}"}
+ fun firstApp()=shownApps().firstOrNull()?.let{"app:$it"}
+ fun shownInputIds()=inputsNow().map{"input:${it.id}"}
  val at=mem.at
  // The rows' scroll lives in [TvNav]: B scrolls a row back to its start before focusing its first tile, which is not composed while off screen.
  val inputsRow=mem.inputs;val appsRow=mem.apps
@@ -279,7 +275,7 @@ fun HomeRows(app:TvApp,lists:HomeLists){
  val scope=androidx.compose.runtime.rememberCoroutineScope()
  // A moved app stays in the row's focus slot: the row scrolls under it once the new order is laid out.
  fun slotApp(pkg:String){scope.launch{androidx.compose.runtime.withFrameNanos{};shownApps().indexOf(pkg).takeIf{it>=0}?.let{appsRow.animateScrollToItem(it)}}}
- // B or Back while moving: the app goes back where it started. Through the Back hook the root has already played the cue.
+ // B or Back while moving: the app goes back where it started. Through Back the root has already played the cue.
  fun cancelMove(cue:Boolean=true){val pkg=moving?:return;launcher.changeAppOrder(moveFrom);moving=null;if(cue)app.ui.cue(Cue.BACK);slotApp(pkg)}
  // Each tile's layout, so its menu opens beside it: the bounds are read only when a menu opens.
  val coords=remember{HashMap<String,androidx.compose.ui.layout.LayoutCoordinates>()}
@@ -292,18 +288,11 @@ fun HomeRows(app:TvApp,lists:HomeLists){
   for(n in 0 until 20){if(app.ui.keys!=keys)break;runCatching{requester(id).requestFocus()};kotlinx.coroutines.delay(30)}
   refocus=null
  }}
- // The tools take focus once composed; the search, opened from its tool, gives it back to the tools when it closes.
- // Read in the effect, not in this composition: opening the tools recomposes none of Home's rows.
- LaunchedEffect(Unit){
-  androidx.compose.runtime.snapshotFlow{tools&&!nav.searchOpen}.collectLatest{want->
-   if(want)repeat(10){if(runCatching{toolsFirst.requestFocus()}.getOrDefault(false))return@collectLatest;kotlinx.coroutines.delay(30)}
-  }
- }
  // Back to the app the tools opened from, or the first app when Show hidden took it away. Focus moves before the tools
  // close, as on the Shelf: closed first, the focused tool stops taking focus and Compose drops focus for a frame, which
  // cost the close's first frame about 80 ms on the TV (round 8). [refocus] still asks again if the request misses.
  fun closeTools(){
-  val id=mem.last?.takeIf{it.removePrefix("app:") in shownApps()}?:firstApp()?.let{"app:$it"}?:"app:unhide"
+  val id=mem.last?.takeIf{it.removePrefix("app:") in shownApps()}?:firstApp()?:"app:unhide"
   runCatching{requester(id).requestFocus()};tools=false;refocus=id
  }
  val appTools=remember(lists.showHidden){listOf(
@@ -313,41 +302,38 @@ fun HomeRows(app:TvApp,lists:HomeLists){
   else RowTool(R.drawable.ic_eye,tr("Show hidden")){lists.showHidden=true},
   RowTool(R.drawable.ic_arrow_left_right,tr("Reorder")){mem.last?.removePrefix("app:")?.takeIf{it in shownApps()}?.let{startMove(it)};closeTools()},
  )}
- // A menu opens over the whole screen: the screen dims, the tile lifts, the menu grows out of its side.
- LaunchedEffect(menuApp){
-  val a=menuApp?:return@LaunchedEffect
-  val key="app:${a.pkg}"
-  fun done(){nav.layer=null;menuApp=null;refocus=key}
-  val isHidden=a.pkg in launcher.hiddenApps
+ // A menu opens over the whole screen: the screen dims, the tile lifts, the menu grows out of its side. Set from the
+ // press itself, not through state here: opening and closing one recomposes none of Home's rows.
+ fun openMenu(key:String,choices:List<MenuChoice>,title:String=""){
   val anchor=boundsOf(key)
-  nav.layer={AnchoredMenu(app,anchor,key,listOf(
+  nav.layer={AnchoredMenu(app,anchor,key,choices,title=title){nav.layer=null;refocus=key}}
+ }
+ fun openAppMenu(a:HomeApp){
+  val key="app:${a.pkg}"
+  val isHidden=a.pkg in launcher.hiddenApps
+  openMenu(key,listOfNotNull(
    MenuChoice("Move",R.drawable.ic_arrow_left_right){startMove(a.pkg);refocus=key},
    if(isHidden)MenuChoice("Unhide",R.drawable.ic_eye){launcher.showApp(a.pkg);refocus=key}
    else MenuChoice("Hide",R.drawable.ic_eye_off){
     // Focus goes to the app that takes its place; with Show hidden on, the app stays in the row, dimmed.
-    val order=apps.mapNotNull{(it as? AppTile.App)?.app?.pkg};val at=order.indexOf(a.pkg)
+    val order=shownApps();val at=order.indexOf(a.pkg)
     launcher.hideApp(a.pkg);refocus=if(lists.showHidden)key else (order.getOrNull(at+1)?:order.getOrNull(at-1))?.let{"app:$it"}
    },
    MenuChoice("App info",R.drawable.ic_info){installed.info(a.pkg)},
    // A system app cannot be removed: no Uninstall for it.
    MenuChoice("Uninstall",R.drawable.ic_trash_2,danger=true){installed.uninstall(a.pkg)}.takeIf{a.removable},
-  ).filterNotNull()){done()}}
+  ))
  }
- LaunchedEffect(menuInput){
-  val i=menuInput?:return@LaunchedEffect
-  val key="input:${i.id}"
-  val anchor=boundsOf(key)
-  nav.layer={AnchoredMenu(app,anchor,key,listOf(
-   MenuChoice("Switch to ${i.label}",R.drawable.ic_tv){lists.tvInputs.open(i.id)},
-   MenuChoice("Hide",R.drawable.ic_eye_off){launcher.hideInput(i.id)},
-  ),title=i.label){nav.layer=null;menuInput=null;refocus=key}}
- }
+ fun openInputMenu(i:HomeInput)=openMenu("input:${i.id}",listOf(
+  MenuChoice("Switch to ${i.label}",R.drawable.ic_tv){lists.tvInputs.open(i.id)},
+  MenuChoice("Hide",R.drawable.ic_eye_off){launcher.hideInput(i.id)},
+ ),i.label)
  // The Home key ([TvNav.goHome]): the tools close, a move is put down, the rows go back to their start, the first app takes focus.
  LaunchedEffect(nav.homeReset){
   if(!nav.homeReset)return@LaunchedEffect
   nav.homeReset=false;tools=false;moving=null;mem.reset()
   inputsRow.scrollToItem(0);appsRow.scrollToItem(0)
-  refocus=firstApp()?.let{"app:$it"}?:"app:unhide"
+  refocus=firstApp()?:"app:unhide"
  }
  // Whether Home holds focus now, and the row that last had it (not state: read only when a row is asked for).
  var holds by remember{mutableStateOf(false)}
@@ -374,36 +360,28 @@ fun HomeRows(app:TvApp,lists:HomeLists){
   }
  }
  // B or Back while moving puts the app down; otherwise [homeBack]. The app root answers B before any tile could.
- // The Games row (the Shelf) has its own hook, set as focus enters it.
- val hook=remember{arrayOfNulls<()->Boolean>(1)}
- // Keyed on the menus too: a side panel's close clears the Back hook, so it is set again when one closes.
- androidx.compose.runtime.DisposableEffect(moving,menuApp,menuInput){
-  val back={
-   if(moving!=null)cancelMove(cue=false)
-   // Back on the open tools closes them, back to the app they opened from (the root has played the cue).
-   else if(tools)closeTools()
-   else{
-    val row=nav.homeRow;val first=firstApp()
-    // On the Games row the Shelf answers B; with no Shelf (no games, no host) B still goes up to Apps.
-    if(row==HomeRow.GAMES)nav.homeRow=HomeRow.APPS
-    else when(homeBack(row,at[if(row==HomeRow.INPUTS)0 else 1])){
-     HomeBack.FIRST->{val ins=row==HomeRow.INPUTS
-      scope.launch{(if(ins)inputsRow else appsRow).scrollToItem(0);refocus=if(ins)shownInputIds().firstOrNull() else first?.let{"app:$it"}}}
-     HomeBack.APPS->{scope.launch{appsRow.scrollToItem(0);refocus=first?.let{"app:$it"}}}
-     HomeBack.STAY->{}
-    }
+ // The Games row (the Shelf) has a layer of its own over this one, which answers while that row is the focused one.
+ BackLayer{
+  if(moving!=null)cancelMove(cue=false)
+  // Back on the open tools closes them, back to the app they opened from (the root has played the cue).
+  else if(tools)closeTools()
+  else{
+   val row=nav.homeRow;val first=firstApp()
+   // On the Games row the Shelf answers B; with no Shelf (no games, no host) B still goes up to Apps.
+   if(row==HomeRow.GAMES)nav.homeRow=HomeRow.APPS
+   else when(homeBack(row,at[if(row==HomeRow.INPUTS)0 else 1])){
+    HomeBack.FIRST->{val ins=row==HomeRow.INPUTS
+     scope.launch{(if(ins)inputsRow else appsRow).scrollToItem(0);refocus=if(ins)shownInputIds().firstOrNull() else first}}
+    HomeBack.APPS->{scope.launch{appsRow.scrollToItem(0);refocus=first}}
+    HomeBack.STAY->{}
    }
-   true
   }
-  hook[0]=back
-  if(menuApp==null&&menuInput==null&&nav.homeRow!=HomeRow.GAMES)nav.onBack=back
-  onDispose{if(nav.onBack===back)nav.onBack=null}
+  true
  }
- // Focus entered a row: it is Home's focused row now, and Inputs and Apps take Back from the Shelf.
+ // Focus entered a row: it is Home's focused row now.
  fun entered(id:HomeRow){
   focusIn[0]=id
   if(nav.homeRow!=id)nav.homeRow=id
-  if(id!=HomeRow.GAMES&&!nav.panelOpen)hook[0]?.let{nav.onBack=it}
  }
  // A row asked for from outside (Up or B on the Games row, a search result, Start on): focus goes to it.
  // Watched, not read here: a row change must not recompose all of Home. At start (the first value) the rows' own
@@ -468,8 +446,8 @@ fun HomeRows(app:TvApp,lists:HomeLists){
      itemsIndexed(shownInputs,key={_,i->i.id}){index,i->
       val id="input:${i.id}"
       val press=rememberHoldPress();val open={lists.tvInputs.open(i.id)}
-      InputTile(i,Modifier.onPlaced{coords[id]=it}.remembered(SCREEN,id,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester(id)).onMenu{menuInput=i}
-       .holdPress(press,app.ui::cue,open){menuInput=i},{at[0]=index;mem.last=id;mem.lastInput=id},{press.touchHeld=true},anchorId=id,onClick=open)
+      InputTile(i,Modifier.onPlaced{coords[id]=it}.remembered(SCREEN,id,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester(id)).onMenu{openInputMenu(i)}
+       .holdPress(press,app.ui::cue,open){openInputMenu(i)},{at[0]=index;mem.last=id;mem.lastInput=id},{press.touchHeld=true},anchorId=id,onClick=open)
      }
     }
    }
@@ -481,6 +459,9 @@ fun HomeRows(app:TvApp,lists:HomeLists){
    // shortcut: an entry scrolled out of the row is not composed, so focus falls back to the nearest tile; scroll to it first if that shows up.
    }.focusProperties{onEnter={if(requestedFocusDirection==FocusDirection.Up)runCatching{requester(appsEntry()).requestFocus()}}}.focusGroup(),arrival={start.apps.value}){
     val markApps=remember(apps.isNotEmpty()){booleanArrayOf(false)}
+    // Each app's Android notifications, counted once, so a notice change does not recount on every tile. Read here: it recomposes this row alone.
+    val notices=LocalNotices.current
+    val counts=remember(notices){notices.groupingBy{it.pkg}.eachCount()}
     if(all!=null){
     Box{
     LazyRow(Modifier.drawWithContent{
@@ -508,7 +489,7 @@ fun HomeRows(app:TvApp,lists:HomeLists){
         val first=index==0
         val toTools=Modifier.onPreviewKeyEvent{e->
          if(!first||isMoving||e.key!=(if(rtl)Key.DirectionRight else Key.DirectionLeft))false
-         else{if(e.type==KeyEventType.KeyDown&&toolsGate.opens(app.ui,e.nativeKeyEvent)){app.ui.cue(Cue.NAVIGATE);tools=true};true}
+         else{if(e.type==KeyEventType.KeyDown&&toolsMorph.asked(app.ui,e.nativeKeyEvent))tools=true;true}
         }
         val id="app:$pkg"
         // A held key opens the menu as the hold is reached, a finger once lifted; the rest of that press never starts Move.
@@ -517,10 +498,10 @@ fun HomeRows(app:TvApp,lists:HomeLists){
         // Three dots before the first app say the row's tools lie past it.
         val dots=if(first)Modifier.toolDots(toolsMorph,rowLift(BANNER_W,reduced)+TOOL_DOTS_GAP,LocalRowShade.current) else Modifier
         val loadBanner=remember(pkg,index){derivedStateOf{appsRow.layoutInfo.visibleItemsInfo.any{it.key==pkg}}}
-        AppBanner(lists.banners,t.app,isMoving,dots.onPlaced{coords[id]=it}.remembered(SCREEN,id,first=first,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester(id)).then(move).then(toTools).onMenu{menuApp=t.app}
-         .holdPress(press,app.ui::cue,click){if(isMoving)click() else menuApp=t.app},{
+        AppBanner(lists.banners,t.app,isMoving,dots.onPlaced{coords[id]=it}.remembered(SCREEN,id,first=first,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester(id)).then(move).then(toTools).onMenu{openAppMenu(t.app)}
+         .holdPress(press,app.ui::cue,click){if(isMoving)click() else openAppMenu(t.app)},{
          at[1]=index;mem.last=id;mem.lastApp=id
-         if(first)toolsGate.arrived(app.ui.directionHeld,app.ui.directionUps)
+         if(first)toolsMorph.arrived(app.ui)
          // Focus reached an app some other way (touch, the mouse): the tools close and a move elsewhere is put down.
          tools=false;if(moving!=null&&moving!=pkg)moving=null
         },{press.touchHeld=true},count=counts[pkg]?:0,hidden=hiddenBadge(pkg,hidden,lists.showHidden),anchorId=id,loadArt=loadBanner.value&&(!start.cold||app.homePresented),
@@ -528,12 +509,12 @@ fun HomeRows(app:TvApp,lists:HomeLists){
          // Reordered, each app slides to its new place: the moved app over its neighbour, the neighbour under it.
          itemModifier=Modifier.animateItem(fadeInSpec=null,placementSpec=androidx.compose.animation.core.tween(MOVE_MS,easing=Motion.Easing),fadeOutSpec=null),onClick=click)
        }
-       AppTile.Unhide->Column(verticalArrangement=Arrangement.spacedBy(APP_LABEL_GAP)){UnhideTile(LocalHomeFrost.current.run{Modifier.aroundMenu(outset=24.dp)}.remembered(SCREEN,"app:unhide",first=true,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester("app:unhide"))){lists.showHidden=true;refocus=firstApp()?.let{"app:$it"}};Txt(" ",Tv.Row)}
+       AppTile.Unhide->Column(verticalArrangement=Arrangement.spacedBy(APP_LABEL_GAP)){UnhideTile(LocalHomeFrost.current.run{Modifier.aroundMenu(outset=24.dp)}.remembered(SCREEN,"app:unhide",first=true,active={nav.homeRow!=HomeRow.GAMES}).focusRequester(requester("app:unhide"))){lists.showHidden=true;refocus=firstApp()};Txt(" ",Tv.Row)}
       }
      }
     }
     // The tools stand at the row's start, centred on the tiles, while the row slides over; composed while closed too, so Left only flips state.
-    RowTools(app,appTools,toolsMorph,Modifier.align(Alignment.TopStart).padding(start=ROW_START+ROW_BLEED,top=12.dp+(BANNER_H-120.dp)/2),onExitRight={closeTools()},firstFocus=toolsFirst)
+    RowTools(app,appTools,toolsMorph,Modifier.align(Alignment.TopStart).padding(start=ROW_START+ROW_BLEED,top=12.dp+(BANNER_H-120.dp)/2),onExitRight={closeTools()})
     }
    }
    }
@@ -591,7 +572,7 @@ private fun HomeRowBox(id:HomeRow,title:String,glyph:Glyph,focused:()->HomeRow,t
  content:@Composable ()->Unit){
  // The row focus retargets the shade without invalidating the row's title or content.
  val dim=remember(id){androidx.compose.animation.core.Animatable(androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation{rowShade(focused(),id)})}
- LaunchedEffect(id,focused){snapshotFlow{rowShade(focused(),id)}.collectLatest{dim.animateTo(it,Motion.peer())}}
+ LaunchedEffect(id,focused){snapshotFlow{rowShade(focused(),id)}.collectLatest{dim.settle(it,Motion.peer())}}
  val shade=remember(dim){{dim.value}}
  Column(modifier.fillMaxWidth()
   // On placement only, and only a change: the page's slide moves the column's layer, not the rows' places.

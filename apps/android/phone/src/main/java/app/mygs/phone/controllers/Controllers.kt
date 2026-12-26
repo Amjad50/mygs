@@ -95,7 +95,7 @@ class ControllersPart(private val app:PhoneApp){
   val online=app.model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id}
   remote=remote.filterKeys{it in online}
   online.forEach{id->app.model.submit{
-   val list=app.model.feature(id,"GET","/mygs/v1/controllers")?.takeIf{it.status==200}?.let{runCatching{parseHostPads(String(it.body))}.getOrNull()}.orEmpty()
+   val list=app.model.feature(id,"GET","/mygs/v1/controllers")?.takeIf{it.status==200}?.let{runCatching{parseHostPads(it.text)}.getOrNull()}.orEmpty()
    app.post{remote=if(list.isEmpty())remote-id else remote+(id to list)}
   }}
  }

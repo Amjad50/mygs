@@ -36,7 +36,6 @@ import app.mygs.phone.Phone
 import app.mygs.phone.PhoneApp
 import app.mygs.phone.StripTab
 import app.mygs.phone.sheetScroll
-import app.mygs.phone.play.pageRows
 import app.mygs.core.settings.RowSpec
 import app.mygs.core.settings.SettingInfo
 import app.mygs.core.settings.advancedKey
