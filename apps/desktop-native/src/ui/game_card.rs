@@ -251,6 +251,29 @@ pub fn emblem<'a, M: 'a>(icon: &'static str, [from, to]: [Color; 2]) -> Element<
     super::motion::layer(face, super::motion::Effect::Card)
 }
 
+/// A card as wide as its place, which flies while it is `lifted`.
+fn lying<'a, M: Clone + 'static>(
+    content: Element<'a, M>,
+    height: f32,
+    lifted: bool,
+    p: Palette,
+    press: Option<M>,
+) -> Element<'a, M> {
+    let content = container(content).padding([0., tokens::SPACE_4]);
+    let card = button(content.center_y(Length::Fill))
+        .padding(0)
+        .width(Length::Fill)
+        .height(height)
+        .on_press_maybe(press)
+        .style(move |_, _| button::Style {
+            background: Some(p.surface.into()),
+            border: Border::default().rounded(tokens::RADIUS_CARD),
+            ..Default::default()
+        });
+    let effect = super::motion::Effect::Card;
+    super::motion::animate(card, effect, lifted, false, Color::TRANSPARENT)
+}
+
 /// A line to a category from a game's page: its drawing, its name and what is there.
 pub fn way<'a, M: Clone + 'static>(
     icon: &'static str,
@@ -286,27 +309,7 @@ pub fn way<'a, M: Clone + 'static>(
     let content = row![icon, words]
         .spacing(tokens::SPACE_4)
         .align_y(Alignment::Center);
-    let card = button(
-        container(content)
-            .padding([0., tokens::SPACE_4])
-            .center_y(Length::Fill),
-    )
-    .padding(0)
-    .width(Length::Fill)
-    .height(tokens::WAY_HEIGHT)
-    .on_press_maybe(press)
-    .style(move |_, _| button::Style {
-        background: Some(p.surface.into()),
-        border: Border::default().rounded(tokens::RADIUS_CARD),
-        ..Default::default()
-    });
-    let card = super::motion::animate(
-        card,
-        super::motion::Effect::Card,
-        lifted,
-        false,
-        Color::TRANSPARENT,
-    );
+    let card = lying(content.into(), tokens::WAY_HEIGHT, lifted, p, press);
     crate::accessibility::control(card, semantic)
 }
 
@@ -571,27 +574,7 @@ pub fn recomp<'a, M: Clone + 'static>(view: Recomp<'_>, p: Palette, press: M) ->
         line(tags.into(), tokens::SPACE_6),
     ]
     .spacing(tokens::SPACE_3);
-    let card = button(
-        container(content)
-            .padding([0., tokens::SPACE_4])
-            .center_y(Length::Fill),
-    )
-    .padding(0)
-    .width(Length::Fill)
-    .height(tokens::RECOMP_HEIGHT)
-    .on_press_maybe(press)
-    .style(move |_, _| button::Style {
-        background: Some(p.surface.into()),
-        border: Border::default().rounded(tokens::RADIUS_CARD),
-        ..Default::default()
-    });
-    let card = super::motion::animate(
-        card,
-        super::motion::Effect::Card,
-        view.lifted,
-        false,
-        Color::TRANSPARENT,
-    );
+    let card = lying(content.into(), tokens::RECOMP_HEIGHT, view.lifted, p, press);
     crate::accessibility::control(card, semantic)
 }
 
