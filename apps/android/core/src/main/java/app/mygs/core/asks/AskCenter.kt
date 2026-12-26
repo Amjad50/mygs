@@ -1,5 +1,6 @@
 package app.mygs.core.asks
 
+import app.mygs.core.library.Game
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -254,3 +255,6 @@ class AskCenter(
  }
  private companion object{const val SEEN=200;const val LAUNCH_MS=6_000L}
 }
+
+/** Whether Play of [game] asks its host first: never a Resume, nor a Play that answers the host's own launch question. */
+fun asksFirst(game:Game,launchAction:String?)=game.asks&&launchAction==null&&!game.isPlaying

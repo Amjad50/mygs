@@ -1,5 +1,6 @@
 package app.mygs.phone
 
+import app.mygs.core.asks.asksFirst
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.layout.union
@@ -100,9 +101,6 @@ import app.mygs.phone.questions.QuestionReads
 import app.mygs.phone.downloads.DownloadsScreen
 import app.mygs.ui.PageMotion
 import app.mygs.ui.PadKeysInDialog
-
-/** Whether Play of [game] asks its host first: never a Resume, nor a Play that answers the host's own launch question. */
-internal fun asksFirst(game:Game,launchAction:String?)=game.asks&&launchAction==null&&!game.isPlaying
 
 /** Everything the phone's screens use. Created by [PhoneActivity]. */
 class PhoneApp(

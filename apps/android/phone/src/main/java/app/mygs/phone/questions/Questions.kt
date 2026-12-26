@@ -1,10 +1,10 @@
 package app.mygs.phone.questions
 
+import app.mygs.ui.group.joinAsk
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
 import app.mygs.phone.PageTop
 import app.mygs.phone.LocalUpright
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -45,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +62,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -86,10 +84,8 @@ import app.mygs.core.asks.AskReads
 import app.mygs.core.asks.AskToast
 import app.mygs.core.asks.HostAsk
 import app.mygs.core.asks.HostNotice
-import app.mygs.core.asks.JoinAsk
 import app.mygs.core.asks.NoticeOpens
 import app.mygs.core.updates.updateTitle
-import app.mygs.core.group.GroupStatus
 import app.mygs.core.group.Screen
 import app.mygs.core.library.Game
 import app.mygs.phone.DialogFocus
@@ -137,13 +133,6 @@ import app.mygs.ui.R as MygsR
 internal const val TOAST_MS=10_000L
 /** A card in the toast and in the list. */
 private val CARD=360.dp
-
-/** The request the group's screen shows, as the toast and the list name it. */
-internal fun joinAsk(screen:Screen,status:GroupStatus?):JoinAsk? =when(screen){
- is Screen.Approving->JoinAsk(screen.request,approverTitle(screen.name,status?.group?.name),status?.group?.let{"${it.name} group"}.orEmpty())
- is Screen.Invited->JoinAsk(screen.request,invitedTitle(screen),screen.from)
- else->null
-}
 
 /** The Select mark of a controller [family] ([padFamily]). */
 internal fun selectMark(family:String)=when(family){
