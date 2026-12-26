@@ -178,18 +178,6 @@ async fn deliver_notifications() {
     }
 }
 
-/// The app shows host notifications on the desktop itself while its window is not focused;
-/// returns the ids shown. A click comes back through `--notification`, like the tray's.
-pub async fn show_from_app(notes: Vec<Value>) -> Vec<String> {
-    let count = notes.len();
-    notify::on_click(open_from_notification);
-    let shown = notify::show_all(notes).await;
-    if shown.len() < count && !NOTIFY_FAILED.swap(true, Ordering::SeqCst) {
-        log("desktop notification failed");
-    }
-    shown
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
