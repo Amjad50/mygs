@@ -1043,6 +1043,14 @@ fn hot<'a>(content: Element<'a, Message>, key: &str) -> Element<'a, Message> {
     crate::views::pointed(ui::found(key, content), key)
 }
 
+/// An error's code for the log; anything that does not look like one stays out of it.
+fn code(error: &Value) -> &str {
+    let safe = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+    let code = error["code"].as_str();
+    let code = code.filter(|code| code.len() <= 80 && code.bytes().all(safe));
+    code.unwrap_or("unclassified")
+}
+
 /// What went wrong, in red and said at once.
 fn problem<'a>(words: &str, size: f32, p: Palette) -> Element<'a, Message> {
     let line = text(words.to_owned()).size(size).color(p.danger);
