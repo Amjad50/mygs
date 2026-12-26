@@ -176,6 +176,20 @@ class LibrarySnapshotTest {
   }finally{model.close()}
  }
 
+ /** The TV's start: the group's status sets the hosts while the kept files are still being read. */
+ @Test fun hosts_set_while_the_kept_files_are_read_still_get_their_games()=kotlinx.coroutines.runBlocking<Unit>{
+  val a=host(1);val b=host(2)
+  val file=file();LibrarySnapshot(file).run{put(a.id,body("Kept"),"e1")}
+  lateinit var model:LibraryModel;var status=false
+  model=LibraryModel({if(status){status=false;model.reload()};listOf(a,b)},{},{it()},LibrarySnapshot(file),deferKept=true,deferHosts=true)
+  try{
+   status=true;model.restoreKept()
+   assertEquals(listOf(a,b),model.views.map{it.host})
+   assertEquals("Kept",model.titles.single().name);assertEquals("e1",model.views.first().etag);assertTrue(model.views.first().libraryKnown)
+   assertEquals("nothing was kept of the other",HostView(b),model.views.last())
+  }finally{model.close()}
+ }
+
  @Test fun only_the_latest_queued_merge_publishes_titles()=kotlinx.coroutines.runBlocking<Unit>{
   val a=host(1)
   val hosts=mutableListOf(a)
