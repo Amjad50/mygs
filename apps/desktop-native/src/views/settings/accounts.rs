@@ -124,6 +124,14 @@ pub struct AccountsPage {
     pictures: HashMap<String, (String, Option<Art>)>,
 }
 
+impl AccountsPage {
+    pub fn forget_sign_in(&mut self) {
+        self.signing_in = None;
+        self.typed = Typed::default();
+        self.qr = None;
+    }
+}
+
 pub fn owns(key: &str) -> bool {
     key.starts_with("accounts:") || sign_in::owns(key)
 }
@@ -473,9 +481,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
     }
     if app.accounts.signing_in.is_some() && modal != SIGN_IN {
         app.accounts.support = None;
-        app.accounts.signing_in = None;
-        app.accounts.typed = Typed::default();
-        app.accounts.qr = None;
+        app.accounts.forget_sign_in();
         requests.extend(app.accounts.stores.cancel_sign_in());
     }
     if app.accounts.menu.is_some() && modal != MENU {
