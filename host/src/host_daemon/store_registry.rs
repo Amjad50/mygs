@@ -45,6 +45,9 @@ pub struct HostPolicy {
     /// The components the store needs beyond MyGS itself, the one for signing in first; none
     /// for a store that runs an own build.
     pub content: Vec<Component>,
+    /// Whether this host already has the store's own files for playing, so it needs every
+    /// component without being asked. Blocking.
+    pub plays_here: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// What follows once one of `content` has arrived.
     pub component_arrived: Option<ComponentArrived>,
 }
@@ -102,11 +105,33 @@ pub struct StoreRegistry {
     /// Built-in stores the owner has not added: registered but dormant, so they are
     /// left out of `ids`, the catalogue and `may_run`.
     dormant: RwLock<std::collections::BTreeSet<String>>,
+    /// The host's data folder, below which the stores' components are. Without it nothing
+    /// waits for one.
+    data_home: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 impl StoreRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn set_data_home(&self, data_home: &std::path::Path) {
+        let _ = self.data_home.set(data_home.to_owned());
+    }
+
+    pub(super) fn data_home(&self) -> Option<&std::path::Path> {
+        self.data_home.get().map(std::path::PathBuf::as_path)
+    }
+
+    /// The component the store works with, and signs in with, is not there yet.
+    pub(super) fn part_missing(&self, id: &str) -> bool {
+        let first = self
+            .policy(id)
+            .ok()
+            .and_then(|policy| policy.content.into_iter().next());
+        first
+            .zip(self.data_home())
+            .is_some_and(|(first, data)| !first.ready(&content::content_root(data).join(id)))
     }
 
     fn insert(&self, entry: Entry) {
@@ -362,7 +387,8 @@ fn tool(
     name: &str,
 ) -> (std::path::PathBuf, HostPolicy) {
     let own = content::own_program(var);
-    let policy = tool_policy(store, own.is_some(), Some(games_folder_hook(shared, store)));
+    let mut policy = tool_policy(store, own.is_some(), Some(games_folder_hook(shared, store)));
+    policy.component_arrived = Some(super::store_parts::arrived(shared));
     let folder = super::store_content::folder(shared, store);
     let version = policy.content.first().map(Component::folder);
     let path = own.unwrap_or_else(|| folder.join(version.unwrap_or_default()).join(name));
@@ -404,6 +430,8 @@ fn components_unless(own_build: bool, store: &str) -> Vec<Component> {
 pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
     let handle = tokio::runtime::Handle::current();
     let registry = StoreRegistry::new();
+    registry.set_data_home(&shared.options.library.data_home);
+    let arrived = super::store_parts::arrived(shared);
     let (identity, capabilities) = mygs_store_steam::SteamStore::declared();
     registry.register(
         identity,
@@ -436,7 +464,10 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
                     || content::own_program("MYGS_STEAM_HELPER_BINARY").is_some(),
                 "steam",
             ),
-            component_arrived: None,
+            plays_here: Some(Arc::new(
+                mygs_store_steam::standalone::package::payload_installed,
+            )),
+            component_arrived: Some(arrived.clone()),
         },
         Box::new({
             let (weak, handle) = (Arc::downgrade(shared), handle.clone());
@@ -487,7 +518,8 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
                 content::own_program("MYGS_LEGENDARY_BINARY").is_some(),
                 "epic",
             ),
-            component_arrived: None,
+            plays_here: None,
+            component_arrived: Some(arrived),
         },
         Box::new({
             let (weak, handle) = (Arc::downgrade(shared), handle.clone());

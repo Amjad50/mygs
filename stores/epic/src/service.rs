@@ -356,7 +356,13 @@ impl EpicService {
         {
             return Ok(managed);
         }
-        process::executable(&self.0.legendary)
+        process::executable(&self.0.legendary).map_err(|error| {
+            if self.0.legendary == Path::new("legendary") {
+                anyhow::anyhow!(MISSING_HELPER)
+            } else {
+                error
+            }
+        })
     }
 
     /// Uses the same host root as the other store adapters.

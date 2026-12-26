@@ -945,6 +945,14 @@ pub async fn status(recover: bool) -> Value {
 pub async fn setup() -> Result<Value> {
     service()?.enqueue().await
 }
+pub async fn setup_in_background() -> Result<Value> {
+    let service = service()?;
+    let status = service.enqueue().await?;
+    if let Some(job) = service.current().filter(|job| !job.terminal()) {
+        service.scheduler.only_while_idle(&job.key())?;
+    }
+    Ok(status)
+}
 pub async fn initialize() -> Result<()> {
     service()?.initialize().await
 }

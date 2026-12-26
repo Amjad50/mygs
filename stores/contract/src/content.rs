@@ -4,6 +4,7 @@
 //!
 //! On disk a component is the folder `<data>/mygs/store-content/<store>/<name>-<version>/`.
 //! It gets that name only once it is complete, so a folder that is there is ready.
+use crate::{ErrorCategory, StoreError, codes};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -127,6 +128,16 @@ pub fn components(store: &str) -> Vec<Component> {
         .filter(|component| component.store == store)
         .cloned()
         .collect()
+}
+
+/// `store-support-required`: this sign-in step needs the store's first component. The caller
+/// repeats the same step once it is there.
+pub fn support_required() -> StoreError {
+    StoreError::new(
+        ErrorCategory::Conflict,
+        codes::STORE_SUPPORT_REQUIRED,
+        "This store's support is not downloaded yet",
+    )
 }
 
 /// `<data>/mygs/store-content`, with one folder per store.

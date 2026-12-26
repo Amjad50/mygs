@@ -1552,6 +1552,51 @@ fn kills(epic: &Script) -> Vec<String> {
         .collect()
 }
 
+/// The QR code needs no Legendary: approved before it is there, the account is signed in and
+/// waits for it. Only a page's code needs it, and can be sent again.
+#[test]
+fn signing_in_needs_legendary_only_to_finish_with_a_code() {
+    let parent = tempfile::tempdir().unwrap();
+    let runtime = runtime();
+    let f = fixture(parent.path(), runtime.handle());
+    let legendary = f.dir.join("legendary");
+    let away = f.dir.join("legendary-later");
+    fs::rename(&legendary, &away).unwrap();
+    f.store.sign_in_step(SignInInput::Start).unwrap();
+    f.store
+        .sign_in_step(SignInInput::Choose {
+            method: SignInMethod::WebPage,
+        })
+        .unwrap();
+    let finish =
+        || serde_json::from_value(json!({"input":"web_page","finish_url":FINISH})).unwrap();
+    let waits = f.store.sign_in_step(finish()).unwrap_err();
+    assert_eq!(waits.code, codes::STORE_SUPPORT_REQUIRED);
+    fs::rename(&away, &legendary).unwrap();
+    assert_eq!(f.store.sign_in_step(finish()).unwrap().kind(), "waiting");
+    f.store.sign_in_step(SignInInput::Cancel).unwrap();
+
+    fs::rename(&legendary, &away).unwrap();
+    assert_eq!(choose_qr(&f).kind(), "qr");
+    f.epic
+        .reply(200, json!({"access_token": "switch-user-token"}));
+    f.epic.reply(200, json!({"code": "exchange-code-secret"}));
+    f.epic.reply(200, launcher_session());
+    f.epic.reply(204, json!({}));
+    f.epic.reply(204, json!({}));
+    match poll(&f).unwrap() {
+        SignInStep::Done { account } => {
+            assert_eq!(account.state, AccountState::Offline);
+            assert_eq!(account.name.as_deref(), Some("Contract Player"));
+        }
+        other => panic!("expected done, got {}", other.kind()),
+    }
+    let again = f.store.sign_in_step(SignInInput::Start).unwrap_err();
+    assert_eq!(again.code, codes::ALREADY_SIGNED_IN);
+    fs::rename(&away, &legendary).unwrap();
+    assert_eq!(f.store.account().unwrap().state, AccountState::Connected);
+}
+
 #[test]
 fn device_code_sign_in_shows_the_code_polls_and_keeps_the_launcher_session() {
     let parent = tempfile::tempdir().unwrap();
