@@ -52,6 +52,17 @@ class ComponentsTests(unittest.TestCase):
             self.assertIn('steam-runtime/native/run', listing)
             self.assertNotIn('left-over', listing)
 
+    def test_a_part_naming_a_folder_of_the_build_machine_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'steam').mkdir()
+            (root / 'steam/mygs-steam-helper').write_bytes(b'\0' + str(Path.home()).encode() + b'/src\0')
+            entry = {'store': 'steam', 'name': 'steam-helper', 'version': '1', 'arch': 'x86_64'}
+            with patch.object(components, 'RESOURCES', root), patch.object(components.package_steam, 'prepare'), \
+                    patch.object(components.package_steam_core, 'prepare'), patch.dict(components.os.environ):
+                with self.assertRaises(SystemExit):
+                    components.build(root / 'out', [entry])
+
     def test_a_release_with_a_part_nobody_can_download_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             part = Path(directory) / 'part'

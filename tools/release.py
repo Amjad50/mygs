@@ -18,7 +18,6 @@ import tarfile
 import tempfile
 import tomllib
 import urllib.request
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
@@ -27,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'apps/desktop/tools'))
 import client_updates  # noqa: E402
 import collect_notices  # noqa: E402
 import components  # noqa: E402
+from build_paths import neutral_paths, refuse_home_paths  # noqa: E402
 import streaming_bundle  # noqa: E402
 
 REPOSITORY = 'my-game-station/mygs'
@@ -161,29 +161,6 @@ def build_mynav(root, env):
         root, dict(env, PATH=f'{sdk}:{env["PATH"]}'))
     release = release_dir(root)
     shutil.copy2(release.parent / target / 'release' / MYNAV, release / MYNAV)
-
-
-def neutral_paths(root, home=None):
-    """Compiler settings that keep this machine's folders out of the programs. The last match counts."""
-    names = ((home or Path.home(), '/build'), (root, '/build/mygs'))
-    prefix_map = ' '.join(f'-ffile-prefix-map={folder}={name}' for folder, name in names)
-    return {'RUSTFLAGS': ' '.join(f'--remap-path-prefix={folder}={name}' for folder, name in names),
-            'CFLAGS': prefix_map, 'CXXFLAGS': prefix_map}
-
-
-def refuse_home_paths(files, home=None):
-    """A published program names no folder of the person who built it."""
-    home = f'{home or Path.home()}/'.encode()
-    named = []
-    for path in files:
-        data = path.read_bytes()
-        if path.suffix == '.apk':
-            with zipfile.ZipFile(path) as apk:
-                data = b''.join(apk.read(name) for name in apk.namelist())
-        if home in data:
-            named.append(path.name)
-    if named:
-        raise SystemExit(f'These files name the home folder of this machine: {", ".join(sorted(named))}')
 
 
 SIGNING = Path.home() / '.config/mygs-signing/android-signing.env'

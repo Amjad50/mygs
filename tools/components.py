@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'apps/desktop/tools'))
+from build_paths import neutral_paths, refuse_home_paths  # noqa: E402
 import package_steam  # noqa: E402
 import package_steam_core  # noqa: E402
 import package_tool  # noqa: E402
@@ -101,6 +103,7 @@ def problems(components, resources=None):
 
 def build(output, components):
     """Write every part of `components` into output/<name>-<version>/ and return the entries as built."""
+    os.environ.update(neutral_paths(ROOT))
     package_steam.prepare(RESOURCES / 'steam')
     package_steam_core.prepare(RESOURCES / 'steam-runtime')
     built = []
@@ -114,11 +117,14 @@ def build(output, components):
         if name in ARCHIVES:
             _, resources, inside, source = ARCHIVES[name]
             only = package_steam.PACKAGE_FILES if name == 'steam-helper' else None
+            # Before packing: a check of the packed file would find nothing.
+            refuse_home_paths(p for p in (RESOURCES / resources).rglob('*') if p.is_file() and (not only or p.name in only))
             unpacked = pack(RESOURCES / resources, inside, target, only)
             entry |= {'sha256': digest(target), 'size': target.stat().st_size, 'unpacked': unpacked, 'source': source()}
         else:
             package_tool.prepare(name, RESOURCES / TOOLS[name])
             shutil.copy2(RESOURCES / TOOLS[name] / name, target)
+            refuse_home_paths([target])
             for extra in ('LICENSE', 'provenance.json'):
                 shutil.copy2(RESOURCES / TOOLS[name] / extra, folder / extra)
             entry |= {'sha256': digest(target), 'size': target.stat().st_size}
