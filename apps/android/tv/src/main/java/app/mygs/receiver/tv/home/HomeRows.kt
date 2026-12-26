@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,8 +96,8 @@ fun appTiles(apps:List<HomeApp>):List<AppTile> =if(apps.isEmpty())listOf(AppTile
 /** Home's rows' focus memory ([remembered]); [TvNav.goHome] forgets it. */
 internal const val HOME_SCREEN="home"
 private const val SCREEN=HOME_SCREEN
-internal val INPUT_W=150.dp;private val INPUT_H=85.dp
-internal val BANNER_W=176.dp;private val BANNER_H=99.dp
+internal val INPUT_W=150.dp;private val INPUT_H=85.dp;private val INPUT_CORNER=INPUT_H*Tv.TILE_SHARE
+internal val BANNER_W=176.dp;private val BANNER_H=99.dp;private val BANNER_CORNER=BANNER_H*Tv.TILE_SHARE
 /**
  * The resting gap between Inputs' and Apps' tiles, wide enough that a tile lifted to [FocusLook.TILE] keeps
  * 12 to 16 dp of air to its neighbours past [liftReach] and never touches one.
@@ -652,13 +653,13 @@ private fun InputTile(i:HomeInput,modifier:Modifier,onFocused:()->Unit,onLongCli
  val ink=if(i.connected)Tv.Foreground else Tv.Foreground.copy(alpha=0.72f)
  // Glass darkened in its own draw, with a hairline edge; only its small contents fade, in a modulated layer. Its status
  // is the dot: green with a signal.
- Box(modifier.size(INPUT_W,INPUT_H).then(softened).tvFocus(onClick,radius=ArtCorner,onFocused=onFocused,onLongClick=onLongClick,kind=FocusLook.TILE,progress=p,holdLook=keep).clip(ArtShape)
+ Box(modifier.size(INPUT_W,INPUT_H).then(softened).tvFocus(onClick,radius=INPUT_CORNER,onFocused=onFocused,onLongClick=onLongClick,kind=FocusLook.TILE,progress=p,holdLook=keep).clip(RoundedCornerShape(INPUT_CORNER))
   .semantics{contentDescription="${i.label}, ${tr(if(i.connected)"Connected" else "No signal")}"}
   // The edge's stroke is made once per size and inset by half its width, so the clip does not halve it: nothing is
   // allocated as the tile lifts.
   .drawWithCache{
    val w=1.dp.toPx();val edge=androidx.compose.ui.graphics.drawscope.Stroke(w)
-   val corner=androidx.compose.ui.geometry.CornerRadius(ArtCorner.cornerPx(this,size)-w/2)
+   val corner=androidx.compose.ui.geometry.CornerRadius(INPUT_CORNER.toPx()-w/2)
    val inner=androidx.compose.ui.geometry.Size(size.width-w,size.height-w);val at=androidx.compose.ui.geometry.Offset(w/2,w/2)
    onDrawBehind{
     drawRect(shaded(glassAt(p.value*effects()),shade()))
@@ -715,7 +716,7 @@ internal fun AppBanner(banners:AppBanners,a:HomeApp,moving:Boolean,modifier:Modi
  Column(itemModifier.layout{m,c->val pl=m.measure(c);layout(pl.width,pl.height){pl.place(0,0,z.value)}}.then(softened),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(APP_LABEL_GAP)){
  // A hidden app is darkened in its own draw, not under an alpha layer: no offscreen buffer per tile, and its badge stays clear.
  val dim=remember(hidden,shade){{hiddenShade(shade(),hidden)}}
- Box(modifier.then(moveLift(moving)).size(BANNER_W,BANNER_H).tvFocus(onClick,radius=ArtCorner,onFocused=onFocused,onLongClick=onLongClick,kind=FocusLook.TILE,progress=p,glow=v?.glow?.let{androidx.compose.ui.graphics.Color(it)},holdLook=if(frost!=null)keep else null).clip(ArtShape).drawBehind{drawRect(shaded(back,dim()))},contentAlignment=Alignment.Center){
+ Box(modifier.then(moveLift(moving)).size(BANNER_W,BANNER_H).tvFocus(onClick,radius=BANNER_CORNER,onFocused=onFocused,onLongClick=onLongClick,kind=FocusLook.TILE,progress=p,glow=v?.glow?.let{androidx.compose.ui.graphics.Color(it)},holdLook=if(frost!=null)keep else null).clip(RoundedCornerShape(BANNER_CORNER)).drawBehind{drawRect(shaded(back,dim()))},contentAlignment=Alignment.Center){
   // Drawn, not an Image: a dimmed row darkens the picture in this draw (the banner is decoded at the tile's shape).
   if(v!=null)Box((if(v.banner)Modifier.fillMaxSize() else Modifier.size(ICON)).semantics{contentDescription=a.label}
    .drawBehind{drawImage(v.image,alpha=imageAlpha(),dstSize=androidx.compose.ui.unit.IntSize(size.width.toInt(),size.height.toInt()),colorFilter=shadeFilter(dim()))})
@@ -753,7 +754,7 @@ internal fun labelScale(progress:Float)=1f+(LABEL_SCALE-1f)*progress.coerceIn(0f
 @Composable
 private fun UnhideTile(modifier:Modifier,onClick:()->Unit){
  val shade=LocalRowShade.current
- Box(modifier.size(BANNER_W,BANNER_H).tvFocus(onClick,radius=ArtCorner).clip(ArtShape).drawBehind{drawRect(shaded(Tv.Raised,shade()))},contentAlignment=Alignment.Center){
+ Box(modifier.size(BANNER_W,BANNER_H).tvFocus(onClick,radius=BANNER_CORNER,kind=FocusLook.TILE).clip(RoundedCornerShape(BANNER_CORNER)).drawBehind{drawRect(shaded(Tv.Raised,shade()))},contentAlignment=Alignment.Center){
   Txt("Show hidden apps",Tv.Caption.copy(color=Tv.Foreground),Modifier.shadeFade(shade))
  }
 }
@@ -797,7 +798,7 @@ private fun moveLift(moving:Boolean):Modifier{
  if(!active)return Modifier
  val extra=MOVE_SCALE/FocusLook.TILE.scale-1f
  return Modifier.graphicsLayer{val s=1f+extra*lift.value;scaleX=s;scaleY=s}
-  .liftShadow(ArtCorner,narrow=true,strength=effects){lift.value}
+  .liftShadow(BANNER_CORNER,narrow=true,strength=effects){lift.value}
   .graphicsLayer{translationY=-(MOVE_RISE.toPx()*lift.value+MOVE_BOB.toPx()*bob.value)}
 }
 

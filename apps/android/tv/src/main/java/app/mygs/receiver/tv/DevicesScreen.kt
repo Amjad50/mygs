@@ -274,7 +274,7 @@ internal fun Tile(glyph:Glyph,title:String,line:String,modifier:Modifier,status:
  /** The device's colour in its group ([Member.color]); null draws it as every other tile. */
  color:Int?=null,onClick:(()->Unit)?){
  val ink=if(danger)Tv.Danger else deviceInk(color,Tv.Accent)
- Column(modifier.tvFocus(onClick,grow=0.04f,kind=FocusLook.TILE).clip(RoundedCornerShape(Tv.CardRadius)).background(Tv.Surface).padding(18.dp).height(112.dp)){
+ Column(modifier.tvFocus(onClick,radius=Tv.TileRadius,grow=0.04f,kind=FocusLook.TILE).clip(RoundedCornerShape(Tv.TileRadius)).background(Tv.Surface).padding(18.dp).height(112.dp)){
   when{
    pad!=null->PadIcon(pad,Modifier.height(40.dp).aspectRatio(PAD_ART_RATIO))
    icon!=null->androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(icon),null,Modifier.size(28.dp),colorFilter=androidx.compose.ui.graphics.ColorFilter.tint(ink))

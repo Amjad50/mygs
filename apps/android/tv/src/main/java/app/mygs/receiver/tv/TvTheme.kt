@@ -37,6 +37,10 @@ object Tv {
 
  /** Panels, windows, menus, cards and notifications. What shows art takes [app.mygs.ui.ArtShape] instead. */
  val CardRadius=10.dp
+ /** Device and controller cards: a little rounder, as the app and input tiles ([TILE_SHARE]). */
+ val TileRadius=12.dp
+ /** The corner of app and input tiles as a share of their short side: rounder than the game covers beside them. */
+ const val TILE_SHARE=0.11f
  /** Buttons, rows, fields, tabs and tools. */
  val ControlRadius=8.dp
  /** Screen edges: modern TVs do not overscan, so a small margin is enough. */
