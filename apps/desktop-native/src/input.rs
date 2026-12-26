@@ -19,10 +19,6 @@ impl InputMode {
     pub fn shows_focus(self) -> bool {
         self != InputMode::Mouse
     }
-    /// Hover action icons show for the mouse only; the pad reaches the same actions by menu.
-    pub fn shows_hover(self) -> bool {
-        self == InputMode::Mouse
-    }
 }
 
 /// The mode plus the item under the pointer, so a switch away from the mouse lands there.
@@ -165,8 +161,6 @@ mod tests {
         assert!(InputMode::Keyboard.shows_focus());
         assert!(InputMode::Controller.shows_focus());
         assert!(!InputMode::Mouse.shows_focus());
-        assert!(InputMode::Mouse.shows_hover());
-        assert!(!InputMode::Controller.shows_hover());
     }
 
     #[test]

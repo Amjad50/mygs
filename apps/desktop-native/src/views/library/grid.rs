@@ -109,7 +109,6 @@ pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<
             more: marker.as_ref().map_or(0, |m| m.more),
             host: None,
             words: TileWords {
-                hidden: tr("Hidden").into(),
                 offline: tr("Offline").into(),
                 playing: tr("Playing").into(),
             },

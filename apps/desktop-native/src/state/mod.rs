@@ -16,7 +16,6 @@ pub mod game_panel;
 pub mod group;
 pub mod kept;
 pub mod launch;
-#[allow(dead_code)]
 pub mod library;
 pub mod markdown;
 pub mod marks;
@@ -32,7 +31,6 @@ pub mod settings;
 pub mod settings_pages;
 pub mod store_catalog;
 pub mod stores;
-#[allow(dead_code)]
 pub mod titles;
 pub mod wake;
 

@@ -57,7 +57,6 @@ pub struct TileProgress {
 
 #[derive(Clone, Debug, Default)]
 pub struct TileWords {
-    pub hidden: String,
     pub offline: String,
     pub playing: String,
 }
