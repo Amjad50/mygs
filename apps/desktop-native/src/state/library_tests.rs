@@ -272,7 +272,6 @@ fn hide_and_favourite_follow_the_title_and_are_sent_to_hosts_that_keep_marks() {
     );
     // Hidden titles leave the shelf and come back under Show: Hidden games.
     assert_eq!(names(&library, &library.shelf(false)), ["Beta"]);
-    assert_eq!(library.hidden_count(), 1);
     library.set_filter("hidden", "hidden");
     assert!(library.only_hidden_view(false));
     assert_eq!(names(&library, &library.shelf(false)), ["Alpha"]);

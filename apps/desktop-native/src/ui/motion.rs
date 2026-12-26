@@ -111,7 +111,7 @@ pub enum Effect<'a> {
     /// The entry of a list with this identity (`entry`).
     Entry(u64),
     SnapIcon,
-    Hint(&'static str),
+    Hint,
     SourceMark(&'static str),
     SearchWidth(f32),
     Category,
@@ -838,7 +838,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 }
                 delta = Vector::new(b.x.round() - b.x, b.y.round() - b.y);
             }
-            SnapIcon | Hint(_) => delta = Vector::new(b.x.round() - b.x, b.y.round() - b.y),
+            SnapIcon | Hint => delta = Vector::new(b.x.round() - b.x, b.y.round() - b.y),
             Page(_) => delta.x = u * b.width * s.direction,
             Sharp if self.lit && sharp::left_out() => return,
             Frost(page, keep) => {
@@ -1061,7 +1061,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
         if self.reduced
             && !matches!(
                 self.effect,
-                Switch(_) | Baseline(_) | SnapIcon | Hint(_) | SourceMark(_) | LaunchIcon(_)
+                Switch(_) | Baseline(_) | SnapIcon | Hint | SourceMark(_) | LaunchIcon(_)
             )
         {
             delta = Vector::ZERO;
@@ -1123,7 +1123,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
             if matches!(self.effect, Dialog) && t >= 1. {
                 draw_panel(renderer, b);
             }
-            if !matches!(self.effect, Dialog | Banner(_) | Hint(_)) || t > 0. {
+            if !matches!(self.effect, Dialog | Banner(_) | Hint) || t > 0. {
                 let draw = |r: &mut iced::Renderer| {
                     let outer = WINDOW.replace(in_window() || matches!(self.effect, Dialog));
                     self.content.as_widget().draw(
@@ -1137,7 +1137,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                     );
                     WINDOW.set(outer);
                 };
-                if matches!(self.effect, Dialog | Banner(_) | Hint(_)) && t < 1. {
+                if matches!(self.effect, Dialog | Banner(_) | Hint) && t < 1. {
                     let draw = |r: &mut iced::Renderer| {
                         if matches!(self.effect, Dialog) {
                             draw_panel(r, b);

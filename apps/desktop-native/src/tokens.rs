@@ -246,11 +246,8 @@ pub const MATCH_CIRCLE: f32 = 88.0;
 pub const MATCH_CIRCLE_SHOWN: f32 = 120.0;
 /// A focused number circle grows more than a control: it is the whole choice.
 pub const MATCH_GROW: f32 = 1.08;
-/// An account card on Settings › Accounts (`.account-card .ui-card`: 112 px high), its
-/// 64 px picture and the store's 28 px badge on it.
-pub const ACCOUNT_CARD_HEIGHT: f32 = 112.0;
+/// The picture of an account on Settings › Accounts.
 pub const AVATAR: f32 = 64.0;
-pub const AVATAR_BADGE: f32 = 28.0;
 /// The sign-in dialog's step box keeps one height through its steps (`.sign-in-step`: 296 px),
 /// its picture box (`.sign-in-visual`: 96 px) and a QR code's cell (`qrImage` cell 6).
 pub const SIGN_IN_STEP_HEIGHT: f32 = 296.0;
@@ -291,29 +288,23 @@ pub const JOB_COVER_WIDTH: f32 = JOB_ROW_HEIGHT * 2.0 / 3.0;
 /// A download row's buttons share one width so the columns line up (112 px, 44 px icon only).
 pub const JOB_BUTTON_WIDTH: f32 = 112.0;
 pub const JOB_ICON_BUTTON_WIDTH: f32 = 44.0;
-/// The Devices page's column (`.devices-page`: 1040 px) and its grid's cards (232 px at the
-/// least, filling the row). A card keeps one height whatever its lines say.
-pub const DEVICES_PAGE_WIDTH: f32 = 1040.0;
+/// The cards of the Devices page's grid, at the least. A card keeps one height whatever its lines
+/// say.
 pub const DEVICE_CARD_WIDTH: f32 = 280.0;
 /// A card of the Devices page, and how wide the drawing on it is.
 pub const DEVICE_SHELF: f32 = 216.0;
 pub const DEVICE_ART: f32 = 176.0;
 pub const STATUS_DOT: f32 = 10.0;
 pub const DEVICE_CARD_HEIGHT: f32 = 128.0;
-/// `DeviceIcon` sizes: a card's, this host's card and an info page's.
-pub const DEVICE_ICON: f32 = SPACE_10;
+/// `DeviceIcon` sizes: this host's card and an info page's.
 pub const DEVICE_ICON_HOST: f32 = 56.0;
 pub const DEVICE_ICON_INFO: f32 = 64.0;
 /// A metric tile on this host's info page.
 pub const METRIC_TILE_HEIGHT: f32 = 112.0;
-/// An extension Store tile: at least this wide, one height with or without its game line or
-/// picture; its icon; the details' logo box and the width of a fact's name.
+/// An extension Store tile: at least this wide; its icon; and the details' logo box.
 pub const ENTRY_WIDTH: f32 = 320.0;
-pub const ENTRY_HEIGHT: f32 = 120.0;
-pub const ENTRY_NAME_HEIGHT: f32 = 2. * FIELD_LINE;
 pub const ENTRY_ICON: f32 = 56.0;
 pub const ENTRY_LOGO: iced::Size = iced::Size::new(360.0, 200.0);
-pub const ENTRY_FACT: f32 = 96.0;
 /// The Store's covers are at least so wide; the platforms' chips, the large picture on its
 /// front, a game's cover and logo on its page, and a recomp's card there.
 pub const STORE_COVER: f32 = 150.0;

@@ -5,7 +5,8 @@ use iced::widget::svg;
 
 macro_rules! registry {
     ($($name:literal),* $(,)?) => {
-        pub const NAMES: &[&str] = &[$($name),*];
+        #[cfg(test)]
+        const NAMES: &[&str] = &[$($name),*];
         fn bytes(name: &str) -> Option<&'static [u8]> {
             match name {
                 $($name => Some(include_bytes!(concat!("../assets/icons/", $name, ".svg"))),)*
@@ -123,6 +124,7 @@ const LOGO: &str = include_str!("../../../assets/brand/svg/horizontal-color.svg"
 const CROSS: &[u8] = include_bytes!("../../../assets/brand/svg/icon-color.svg");
 
 /// An icon by registry name; `None` for a name outside the registry.
+#[cfg(test)]
 pub fn handle(name: &str) -> Option<svg::Handle> {
     bytes(name).map(svg::Handle::from_memory)
 }

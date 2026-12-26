@@ -824,21 +824,6 @@ impl Library {
         effects
     }
 
-    /// Hidden titles this device knows of.
-    pub fn hidden_count(&self) -> usize {
-        if self.hidden.is_empty() {
-            return 0;
-        }
-        self.titles()
-            .iter()
-            .filter(|t| {
-                self.marked(t, Mark::Hidden)
-                    && (self.filters.extras
-                        || t.variants.iter().any(|&i| !self.games[i].demo_or_test()))
-            })
-            .count()
-    }
-
     /// The focused tile in `shelf`: the remembered title while it is there, else the first.
     pub fn focused_in(&self, shelf: &[Title]) -> Option<usize> {
         let key = self.focused.as_deref();

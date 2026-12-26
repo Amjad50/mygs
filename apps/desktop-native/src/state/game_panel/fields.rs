@@ -13,13 +13,10 @@ pub fn visible(page: &Value, item: &Value) -> bool {
     let Some(key) = test["key"].as_str() else {
         return true;
     };
-    let equals = page["sections"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(items)
-        .any(|other| other["id"] == key && *value(other) == test["equals"]);
-    equals != (test["not"] == true)
+    let sections = page["sections"].as_array().into_iter().flatten();
+    // As on the host: without the item it asks about, it does not show.
+    let asked = sections.flat_map(items).find(|other| other["id"] == key);
+    asked.is_some_and(|other| (*value(other) == test["equals"]) != (test["not"] == true))
 }
 pub fn enabled(host: &str, running: bool, item: &Value) -> bool {
     if item["disabled"] == true
@@ -336,6 +333,11 @@ mod tests {
             let unless = json!({"visible_if":{"key":"show","equals":equals,"not":true}});
             assert_eq!(visible(&p, &unless), shown);
         }
+        let gone = json!({"visible_if":{"key":"gone","equals":true,"not":true}});
+        assert!(
+            !visible(&p, &gone),
+            "it asks about an item that is not there"
+        );
         assert!(!enabled("peer", false, &json!({"kind":"button"})));
         assert!(enabled(
             "peer",

@@ -96,24 +96,12 @@ impl Drop for Paint {
 }
 
 impl Capture {
-    pub fn from_image(image: Handle) -> Self {
-        Self(Arc::new(Mutex::new(Paint {
-            buffer: None,
-            layers: Vec::new(),
-            bounds: Rectangle::default(),
-            _text: TextBuffers::default(),
-            image: Some(image),
-            children: HashMap::new(),
-            texture: None,
-            frost: None,
-        })))
-    }
-
     pub fn with_frost(self, frost: Option<(Color, f32)>) -> Self {
         self.0.lock().unwrap().frost = frost;
         self
     }
 
+    #[cfg(test)]
     pub fn record(bounds: Rectangle, draw: impl FnOnce(&mut Renderer)) -> Option<Self> {
         Self::record_reusing(bounds, None, false, draw)
     }

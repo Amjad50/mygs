@@ -467,38 +467,6 @@ pub fn title_marker(games: &[Game], title: &Title) -> Option<Marker> {
     })
 }
 
-/// `hostCount`: how many hosts have the title, shown at the right of its cover only when
-/// several do.
-pub fn host_count(games: &[Game], title: &Title) -> Option<String> {
-    let hosts = distinct(title.variants.iter().map(|i| games[*i].host_id.as_str())).len();
-    (hosts > 1).then(|| hosts.to_string())
-}
-
-/// `titleSubtitle`: the title's stores, then the host count when it spans several; one store
-/// on several hosts names the hosts instead, two at most then `+N`.
-pub fn title_subtitle(games: &[Game], title: &Title, host_name: &dyn Fn(&str) -> String) -> String {
-    let stores = distinct(title.variants.iter().map(|i| games[*i].source_name()));
-    let hosts = distinct(title.variants.iter().map(|i| games[*i].host_id.as_str()));
-    if stores.len() == 1 && hosts.len() > 1 {
-        let named: Vec<String> = hosts.iter().take(2).map(|h| host_name(h)).collect();
-        let more = if hosts.len() > 2 {
-            format!(" +{}", hosts.len() - 2)
-        } else {
-            String::new()
-        };
-        return named.join(", ") + &more;
-    }
-    let count = if hosts.len() > 1 {
-        format!(
-            " · {}",
-            crate::i18n::count(hosts.len(), "1 host", "{n} hosts")
-        )
-    } else {
-        String::new()
-    };
-    stores.join(", ") + &count
-}
-
 /// Reserved identities from storeIdentity.ts. An extension cannot supply
 /// the service name in a built-in account's waiting label.
 pub fn built_in_store(source: &str) -> bool {
@@ -918,16 +886,7 @@ pub mod tests {
     }
 
     #[test]
-    fn subtitle_names_hosts_for_one_store_and_the_marker_counts() {
-        let host_name = |id: &str| {
-            match id {
-                "local" => "This host",
-                "h1" => "Living room",
-                "h2" => "Deck",
-                _ => "Office",
-            }
-            .to_owned()
-        };
+    fn the_marker_names_two_stores_and_counts_the_rest() {
         let on = |host: &str, source: &str| game("steam:620", host, json!({"source": source}));
         let games = [
             on("local", "steam"),
@@ -943,22 +902,6 @@ pub mod tests {
             variants,
             family: "k".into(),
         };
-        assert_eq!(
-            title_subtitle(&games, &title(vec![0, 1]), &host_name),
-            "This host, Living room"
-        );
-        assert_eq!(
-            title_subtitle(&games, &title(vec![0, 1, 2, 3]), &host_name),
-            "This host, Living room +2"
-        );
-        assert_eq!(
-            title_subtitle(&games, &title(vec![0, 4]), &host_name),
-            "Steam, Epic Games · 2 hosts"
-        );
-        assert_eq!(
-            title_subtitle(&games, &title(vec![0, 5]), &host_name),
-            "Steam, Epic Games"
-        );
         assert_eq!(title_marker(&games, &title(vec![0])), None);
         assert_eq!(
             title_marker(&games, &title(vec![0, 1, 2])),
@@ -977,30 +920,6 @@ pub mod tests {
                 more: 1,
                 hosts: 0
             })
-        );
-    }
-
-    #[test]
-    fn host_count_shows_only_for_several_hosts() {
-        let on = |host: &str, source: &str| game("steam:620", host, json!({"source": source}));
-        let games = [
-            on("local", "steam"),
-            on("local", "epic"),
-            on("h1", "steam"),
-            on("h2", "epic"),
-        ];
-        let title = |variants: Vec<usize>| Title {
-            key: "k".into(),
-            first: variants[0],
-            variants,
-            family: "k".into(),
-        };
-        assert_eq!(host_count(&games, &title(vec![0])), None);
-        assert_eq!(host_count(&games, &title(vec![0, 1])), None);
-        assert_eq!(host_count(&games, &title(vec![0, 2])), Some("2".into()));
-        assert_eq!(
-            host_count(&games, &title(vec![0, 1, 2, 3])),
-            Some("3".into())
         );
     }
 
