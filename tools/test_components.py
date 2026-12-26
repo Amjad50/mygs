@@ -75,6 +75,14 @@ class ComponentsTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, 'nile 1'):
                     components.refuse_unpublished([entry | broken])
 
+    def test_a_published_part_is_never_built_again(self):
+        entry = {'name': 'steam-core', 'version': '1', 'sha256': 'a' * 64}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(components.os.environ), \
+                patch.object(components, 'published', return_value=True), \
+                patch.object(components.package_steam_core, 'prepare') as prepare:
+            self.assertEqual(components.build(Path(directory), [entry]), [entry])
+        prepare.assert_not_called()
+
     def test_a_published_part_is_never_uploaded_again(self):
         with patch.object(components, 'published', return_value=True), \
                 patch.object(components.subprocess, 'run') as run:

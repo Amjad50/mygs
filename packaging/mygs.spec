@@ -17,10 +17,10 @@ Name:           mygs
 Version:        %{mygs_version}
 Release:        1%{?dist}
 Summary:        MyGS game launcher and game streaming host
-License:        MIT AND GPL-3.0-only AND BSD-2-Clause
+License:        MIT AND BSD-2-Clause
 URL:            https://github.com/my-game-station/mygs
 ExclusiveArch:  x86_64
-# Legendary (Epic support) runs on Python 3; the Steam helper uses flock and cat.
+# Epic support runs on Python 3 and Steam support uses flock and cat; MyGS downloads both at sign-in.
 Requires:       python3
 Requires:       util-linux
 Requires:       coreutils
@@ -74,7 +74,7 @@ Requires:       (mesa-dri-drivers(x86-32) or xorg-x11-drv-nvidia-libs(x86-32))
 %description
 MyGS is one place for every game: a launcher for Steam, Epic, emulators and local games,
 plus game streaming between your devices. This package holds the desktop app, its host
-(myhost and workers) and the Steam, Epic, GOG and Amazon support it runs.
+(myhost and workers). What a store needs is downloaded when you sign in to it.
 
 %install
 mkdir -p %{buildroot}%{prefix} %{buildroot}%{_bindir} %{buildroot}%{_datadir}/applications \

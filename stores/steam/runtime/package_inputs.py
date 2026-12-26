@@ -28,7 +28,8 @@ def sdk_accepted(version: str) -> bool:
 
 def source_identity(source: Path) -> str:
     paths = [path for path in source.iterdir() if path.is_file()]
-    for directory in ('native', 'third-party', '../../../input/steam-shim'):
+    # The stand-in library links MyInput. shortcut: not what MyInput itself uses; add it when it changes how pads map.
+    for directory in ('native', 'third-party', '../../../input/steam-shim', '../../../input/myinput'):
         paths.extend(path for path in (source / directory).rglob('*') if path.is_file())
     digest = hashlib.sha256()
     for path in sorted(paths):
