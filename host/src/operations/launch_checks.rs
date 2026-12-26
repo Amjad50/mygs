@@ -29,6 +29,10 @@ impl Cache {
     pub fn discard(&self, game: &str) {
         self.lock().remove(game);
     }
+    /// What games need to start changed: a store's program or Steam's core arrived.
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
 }
 
 pub fn reply(check: &LaunchCheck) -> Value {
@@ -52,6 +56,15 @@ mod tests {
     use super::*;
     use crate::host_library::route_check;
     use mygs_store_steam::policy::{Blocker, LaunchRequirement, Route};
+
+    #[test]
+    fn a_check_from_before_a_set_up_is_not_used_after_it() {
+        let cache = Cache::default();
+        cache.store("game", route_check(Ok(Route::Standalone), false));
+        assert!(cache.fresh("game").is_some());
+        cache.clear();
+        assert!(cache.fresh("game").is_none());
+    }
 
     #[test]
     fn the_reply_names_route_stages_and_blockers() {

@@ -59,6 +59,8 @@ async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Valu
                 super::blocking(move || added.setup_step(&store, job.as_deref(), reason)).await?;
             if reply["done"] == true {
                 super::stores::reload_library(shared, "stores-changed").await;
+                // Play follows at once and must not be told that the set-up is still missing.
+                shared.launch_checks.clear();
             }
             Ok(reply)
         }
@@ -88,6 +90,8 @@ async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Valu
                     super::stores::log_sync_failure("steam", &error);
                 }
                 super::stores::reload_library(shared, "stores-changed").await;
+                // Play follows at once and must not be told that the set-up is still missing.
+                shared.launch_checks.clear();
             }
             Ok(reply)
         }

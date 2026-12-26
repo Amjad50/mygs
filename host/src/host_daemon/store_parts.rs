@@ -38,22 +38,42 @@ pub(super) fn needs_part(kind: JobKind) -> bool {
     )
 }
 
+/// Who waits for a component.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asker {
+    /// The owner, just now.
+    Press,
+    /// A job the owner queued.
+    Job,
+    /// Nobody, so neither goes on beside a game.
+    Background,
+}
+
 /// Downloads the component `store` works with, or joins its download, until it is there.
 /// `Ok(false)`: `stopped`. Its own failure ends the wait.
 ///
-/// `background`: nobody waits for it, so neither goes on beside a game.
+/// Whoever paused the component decides when it goes on: only the owner's own press resumes it.
 async fn wait(
     added: &Arc<Added>,
     store: &str,
-    background: bool,
+    asker: Asker,
     stopped: impl Fn() -> bool,
 ) -> Result<bool> {
+    // Any id only follows what is queued.
+    let follow = || Some(String::new());
     let mut job: Option<String> = None;
-    if background {
+    if asker == Asker::Background {
         let (added, id) = (added.clone(), store.to_owned());
         super::blocking(move || added.queue_content(&id, Reason::GameFiles, false)).await?;
-        // Any id only follows what is queued.
-        job = Some(String::new());
+        job = follow();
+    } else if asker == Asker::Job {
+        let (added, id) = (added.clone(), store.to_owned());
+        let paused = super::blocking(move || {
+            let step = added.setup_step(&id, Some(""), Reason::GameFiles);
+            step.is_ok_and(|step| step["step"] == "paused")
+        })
+        .await;
+        job = paused.then(follow).flatten();
     }
     loop {
         if stopped() {
@@ -66,9 +86,8 @@ async fn wait(
         if step["done"] == true {
             return Ok(true);
         }
-        // Whoever paused it decides when it goes on: a game's job does not keep its place in the
-        // queue for that, and is started again like any stopped one.
-        if step["step"] == "paused" {
+        // A game's job goes on by itself once the component does; a press gets its answer now.
+        if step["step"] == "paused" && asker == Asker::Press {
             return Err(StoreError::new(
                 ErrorCategory::Conflict,
                 codes::CLIENT_REQUIRED,
@@ -95,7 +114,11 @@ pub(super) async fn plan_again(
         return Ok(false);
     };
     let until = Instant::now() + limit;
-    if wait(&Arc::new(added), store, false, || Instant::now() >= until).await? {
+    if wait(&Arc::new(added), store, Asker::Press, || {
+        Instant::now() >= until
+    })
+    .await?
+    {
         return Ok(true);
     }
     Err(still_downloading().into())
@@ -118,7 +141,11 @@ pub(crate) async fn before_launch(stores: Option<Arc<StoreRegistry>>, store: &st
         return Ok(());
     };
     let until = Instant::now() + PLAY_WAIT;
-    if wait(&Arc::new(added), store, false, || Instant::now() >= until).await? {
+    if wait(&Arc::new(added), store, Asker::Press, || {
+        Instant::now() >= until
+    })
+    .await?
+    {
         return Ok(());
     }
     Err(still_downloading().into())
@@ -167,15 +194,16 @@ impl Worker for AfterPart {
         let (inner, record) = (self.inner.clone(), record.clone());
         Box::pin(async move {
             progress.send_modify(|now| now.step = Some(steps::PREPARING.into()));
-            let background = crate::operations::transfers::automatic(&record);
-            let there = wait(&Arc::new(added), &record.store, background, || {
-                *stop.borrow()
-            })
-            .await
-            .map_err(|error| match error.downcast::<StoreError>() {
-                Ok(error) => JobError::from(error),
-                Err(error) => JobError::from(super::errors::internal(&format!("{error:#}"))),
-            })?;
+            let asker = match crate::operations::transfers::automatic(&record) {
+                true => Asker::Background,
+                false => Asker::Job,
+            };
+            let there = wait(&Arc::new(added), &record.store, asker, || *stop.borrow())
+                .await
+                .map_err(|error| match error.downcast::<StoreError>() {
+                    Ok(error) => JobError::from(error),
+                    Err(error) => JobError::from(super::errors::internal(&format!("{error:#}"))),
+                })?;
             if !there {
                 return Ok(Outcome::Stopped);
             }
@@ -228,6 +256,7 @@ pub(super) fn arrived(shared: &Arc<Shared>) -> ComponentArrived {
     let (weak, handle) = (Arc::downgrade(shared), tokio::runtime::Handle::current());
     Arc::new(move |store, name| {
         let shared = weak.upgrade().context("The host is stopping")?;
+        shared.launch_checks.clear();
         let first = Added::of(&shared)?.is_first(store, name);
         if !first {
             shared.stores.play_support.notify_one();
