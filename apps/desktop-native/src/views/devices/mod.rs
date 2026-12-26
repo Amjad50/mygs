@@ -145,12 +145,6 @@ fn card_key(device: &Device) -> String {
     format!("device:{}", device.key)
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
-}
-
 /// Every device as the page shows it.
 fn list(app: &App) -> Vec<Device> {
     devices::device_list(&devices::ListInput {

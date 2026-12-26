@@ -20,7 +20,12 @@ pub(crate) fn invitation_banner(app: &App) -> Option<Element<'_, Message>> {
             label: "MyGS".into(),
             cover: None,
             stacked: false,
-            when: devices::ago_ms(app.language, item.time, now_ms(), false),
+            when: devices::ago_ms(
+                app.language,
+                item.time,
+                crate::state::banners::wall_ms(),
+                false,
+            ),
             lit: [false; 3],
         },
         CardParts {
