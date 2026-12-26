@@ -57,6 +57,8 @@ pub enum Msg {
     Seated(Request, bool),
     RosterPoll,
     ToolPoll,
+    /// The store job this game key waits for.
+    AskAgain(String),
 
     Installer(maintenance::Edit),
     MaintenancePoll,
@@ -170,9 +172,10 @@ pub(crate) fn run(requests: Vec<Request>) -> Task<Message> {
 }
 
 /// Asked again, a second later: a host that answers at once is not asked without a pause.
-fn run_again(requests: Vec<Request>) -> Task<Message> {
-    Task::perform(tokio::time::sleep(Duration::from_secs(1)), |()| ())
-        .then(move |()| run(requests.clone()))
+fn ask_again(key: String) -> Task<Message> {
+    Task::perform(tokio::time::sleep(Duration::from_secs(1)), move |()| {
+        Message::Game(Msg::AskAgain(key.clone()))
+    })
 }
 
 fn run_panel(instance: u64, requests: Vec<(PanelThen, &'static str, Value)>) -> Task<Message> {
@@ -673,7 +676,13 @@ fn press(app: &mut App, key: &str) -> Task<Message> {
     match key {
         "game:back" => return Task::done(Message::Navigate(InputMode::Mouse, "back")),
         "game:play" if app.game.playable(&game) => return play(app, None),
-        "game:cancel" => return run(app.game.cancel()),
+        "game:cancel" => {
+            let key = current(app).map(Game::key).unwrap_or_default();
+            if app.game.cancel_asked(&key) {
+                return Task::none();
+            }
+            return run(app.game.cancel());
+        }
         "game:download" => return run(app.game.download(&game, &host)),
         inputs::KEY => return inputs::press(app, &game),
         "game:setup" => return run(app.game.set_up(&game)),

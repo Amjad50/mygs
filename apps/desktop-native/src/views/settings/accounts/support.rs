@@ -135,6 +135,7 @@ pub(super) fn arrived(app: &mut App, stores: Vec<Value>) -> Task<Message> {
     let ids = ids.filter(|v| content(known, &v["id"]).is_some_and(|was| was != "ready"));
     let ids = ids.filter_map(|v| v["id"].as_str());
     let reads = ids.map(|id| app.accounts.stores.read_account(id)).collect();
+    app.game.support_is(&stores);
     app.accounts.available = Some(stores);
     run(reads)
 }
@@ -250,7 +251,7 @@ pub(super) fn poll(app: &mut App) -> Task<Message> {
     let page = &mut app.accounts;
     let waiting = page.support.iter_mut().chain(&mut page.behind);
     let mut tasks: Vec<_> = waiting.map(Support::request).collect();
-    if listed(app) {
+    if listed(app) || app.game.waits_for_support() {
         tasks.push(available());
     }
     Task::batch(tasks)
@@ -265,7 +266,7 @@ fn listed(app: &App) -> bool {
 pub(super) fn polling(app: &App) -> bool {
     let page = &app.accounts;
     let runs = |s: &Support| matches!(s.state, State::Runs(_));
-    page.support.iter().chain(&page.behind).any(runs) || listed(app)
+    page.support.iter().chain(&page.behind).any(runs) || listed(app) || app.game.waits_for_support()
 }
 
 pub(super) fn reply(app: &mut App, serial: u64, result: Result<Value, Value>) -> Task<Message> {
@@ -384,6 +385,8 @@ pub(crate) fn load(app: &App, view: View) -> Option<Load> {
             let until = reply["retry_at"].as_f64().map(|at| at - now_secs());
             let words = match (step, until.filter(|left| *left > 0.)) {
                 ("unpacking", _) => tr("Verifying").into(),
+                // By the person, in Downloads: it goes on from there.
+                ("paused", _) => tr("Paused").into(),
                 ("retrying", Some(left)) => {
                     let time = wait(left);
                     format!(
@@ -404,7 +407,7 @@ pub(crate) fn load(app: &App, view: View) -> Option<Load> {
                 },
                 // While it waits the track is empty.
                 value: reply["progress"].as_f64().filter(|_| step == "downloading"),
-                idle: matches!(step, "waiting" | "retrying"),
+                idle: matches!(step, "waiting" | "retrying" | "paused"),
                 failed: false,
             })
         }
@@ -605,6 +608,12 @@ mod loading {
         ];
         assert!(time.contains(&words.words.as_str()), "{words:?}");
         assert!(words.idle && words.value.is_none() && words.detail == "18 MB of 60.3 MB");
+
+        // Paused in Downloads: it is followed, and goes on from there.
+        told(&mut app, runs("paused", json!(0.3)));
+        let words = line(&app);
+        assert!(words.idle && words.value.is_none() && words.words == "Paused");
+        assert!(polling(&app) && signin(&app).held.is_some());
 
         let full = json!({"code": "storage-full", "message": "Full",
             "choice": {"choice": "free_space", "bytes_needed": 232_450_943}});

@@ -1517,4 +1517,9 @@ fn a_pressed_download_shows_that_it_is_on_its_way_and_keeps_its_place() {
     assert_eq!(app.focus.focused.as_deref(), Some("game:download"));
     let game = app.library.games[0].clone();
     assert!(crate::views::library::download::job_for(&app, &game).is_some());
+    let _ = app.update(Message::Navigate(InputMode::Controller, "right"));
+    assert_eq!(app.focus.focused.as_deref(), Some("game:cancel"));
+    let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
+    assert!(!says(&app));
+    assert_eq!(app.focus.focused.as_deref(), Some("game:download"));
 }
