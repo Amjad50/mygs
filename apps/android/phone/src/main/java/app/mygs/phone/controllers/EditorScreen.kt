@@ -112,7 +112,7 @@ class TestOut(private val onTick:()->Unit):VirtualOut {
  var changes by mutableIntStateOf(0);private set
  override fun pad(p:VirtualPad){pad=p;changes++}
  override fun key(evdev:Int,down:Boolean){if(evdev in 1..255)keys[evdev]=down}
- override fun mouse(dx:Int,dy:Int){mouse[0]+=dx;mouse[1]+=dy}
+ override fun mouse(dx:Int,dy:Int){mouse[0]+=dx;mouse[1]+=dy;changes++}
  override fun scroll(dx:Int,dy:Int){scroll[0]+=dx;scroll[1]+=dy}
  override fun clicks(bits:Int){clickBits=bits}
  override fun tick()=onTick()

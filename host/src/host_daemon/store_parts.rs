@@ -56,6 +56,7 @@ enum Asker {
 async fn wait(
     added: &Arc<Added>,
     store: &str,
+    reason: Reason,
     asker: Asker,
     stopped: impl Fn() -> bool,
 ) -> Result<bool> {
@@ -64,12 +65,12 @@ async fn wait(
     let mut job: Option<String> = None;
     if asker == Asker::Background {
         let (added, id) = (added.clone(), store.to_owned());
-        super::blocking(move || added.queue_content(&id, Reason::GameFiles, false)).await?;
+        super::blocking(move || added.queue_content(&id, reason, false)).await?;
         job = follow();
     } else if asker == Asker::Job {
         let (added, id) = (added.clone(), store.to_owned());
         let paused = super::blocking(move || {
-            let step = added.setup_step(&id, Some(""), Reason::GameFiles);
+            let step = added.setup_step(&id, Some(""), reason);
             step.is_ok_and(|step| step["step"] == "paused")
         })
         .await;
@@ -81,8 +82,7 @@ async fn wait(
         }
         let (added, id, current) = (added.clone(), store.to_owned(), job.clone());
         let step =
-            super::blocking(move || added.setup_step(&id, current.as_deref(), Reason::GameFiles))
-                .await?;
+            super::blocking(move || added.setup_step(&id, current.as_deref(), reason)).await?;
         if step["done"] == true {
             return Ok(true);
         }
@@ -114,9 +114,13 @@ pub(super) async fn plan_again(
         return Ok(false);
     };
     let until = Instant::now() + limit;
-    if wait(&Arc::new(added), store, Asker::Press, || {
-        Instant::now() >= until
-    })
+    if wait(
+        &Arc::new(added),
+        store,
+        Reason::GameFiles,
+        Asker::Press,
+        || Instant::now() >= until,
+    )
     .await?
     {
         return Ok(true);
@@ -125,23 +129,31 @@ pub(super) async fn plan_again(
 }
 
 /// How long a launch waits for the store's program. The app fetches it as a set-up step before
-/// it starts a game; this is for a start from another device.
-const PLAY_WAIT: Duration = Duration::from_secs(60);
+/// it starts a game; this is for a start from another device, which gives up after its own limit
+/// and would then never hear why.
+const PLAY_WAIT: Duration = Duration::from_secs(12);
+const _: () = assert!(PLAY_WAIT.as_secs() + 5 < mss_transport::feature::FEATURE_TIMEOUT.as_secs());
 
-/// Before a launch that runs the store's own program: downloads it when it is not there, with
-/// or without an account.
-pub(crate) async fn before_launch(stores: Option<Arc<StoreRegistry>>, store: &str) -> Result<()> {
-    let Some(added) = stores
-        .filter(|stores| stores.part_missing(store))
-        .and_then(|stores| {
-            let jobs = stores.jobs()?;
-            Added::in_registry(stores, jobs)
-        })
-    else {
+/// Before a launch that runs the store's own program: downloads what `reason` needs when it is
+/// not there, with or without an account.
+pub(crate) async fn before_launch(
+    stores: Option<Arc<StoreRegistry>>,
+    store: &str,
+    reason: Reason,
+) -> Result<()> {
+    let added = stores.and_then(|stores| {
+        let jobs = stores.jobs()?;
+        Added::in_registry(stores, jobs)
+    });
+    let missing = |added: &Added| match reason {
+        Reason::GameSetup | Reason::Update => added.any_missing(store),
+        Reason::GameFiles | Reason::SignIn => added.stores.part_missing(store),
+    };
+    let Some(added) = added.filter(missing) else {
         return Ok(());
     };
     let until = Instant::now() + PLAY_WAIT;
-    if wait(&Arc::new(added), store, Asker::Press, || {
+    if wait(&Arc::new(added), store, reason, Asker::Press, || {
         Instant::now() >= until
     })
     .await?
@@ -198,12 +210,18 @@ impl Worker for AfterPart {
                 true => Asker::Background,
                 false => Asker::Job,
             };
-            let there = wait(&Arc::new(added), &record.store, asker, || *stop.borrow())
-                .await
-                .map_err(|error| match error.downcast::<StoreError>() {
-                    Ok(error) => JobError::from(error),
-                    Err(error) => JobError::from(super::errors::internal(&format!("{error:#}"))),
-                })?;
+            let there = wait(
+                &Arc::new(added),
+                &record.store,
+                Reason::GameFiles,
+                asker,
+                || *stop.borrow(),
+            )
+            .await
+            .map_err(|error| match error.downcast::<StoreError>() {
+                Ok(error) => JobError::from(error),
+                Err(error) => JobError::from(super::errors::internal(&format!("{error:#}"))),
+            })?;
             if !there {
                 return Ok(Outcome::Stopped);
             }

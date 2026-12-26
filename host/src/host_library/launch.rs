@@ -8,6 +8,7 @@ use super::page_standard::effective;
 mod standard_launch;
 use super::{Entry, HostLibrary, InProcessLibrary};
 use crate::host_daemon::settings_control::Roots as SettingsRoots;
+use crate::host_daemon::store_content::Reason;
 use crate::resolver::{LaunchRequest, ResolveError, ResolvedLaunch, SessionKind, SessionPlan};
 use anyhow::{Context, Result, bail, ensure};
 use mss_session::{Game, ProcessVisibility};
@@ -926,6 +927,19 @@ impl HostLibrary {
     }
 }
 
+/// Waits a moment for the store's own program, or says that it is still downloading.
+async fn fetch_support(
+    library: Option<&InProcessLibrary>,
+    store: &str,
+    reason: Reason,
+) -> Result<()> {
+    let stores = match library {
+        Some(library) => library.0.lock().await.store_registry.clone(),
+        None => None,
+    };
+    crate::host_daemon::store_parts::before_launch(stores, store, reason).await
+}
+
 /// Snake-case code of a Steam route blocker.
 fn blocker_code(blocker: mygs_store_steam::policy::Blocker) -> &'static str {
     use mygs_store_steam::policy::Blocker;
@@ -1376,6 +1390,12 @@ impl LaunchTarget {
                 }
                 // The only route decision for this launch; preparation reads it frozen.
                 let mut route = mygs_store_steam::policy::route(&facts)?;
+                // Before the Steam app is closed: a start that has to wait for its download is refused.
+                if route.backend() == mygs_store_steam::policy::Backend::Standalone
+                    && !mygs_store_steam::standalone::package::core_installed()
+                {
+                    fetch_support(library, crate::resolver::STEAM_STORE, Reason::GameSetup).await?;
+                }
                 // Close the idle Steam app first. When it does not close in time this
                 // launch is treated as beside a busy one: a MyGS copy asks to close Steam.
                 if route == mygs_store_steam::policy::Route::StandaloneClosingSteam
@@ -1508,12 +1528,7 @@ impl LaunchTarget {
                 // Legendary only supplies JSON. MyGS starts the runner itself so its
                 // guardian owns the game process and cleans up the complete session. The
                 // host's own service resolves it, so no second service touches its jobs.
-                let stores = match library {
-                    Some(library) => library.0.lock().await.store_registry.clone(),
-                    None => None,
-                };
-                crate::host_daemon::store_parts::before_launch(stores, crate::resolver::EPIC_STORE)
-                    .await?;
+                fetch_support(library, crate::resolver::EPIC_STORE, Reason::GameFiles).await?;
                 let service = crate::host_daemon::stores::epic_service(&root)?;
                 let recipe = service
                     .launch_recipe_for(

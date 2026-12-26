@@ -175,8 +175,9 @@ can have several: the first in the list is what its sign-in needs, the others ar
   same step can be sent again once it is there. The Steam notice is shown from the host's copy until the helper is there,
   and the yes goes to the helper, which alone writes `consent.json`, before the first attempt. A job that brings or checks
   game files waits for the first component before its worker starts, also after a restart, and a plan that needs it waits
-  up to 20 s, 8 s for a paired device, whose own limit is 20 s. An installed Epic game needs Legendary to start: Play
-  has a set-up step for it, and a start from another device waits up to a minute (`host_daemon/store_parts.rs`).
+  up to 20 s, 8 s for a paired device, whose own limit is 20 s. An installed Epic game needs Legendary to start, and a
+  Steam game that starts without the Steam app needs the core: Play has a set-up step for it, and a start from another
+  device waits up to 12 s and is then refused with `store-support-required` (`host_daemon/store_parts.rs`).
 - **When:** a store without an account downloads nothing by itself. The press on a store starts its sign-in and this
   download together, at
   once, also while a game runs; tools that MyGS fetches by itself, such as Proton, wait until it is there. Signing in

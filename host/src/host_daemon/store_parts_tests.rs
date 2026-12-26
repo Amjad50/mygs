@@ -171,16 +171,27 @@ async fn a_plan_waits_only_for_a_missing_component() {
 async fn a_launch_fetches_the_stores_program_first() {
     let dir = tempfile::tempdir().unwrap();
     let added = added(dir.path());
-    before_launch(None, "gog").await.unwrap();
-    before_launch(Some(added.stores.clone()), "gog")
+    before_launch(None, "gog", Reason::GameFiles).await.unwrap();
+    before_launch(Some(added.stores.clone()), "gog", Reason::GameFiles)
         .await
         .unwrap();
     assert!(parts(&added).is_empty(), "no jobs to fetch it with");
     added.stores.set_jobs(&added.jobs);
-    let (started, ()) = tokio::join!(before_launch(Some(added.stores.clone()), "gog"), async {
-        until("it is fetched", || parts(&added).len() == 1).await;
-        assert_eq!(parts(&added)[0].payload["signIn"], true);
-        arrive(&added, "gogdl");
+    let (started, ()) = tokio::join!(
+        before_launch(Some(added.stores.clone()), "gog", Reason::GameFiles),
+        async {
+            until("it is fetched", || parts(&added).len() == 1).await;
+            assert_eq!(parts(&added)[0].payload["signIn"], true);
+            arrive(&added, "gogdl");
+        }
+    );
+    started.unwrap();
+
+    // A store that plays with its second component waits for that one too.
+    let play = || before_launch(Some(added.stores.clone()), "gog", Reason::GameSetup);
+    let (started, ()) = tokio::join!(play(), async {
+        until("the second is fetched", || parts(&added).len() == 2).await;
+        arrive(&added, "core");
     });
     started.unwrap();
 }
@@ -232,7 +243,7 @@ fn the_set_up_starts_by_itself_unless_cancelled_and_rests_after_each_failure() {
 async fn an_automatic_job_leaves_its_component_in_the_background() {
     let dir = tempfile::tempdir().unwrap();
     let added = added(dir.path());
-    let there = wait(&added, "gog", Asker::Background, || {
+    let there = wait(&added, "gog", Reason::GameFiles, Asker::Background, || {
         !parts(&added).is_empty()
     });
     assert!(!there.await.unwrap());
@@ -369,22 +380,28 @@ async fn one_job_of_a_game_goes_on_after_an_update() {
 async fn a_paused_component_ends_a_press_and_holds_the_queued_games() {
     let dir = tempfile::tempdir().unwrap();
     let added = added(dir.path());
-    let (waited, ()) = tokio::join!(wait(&added, "gog", Asker::Press, || false), async {
-        until("it is asked for", || parts(&added).len() == 1).await;
-        added.jobs.pause(&parts(&added)[0].id).await.unwrap();
-    });
+    let (waited, ()) = tokio::join!(
+        wait(&added, "gog", Reason::GameFiles, Asker::Press, || false),
+        async {
+            until("it is asked for", || parts(&added).len() == 1).await;
+            added.jobs.pause(&parts(&added)[0].id).await.unwrap();
+        }
+    );
     let error = waited.unwrap_err();
     let code = &error.downcast_ref::<StoreError>().unwrap().code;
     assert_eq!(code, codes::CLIENT_REQUIRED);
 
     // The next game in the queue neither resumes it nor fails, and goes on with it.
     let paused = || parts(&added)[0].phase == JobPhase::PausedByUser;
-    let (waited, ()) = tokio::join!(wait(&added, "gog", Asker::Job, || false), async {
-        tokio::time::sleep(LOOK * 3).await;
-        assert!(paused());
-        added.jobs.resume(&parts(&added)[0].id).unwrap();
-        arrive(&added, "gogdl");
-        arrive(&added, "core");
-    });
+    let (waited, ()) = tokio::join!(
+        wait(&added, "gog", Reason::GameFiles, Asker::Job, || false),
+        async {
+            tokio::time::sleep(LOOK * 3).await;
+            assert!(paused());
+            added.jobs.resume(&parts(&added)[0].id).unwrap();
+            arrive(&added, "gogdl");
+            arrive(&added, "core");
+        }
+    );
     assert!(waited.unwrap());
 }
