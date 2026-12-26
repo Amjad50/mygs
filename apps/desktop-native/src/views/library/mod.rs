@@ -865,7 +865,6 @@ fn slide(app: &mut App, key: &str, place: bool) -> Task<Message> {
     }
     app.glide = (x != offset.x || y != offset.y)
         .then(|| crate::ui::scroll::Scroll::library(AbsoluteOffset { x, y }, offset));
-    app.scroll_told = app.glide.is_some();
     Task::none()
 }
 

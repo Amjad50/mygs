@@ -48,7 +48,8 @@ pub(super) fn place<'a>(
 
 impl<M> Widget<M, iced::Theme, iced::Renderer> for Place {
     fn size(&self) -> Size<Length> {
-        Size::new(self.size.width.into(), self.size.height.into())
+        // A list leaves out a box that says it has no width.
+        Size::new(Length::Shrink, Length::Shrink)
     }
     fn layout(
         &mut self,
