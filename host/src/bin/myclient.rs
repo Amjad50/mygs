@@ -1585,7 +1585,7 @@ impl SelectedInput {
     }
 }
 /// Decoder/file writes have independent bounded workers, so a stalled renderer never
-/// blocks the 100Hz input lease-renewal loop or allocates an unbounded backlog.
+/// allocates an unbounded backlog. A burst waits for the worker, a second at most.
 struct StreamWriter {
     tx: Option<mpsc::Sender<(DecodedBuffer, tokio::sync::OwnedSemaphorePermit)>>,
     budget: std::sync::Arc<tokio::sync::Semaphore>,
@@ -1629,18 +1629,17 @@ impl StreamWriter {
             task,
         }
     }
-    fn enqueue(&self, data: DecodedBuffer) -> Result<()> {
+    async fn enqueue(&self, data: DecodedBuffer) -> Result<()> {
         let size: u32 = data.payload.len().try_into()?;
-        let reservation = self
-            .budget
-            .clone()
-            .try_acquire_many_owned(size)
-            .context("output byte queue exceeds8MiB")?;
-        self.tx
-            .as_ref()
-            .context("writer closed")?
-            .try_send((data, reservation))
-            .map_err(|error| anyhow::anyhow!("playback queue stalled/closed:{error}"))
+        let tx = self.tx.as_ref().context("writer closed")?;
+        tokio::time::timeout(Duration::from_secs(1), async {
+            let reservation = self.budget.clone().acquire_many_owned(size).await?;
+            tx.send((data, reservation))
+                .await
+                .map_err(|_| anyhow::anyhow!("playback queue closed"))
+        })
+        .await
+        .context("playback queue stalled")?
     }
     async fn close(mut self) -> Result<u64> {
         self.tx.take();
@@ -1760,7 +1759,7 @@ impl PlaybackOutput {
         }
         Ok(output)
     }
-    fn deliver(&mut self, packets: [Vec<DecodedBuffer>; 2]) -> Result<()> {
+    async fn deliver(&mut self, packets: [Vec<DecodedBuffer>; 2]) -> Result<()> {
         for (index, buffers) in packets.into_iter().enumerate() {
             for buffer in buffers {
                 ensure!(
@@ -1769,7 +1768,7 @@ impl PlaybackOutput {
                 );
                 let length = buffer.payload.len() as u64;
                 if let Some(writers) = &self.writers {
-                    writers[index].enqueue(buffer)?;
+                    writers[index].enqueue(buffer).await?;
                 }
                 self.counts[index] += length;
             }
@@ -3082,7 +3081,7 @@ async fn play(
             }
             if !live {
                 rx.expire(now);
-                output.deliver(media.drain_timed(now)?)?;
+                output.deliver(media.drain_timed(now)?).await?;
             }
             let was_focused=focused;
             let mut saw_focus_loss=false;
@@ -3288,7 +3287,7 @@ async fn play(
             let (now, frame)=data?;
             if let Some(frame)=frame {
                 if let Some(feedback)=datagrams.accept(&mut media,frame,now)? { apply_feedback(feedback,focused || background_pads,&mut pads,&mut physical)?; }
-                output.deliver(media.drain_timed(now)?)?;
+                output.deliver(media.drain_timed(now)?).await?;
             }
         },
     }
@@ -3427,16 +3426,18 @@ mod timing_record_tests {
             latency: mss_player::LatencyProfile::Low,
         };
         let mut output = PlaybackOutput::start(&format, Some(&directory), None).await?;
-        output.deliver([
-            vec![DecodedBuffer {
-                pts_ns: Some(1_025_000_000),
-                payload: vec![0, 0, 0, 1, 0x67],
-            }],
-            vec![DecodedBuffer {
-                pts_ns: Some(1_000_000_000),
-                payload: vec![0; 960],
-            }],
-        ])?;
+        output
+            .deliver([
+                vec![DecodedBuffer {
+                    pts_ns: Some(1_025_000_000),
+                    payload: vec![0, 0, 0, 1, 0x67],
+                }],
+                vec![DecodedBuffer {
+                    pts_ns: Some(1_000_000_000),
+                    payload: vec![0; 960],
+                }],
+            ])
+            .await?;
         assert_eq!(output.close(0).await?, [5, 960]);
         let read = |name: &str| -> Result<serde_json::Value> {
             Ok(serde_json::from_str(&std::fs::read_to_string(
@@ -3746,7 +3747,8 @@ echo "$line $*" >> "$MYGS_HEADLESS_DECODER_MARKER"
                 pts_ns: None,
                 payload: line.into(),
             }]
-        }))?;
+        }))
+        .await?;
         // Closing stops the processes, so wait for both notes of both first.
         let deadline = Instant::now() + Duration::from_secs(5);
         while calls().lines().count() < 4 && Instant::now() < deadline {
@@ -3766,6 +3768,40 @@ echo "$line $*" >> "$MYGS_HEADLESS_DECODER_MARKER"
                 if audio.starts_with("audio ") && audio.contains("s16le")
                     && video.starts_with("video ") && video.contains("low_delay")),
             "ffplay got {calls:?}"
+        );
+        Ok(())
+    }
+    /// One picture comes in more pieces, and faster, than a file always takes them.
+    #[tokio::test]
+    async fn a_burst_waits_for_the_writer_and_a_stalled_writer_ends_it() -> Result<()> {
+        let packet = |n: usize| DecodedBuffer {
+            pts_ns: None,
+            payload: vec![n as u8; 960],
+        };
+        let (output, mut file) = tokio::io::duplex(960);
+        let writer = StreamWriter::start(Box::new(output), None);
+        let read = tokio::spawn(async move {
+            let mut written = Vec::new();
+            tokio::io::AsyncReadExt::read_to_end(&mut file, &mut written).await?;
+            Ok::<_, std::io::Error>(written)
+        });
+        for n in 0..200 {
+            writer.enqueue(packet(n)).await?;
+        }
+        assert_eq!(writer.close().await?, 200 * 960);
+        assert_eq!(
+            read.await??,
+            (0..200).flat_map(|n| packet(n).payload).collect::<Vec<_>>()
+        );
+        let (output, _never_read) = tokio::io::duplex(960);
+        let writer = StreamWriter::start(Box::new(output), None);
+        let mut accepted = 0;
+        while writer.enqueue(packet(0)).await.is_ok() {
+            accepted += 1;
+        }
+        assert!(
+            accepted < 100,
+            "{accepted} packets held for a writer that never writes"
         );
         Ok(())
     }
