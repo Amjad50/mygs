@@ -397,12 +397,7 @@ pub(super) fn view<'a>(app: &'a App, d: &Device, p: Palette) -> Vec<Element<'a, 
         parts.push(group(title, rows, p))
     }
     let action = |k: &str, label: String, icon, enabled: bool| {
-        let press = enabled.then(|| press(k));
-        let look = Look::Secondary;
-        hot(
-            ui::button::action(label, icon, look, lit(app, k), p, press),
-            k,
-        )
+        action_button(app, k, label, icon, Look::Secondary, enabled, p)
     };
     // What went wrong shows in the button's own place, with the button to try again.
     let test = s.supported.then(|| {

@@ -675,6 +675,21 @@ fn press(key: &str) -> Message {
     Message::Devices(Msg::Press(key.to_owned()))
 }
 
+/// A button of the page as wide as its words. Off, it takes no press.
+fn action_button<'a>(
+    app: &App,
+    key: &str,
+    label: impl Into<String>,
+    icon: Option<&str>,
+    look: Look,
+    enabled: bool,
+    p: Palette,
+) -> Element<'a, Message> {
+    let press = enabled.then(|| press(key));
+    let button = ui::button::action(label.into(), icon, look, lit(app, key), p, press);
+    hot(button, key)
+}
+
 fn line<'a>(words: String, ink: iced::Color) -> Element<'a, Message> {
     text(words).size(tokens::TYPE_14).color(ink).into()
 }
