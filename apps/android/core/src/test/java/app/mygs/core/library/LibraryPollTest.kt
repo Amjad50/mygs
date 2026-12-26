@@ -128,25 +128,42 @@ class LibraryPollTest {
   }finally{model.close()}
  }
 
- @Test fun leaving_the_app_while_the_host_holds_a_download_is_no_failure(){
+ /** One Download whose first request is cut off as the app leaves; [answers] are those after the return, null for none. What the page is told, and how many requests it took. */
+ private fun cutOff(job:String,vararg answers:Int?):Pair<Boolean?,Int> {
   val a=host(1);val told=java.util.concurrent.LinkedBlockingQueue<Boolean>();val asks=AtomicInteger()
-  val holding=CountDownLatch(1);val cut=CountDownLatch(1);val taken=AtomicInteger()
+  val holding=CountDownLatch(1);val cut=CountDownLatch(1)
   val (model,_)=model(a){_,request->when(JSONObject(request).getString("path")){
-   // The first request is cut off with the connection; its host took it all the same, so the next one is refused.
-   "/mygs/v1/jobs/install"->if(asks.incrementAndGet()==1){holding.countDown();cut.await(5,TimeUnit.SECONDS);null} else reply(request,409,"""{"error":"install-refused"}""")
-   "/mygs/v1/jobs"->reply(request,200,if(taken.get()==1)"""{"jobs":[{"id":"j1","kind":"download","store":"steam","game_id":"1145360","phase":{"state":"running"},"category":"downloads"}]}""" else """{"jobs":[]}""")
+   "/mygs/v1/jobs/install"->{
+    val n=asks.incrementAndGet()
+    if(n==1){holding.countDown();cut.await(5,TimeUnit.SECONDS);null} else answers.getOrNull(n-2)?.let{reply(request,it,"""{"error":"install-refused"}""")}
+   }
+   "/mygs/v1/jobs"->reply(request,200,"""{"jobs":[$job]}""")
    "/mygs/v1/library"->reply(request,200,"""{"games":[]}""")
    else->null
   }}
-  val game=Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360",store="steam")
   try{
-   model.resume();model.install(game){told.add(it)}
-   assertTrue(holding.await(5,TimeUnit.SECONDS));model.pause();taken.set(1);cut.countDown()
+   model.resume();assertTrue(waitFor(5000){model.online(a.id)})
+   model.install(Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360",store="steam")){told.add(it)}
+   assertTrue(holding.await(5,TimeUnit.SECONDS));model.pause();cut.countDown()
    Thread.sleep(1300);assertNull("away: nothing is said",told.poll());assertEquals(1,asks.get())
-   model.resume();assertEquals("it did start",true,told.poll(5,TimeUnit.SECONDS));assertEquals(2,asks.get())
-   // A host that does not answer at all is still a failure.
-   asks.set(0);model.install(game){told.add(it)};assertEquals(false,told.poll(8,TimeUnit.SECONDS))
+   model.resume()
+   return told.poll(5,TimeUnit.SECONDS) to asks.get()
   }finally{model.close()}
+ }
+ @Test fun leaving_the_app_while_the_host_holds_a_download_is_no_failure(){
+  fun job(state:String,kind:String="download")="""{"id":"j1","kind":"$kind","store":"steam","game_id":"1145360","phase":{"state":"$state"},"category":"downloads"}"""
+  assertEquals("asked again",true to 2,cutOff("",200))
+  assertEquals("the network is not back at once",true to 3,cutOff("",null,200))
+  // The host took the first request all the same, and refuses a second one.
+  assertEquals("it runs",true to 2,cutOff(job("running"),409))
+  assertEquals("it was done meanwhile",true to 2,cutOff(job("completed"),409))
+  assertEquals("refused",false to 2,cutOff(job("failed"),409))
+  assertEquals("only an uninstall is done",false to 2,cutOff(job("completed","uninstall"),409))
+ }
+ @Test fun a_download_a_host_never_answers_is_a_failure(){
+  val a=host(1);val told=java.util.concurrent.LinkedBlockingQueue<Boolean>()
+  val (model,_)=model(a){_,_->null}
+  try{model.resume();model.install(Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360")){told.add(it)};assertEquals(false,told.poll(8,TimeUnit.SECONDS))}finally{model.close()}
  }
 
  @Test fun polling_can_start_while_its_first_answer_waits_to_be_shown(){

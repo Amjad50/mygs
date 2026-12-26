@@ -450,15 +450,17 @@ class LibraryModel(
   if(launcher!=null)body.put("launcher",launcher)
   if(installs.put(game.copyKey,Install(body,launcher,asked,done))==null)waiting{askInstall(game,SUPPORT_ASKS,cut=false)}
  }
- /** [cut]: an earlier request lost its connection, and its host may have taken it all the same. */
+ /** [cut]: the app was away since the first request, which may have lost its connection though its host took it. */
  private fun askInstall(game:Game,left:Int,cut:Boolean){
   val body=installs[game.copyKey]?.body?:return
-  val started=epoch.get();val address=host(game.hostId)?.address
+  fun address()=paired().firstOrNull{it.id==game.hostId}?.address
+  val started=epoch.get();val asked=address()
   val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",body)
   val conflict=reply?.takeIf{it.status==409}?.json()
-  val lost=reply==null&&(epoch.get()!=started||host(game.hostId)?.address!=address)
-  if(left>0&&(lost||conflict?.optString("error")=="store-support-required"))return later{askInstall(game,left-1,cut||lost)}
-  val taken=reply?.status==200||cut&&askJobs(game.hostId)?.let(::jobsOf)?.let{jobFor(game,it)}?.isFinished()==false
+  // Just back, the network may still be on its way: until a poll finds the host offline.
+  val lost=reply==null&&(epoch.get()!=started||address()!=asked||cut&&online(game.hostId))
+  if(left>0&&(lost||conflict?.optString("error")=="store-support-required"))return later{away->askInstall(game,left-1,cut||lost||away)}
+  val taken=reply?.status==200||cut&&askJobs(game.hostId)?.let(::jobsOf).orEmpty().filter{jobMatches(it,game)}.maxByOrNull{it.updated}?.let{!it.isFinished()||it.state=="completed"&&it.kind!="uninstall"}==true
   val to=installs.remove(game.copyKey)?:return
   installRefusal=reply?.takeIf{it.status==403}?.json()?.optString("error")
   val question=conflict?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
@@ -467,13 +469,14 @@ class LibraryModel(
   // The new job shows on the page and its cover now, not at the next poll.
   if(taken)poll(game.hostId)
  }
- /** On a thread of its own: a host holds these requests for seconds, and [work] stays free for short ones. */
- private fun waiting(block:()->Unit){runCatching{polls.execute{runCatching(block)}}}
+ /** A host holds these requests for seconds: they have their own threads, and leave most of the few it takes at once to short ones. */
+ private val asking=Executors.newFixedThreadPool(2)
+ private fun waiting(block:()->Unit){runCatching{asking.execute{runCatching(block)}}}
  /** What [later] found the app away or a stream playing for: [resume] runs it. */
  private val held=ArrayDeque<()->Unit>()
- /** Runs [block] in a second, or once the library is read again. */
- private fun later(block:()->Unit){
-  runCatching{timer.schedule({if(synchronized(held){running.also{if(!it)held.addLast(block)}})waiting(block)},1,java.util.concurrent.TimeUnit.SECONDS)}
+ /** Runs [block] in a second, or once the library is read again: then with true. */
+ private fun later(block:(Boolean)->Unit){
+  runCatching{timer.schedule({if(synchronized(held){running.also{if(!it)held.addLast{block(true)}}})waiting{block(false)}},1,java.util.concurrent.TimeUnit.SECONDS)}
  }
  private fun releaseHeld()=synchronized(held){held.toList().also{held.clear()}}.forEach(::waiting)
 
@@ -742,7 +745,7 @@ class LibraryModel(
    submit{poll(id,started)}
   }
  }
- fun close(){titleMerge?.cancel();pause();timer.shutdownNow();work.shutdownNow();polls.shutdownNow()}
+ fun close(){titleMerge?.cancel();pause();timer.shutdownNow();work.shutdownNow();polls.shutdownNow();asking.shutdownNow()}
 
  companion object {
   const val NOW_PLAYING="/mygs/v1/now-playing"
