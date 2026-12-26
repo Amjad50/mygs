@@ -38,5 +38,5 @@ for abi in "${requested[@]}"; do
   esac
   cargo build --manifest-path "$repo_dir/Cargo.toml" -p mygs-android --target "$target" --release
   mkdir -p "$output_dir/$abi"
-  cp "$repo_dir/target/$target/release/libmygs_android.so" "$output_dir/$abi/"
+  cp "${CARGO_TARGET_DIR:-$repo_dir/target}/$target/release/libmygs_android.so" "$output_dir/$abi/"
 done
