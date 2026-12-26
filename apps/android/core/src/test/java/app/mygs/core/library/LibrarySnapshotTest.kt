@@ -190,6 +190,34 @@ class LibrarySnapshotTest {
   }finally{model.close()}
  }
 
+ @Test fun a_hosts_own_answer_and_a_removed_host_win_over_what_was_kept()=kotlinx.coroutines.runBlocking<Unit>{
+  val answers=host(1);val gone=host(2);val away=host(3)
+  val file=file();LibrarySnapshot(file).run{put(answers.id,body("Old"),"e1");put(gone.id,body("Gone"),"e2");put(away.id,body("Kept"),"e3")}
+  val hosts=java.util.concurrent.CopyOnWriteArrayList(listOf(answers,gone,away));val hold=java.util.concurrent.CountDownLatch(1)
+  val main=java.util.concurrent.Executors.newSingleThreadExecutor()
+  lateinit var model:LibraryModel;var status=false
+  model=LibraryModel({
+   val now=hosts.toList()
+   if(status){
+    // While the files are read: one host leaves the group, one answers that it has no games, one does not answer yet.
+    status=false;hosts.remove(gone);model.reload();model.resume()
+    val end=System.currentTimeMillis()+5000
+    while(System.currentTimeMillis()<end&&model.views.none{it.host.id==answers.id&&it.libraryKnown})Thread.sleep(10)
+   }
+   now
+  },{it()},{main.execute(it)},LibrarySnapshot(file),call={h,request->
+   if(h.id==away.id){hold.await(5,java.util.concurrent.TimeUnit.SECONDS);null}
+   else if(JSONObject(request).getString("path")=="/mygs/v1/library")reply(request,200,"""{"games":[]}""") else null
+  },deferKept=true,deferHosts=true)
+  try{
+   status=true;model.restoreKept()
+   assertEquals(listOf(answers.id,away.id),model.views.map{it.host.id})
+   assertEquals("its own empty answer stays",emptyList<Game>(),model.views.first().games);assertTrue(model.views.first().libraryKnown)
+   assertEquals(listOf("Kept"),model.titles.map{it.name})
+   assertEquals("nothing empty was written over it",body("Kept"),LibrarySnapshot(file).read().getValue(away.id).body)
+  }finally{hold.countDown();model.close();main.shutdown()}
+ }
+
  @Test fun only_the_latest_queued_merge_publishes_titles()=kotlinx.coroutines.runBlocking<Unit>{
   val a=host(1)
   val hosts=mutableListOf(a)
