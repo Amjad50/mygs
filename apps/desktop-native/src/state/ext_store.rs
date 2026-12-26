@@ -5,6 +5,7 @@
 use super::markdown;
 use super::recomp_changes::Changes;
 use super::store_catalog::{Catalog, Choice};
+pub use super::text;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -482,10 +483,6 @@ impl Store {
         }
         self.list().map_or(Next::Nothing, Next::Send)
     }
-}
-
-pub fn text(v: &Value) -> String {
-    v.as_str().unwrap_or_default().to_owned()
 }
 
 #[cfg(test)]

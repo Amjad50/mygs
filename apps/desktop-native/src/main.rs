@@ -34,7 +34,6 @@ mod overlay;
 mod palette;
 mod shell;
 mod sign_in_helper;
-#[allow(dead_code)]
 mod state;
 #[cfg(test)]
 mod test_support;

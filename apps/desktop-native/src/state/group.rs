@@ -2,6 +2,7 @@
 //! `group.nearby` read into values, the owner's group operations as bridge calls, the local
 //! countdowns, and every refusal worded from its contract code. No iced types.
 use crate::i18n::{Language, t, t_with};
+use crate::state::text;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -128,10 +129,6 @@ pub fn request(op: &GroupOp) -> (&'static str, Value) {
         GroupOp::RenameGroup(name) => ("group.rename", json!({"name": name})),
         GroupOp::RenameDevice(name) => ("device.rename", json!({"name": name})),
     }
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
 }
 
 fn seconds(value: &Value) -> Duration {
@@ -313,10 +310,6 @@ impl Group {
 
     pub fn group_name(&self) -> &str {
         self.group.as_ref().map_or("", |g| g.name.as_str())
-    }
-
-    pub fn member_name(&self, id: &str) -> Option<&str> {
-        self.others().find(|m| m.id == id).map(|m| m.name.as_str())
     }
 
     /// The line under the requester's digits.

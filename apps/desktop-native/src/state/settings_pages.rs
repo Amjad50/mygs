@@ -15,6 +15,7 @@ mod section;
 mod storage;
 mod tools;
 use super::settings::{Request, Then as SettingsThen};
+use super::text;
 use crate::i18n::{tr, tr_with};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -142,10 +143,6 @@ fn line(key: String, label: impl Into<String>, value: impl Into<String>, kind: K
         kind,
         enabled: true,
     }
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_owned()
 }
 
 fn free(bytes: &Value) -> String {

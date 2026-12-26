@@ -7,6 +7,7 @@
 use crate::i18n::{self, tr, tr_with};
 use crate::state::devices::ago_ms;
 use crate::state::launch::{Failure, sentence};
+use crate::state::text;
 use mygs_bridge::sign_in_helper::Failure as HelperFailure;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -41,7 +42,6 @@ impl Entry {
     fn from(value: &Value) -> Option<Self> {
         let identity = &value["identity"];
         let id = identity["id"].as_str().filter(|id| !id.is_empty())?;
-        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         Some(Self {
             id: id.to_owned(),
             name: identity["name"].as_str().unwrap_or(id).to_owned(),
