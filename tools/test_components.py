@@ -1,0 +1,73 @@
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import components  # noqa: E402
+
+
+class ComponentsTests(unittest.TestCase):
+    def good(self):
+        listed = []
+        for name, (store, _, _, source) in components.ARCHIVES.items():
+            listed.append({'store': store, 'name': name, 'version': '1', 'url': components.address(name, '1'),
+                           'sha256': 'a' * 64, 'source': source()})
+        for name, store in components.TOOLS.items():
+            pin = components.package_tool.release(name)
+            listed.append({'store': store, 'name': name, 'version': pin['version'],
+                           'url': components.address(name, pin['version']), 'sha256': pin['assets']['x86_64']['sha256']})
+        return listed
+
+    def test_a_changed_source_an_old_tool_and_a_foreign_address_are_refused(self):
+        self.assertEqual(components.problems(self.good()), [])
+        for change, words in (({'source': 'old'}, 'its source changed'), ({'version': '2'}, 'the address does not belong')):
+            listed = self.good()
+            listed[0] |= change
+            self.assertIn(words, components.problems(listed)[0])
+        listed = self.good()
+        listed[-1]['sha256'] = 'b' * 64
+        self.assertIn('nile: differs', components.problems(listed)[0])
+        self.assertEqual(components.problems(self.good()[1:]), ['steam-helper: not in the list'])
+
+    def test_an_archive_repeats_byte_for_byte_and_keeps_what_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / 'core'
+            (folder / 'native').mkdir(parents=True)
+            (folder / 'native/run').write_text('program')
+            (folder / 'native/run').chmod(0o755)
+            (folder / 'left-over').write_text('never shipped')
+            digests = set()
+            for index in range(2):
+                target = root / f'{index}.tar.zst'
+                self.assertEqual(components.pack(folder, 'steam-runtime', target, {'native/run'}), 7)
+                digests.add(components.digest(target))
+                (folder / 'native/run').touch()
+            self.assertEqual(len(digests), 1)
+            listing = subprocess.run(['tar', '--zstd', '-tvf', str(target)], check=True, capture_output=True, text=True).stdout
+            self.assertIn('-rwxr-xr-x', listing)
+            self.assertIn('steam-runtime/native/run', listing)
+            self.assertNotIn('left-over', listing)
+
+    def test_a_release_with_a_part_nobody_can_download_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            part = Path(directory) / 'part'
+            part.write_text('part')
+            entry = {'name': 'nile', 'version': '1', 'url': part.as_uri(), 'sha256': components.digest(part)}
+            components.refuse_unpublished([entry])
+            for broken in ({'sha256': 'b' * 64}, {'url': part.with_name('gone').as_uri()}):
+                with self.assertRaisesRegex(SystemExit, 'nile 1'):
+                    components.refuse_unpublished([entry | broken])
+
+    def test_a_published_part_is_never_uploaded_again(self):
+        with patch.object(components, 'published', return_value=True), \
+                patch.object(components.subprocess, 'run') as run:
+            components.publish(Path('/nowhere'), [entry | {'size': 1} for entry in self.good()])
+        run.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
