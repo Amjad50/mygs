@@ -172,6 +172,8 @@ open class StreamPlayer(
   // The host keeps the committed picture mode. A resume reuses the decoder offer and refreshes transport choices.
   val key="${host.id}/${game.id}"
   replied=false;attached=false
+  // The host keeps the mode while the game runs on, and does not say it again.
+  padMouse=padMouse&&game.running&&displayOf==key
   display=display?.takeIf{game.running&&displayOf==key}?.also{it.request=StreamSetup.forResume(it.request,playingDisplay)}
    ?:StreamSetup.SessionDisplay(playingDisplay)
   note(key,game.running)
@@ -668,7 +670,7 @@ open class StreamPlayer(
   microphoneHost=false;microphone.stop()
   ui.removeCallbacks(inputTick);ui.removeCallbacks(closeTimeout);ui.removeCallbacks(reconnectTimeout);ui.removeCallbacks(formatTimeout);menu=false;typing=false;closing=false;restarting=false;generation=null;inputReset();resolution=null;resolutionQuestion=null;askedResolution=false
   display?.let{it.finishFormat();it.facts=null}
-  padSensors.close();input.clear();input.slots=null;slots?.clear();slots=null;arrivals.clear();padArrivalBlocked=false;input.allowed=Allowed();input.relativeMouseSupported=false;input.textSupported=false;input.inputV2Supported=false;watching=false;joined=false;watchSession=null;canType=false;haptics.stop();sessionId=null;wantStream=false;launchRequest=null;live=null;perf=null;hostStats=null;liveCodec=false;padMouse=false;last=null;reconnecting=false;playingSince=0
+  padSensors.close();input.clear();input.slots=null;slots?.clear();slots=null;arrivals.clear();padArrivalBlocked=false;input.allowed=Allowed();input.relativeMouseSupported=false;input.textSupported=false;input.inputV2Supported=false;watching=false;joined=false;watchSession=null;canType=false;haptics.stop();sessionId=null;wantStream=false;launchRequest=null;live=null;perf=null;hostStats=null;liveCodec=false;last=null;reconnecting=false;playingSince=0
   stopped()
   if(close!=null)return close(session?.let{s->session=null;retiring=s
    {received->try{runCatching{s.setSurface(null)};s.closeGame(received)}finally{if(retiring===s)retiring=null}}

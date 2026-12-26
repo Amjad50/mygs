@@ -103,6 +103,8 @@ class LibraryPollTest {
   val (model,_)=model(a){_,request->when(JSONObject(request).getString("path")){
    "/mygs/v1/jobs/install"->if(asks.incrementAndGet()%2==1)reply(request,409,"""{"error":"store-support-required"}""") else reply(request,end.get(),"""{"error":"install-refused"}""")
    "/mygs/v1/library"->reply(request,200,"""{"games":[]}""")
+   // It cannot list its jobs: that holds nothing up.
+   "/mygs/v1/jobs"->reply(request,500,"{}")
    else->null
   }}
   val game=Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360")
@@ -128,8 +130,11 @@ class LibraryPollTest {
   }finally{model.close()}
  }
 
- /** One Download whose first request is cut off as the app leaves; [answers] are those after the return, null for none. What the page is told, and how many requests it took. */
- private fun cutOff(job:String,vararg answers:Int?):Pair<Boolean?,Int> {
+ /**
+  * One Download whose first request is cut off as the app leaves; [answers] are those after the return, null for none. The host lists
+  * [job] from request number [since] on, 0 for before Download was pressed. What the page is told, and how many requests it took.
+  */
+ private fun cutOff(job:String,since:Int,vararg answers:Int?):Pair<Boolean?,Int> {
   val a=host(1);val told=java.util.concurrent.LinkedBlockingQueue<Boolean>();val asks=AtomicInteger()
   val holding=CountDownLatch(1);val cut=CountDownLatch(1)
   val (model,_)=model(a){_,request->when(JSONObject(request).getString("path")){
@@ -137,12 +142,12 @@ class LibraryPollTest {
     val n=asks.incrementAndGet()
     if(n==1){holding.countDown();cut.await(5,TimeUnit.SECONDS);null} else answers.getOrNull(n-2)?.let{reply(request,it,"""{"error":"install-refused"}""")}
    }
-   "/mygs/v1/jobs"->reply(request,200,"""{"jobs":[$job]}""")
+   "/mygs/v1/jobs"->reply(request,200,"""{"jobs":[${if(asks.get()>=since)job else ""}]}""")
    "/mygs/v1/library"->reply(request,200,"""{"games":[]}""")
    else->null
   }}
   try{
-   model.resume();assertTrue(waitFor(5000){model.online(a.id)})
+   model.resume();assertTrue(waitFor(5000){model.online(a.id)&&(since>0||model.jobs(a.id).isNotEmpty())})
    model.install(Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360",store="steam")){told.add(it)}
    assertTrue(holding.await(5,TimeUnit.SECONDS));model.pause();cut.countDown()
    Thread.sleep(1300);assertNull("away: nothing is said",told.poll());assertEquals(1,asks.get())
@@ -152,13 +157,14 @@ class LibraryPollTest {
  }
  @Test fun leaving_the_app_while_the_host_holds_a_download_is_no_failure(){
   fun job(state:String,kind:String="download")="""{"id":"j1","kind":"$kind","store":"steam","game_id":"1145360","phase":{"state":"$state"},"category":"downloads"}"""
-  assertEquals("asked again",true to 2,cutOff("",200))
-  assertEquals("the network is not back at once",true to 3,cutOff("",null,200))
-  // The host took the first request all the same, and refuses a second one.
-  assertEquals("it runs",true to 2,cutOff(job("running"),409))
-  assertEquals("it was done meanwhile",true to 2,cutOff(job("completed"),409))
-  assertEquals("refused",false to 2,cutOff(job("failed"),409))
-  assertEquals("only an uninstall is done",false to 2,cutOff(job("completed","uninstall"),409))
+  assertEquals("asked again",true to 2,cutOff("",1,200))
+  assertEquals("the network is not back at once",true to 3,cutOff("",1,null,200))
+  // The host took the first request all the same: it is not asked for a second one, however the first ended.
+  for(state in listOf("running","completed","cancelled","failed"))assertEquals(state,true to 1,cutOff(job(state),1,200))
+  assertEquals("it was still being planned",true to 2,cutOff(job("running"),2,409))
+  // A job from before Download was pressed says nothing of it, nor does an uninstall.
+  assertEquals(true to 2,cutOff(job("failed"),0,200));assertEquals(false to 2,cutOff(job("failed"),0,409))
+  assertEquals(false to 2,cutOff(job("completed","uninstall"),1,409))
  }
  @Test fun a_download_a_host_never_answers_is_a_failure(){
   val a=host(1);val told=java.util.concurrent.LinkedBlockingQueue<Boolean>()

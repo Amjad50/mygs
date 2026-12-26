@@ -110,8 +110,8 @@ fun PlayOverlay(app:TvApp){
  }
  val ctx=LocalContext.current
  // The shared rows (core/panel/PlaySettings.kt) and what decides them.
- // A controller can come and go while the overlay is open; nothing else tells of it.
- val hasPad by produceState(player.hasPad,open){while(open){value=player.hasPad;delay(1000)}}
+ // A controller can come while the overlay is open; nothing else tells of it. Its row goes only at the next opening: it may have the focus.
+ val hasPad by produceState(player.hasPad,open){value=player.hasPad;while(open){if(player.hasPad)value=true;delay(1000)}}
  val c=PlayContext(player,app.ui.settings,app.support,app.playSettings,page=page,guide=if(hasPad)player::guideButton else null,keyboard={player.openKeyboard()},paste={clipboardText(ctx)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(game),layout=app.hostValues.layoutChoice(game))
  var prompt by rememberRestartLines(c)
  var last by remember{mutableStateOf(PlayTab.PICTURE)}

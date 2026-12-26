@@ -448,22 +448,37 @@ class LibraryModel(
  fun install(game:Game,launcher:String?=null,asked:(LauncherNeeded)->Unit={},done:(Boolean)->Unit){
   val body=storeGame(game)
   if(launcher!=null)body.put("launcher",launcher)
-  if(installs.put(game.copyKey,Install(body,launcher,asked,done))==null)waiting{askInstall(game,SUPPORT_ASKS,cut=false)}
+  if(installs.put(game.copyKey,Install(body,launcher,asked,done))!=null)return
+  val known=jobs(game.hostId).mapTo(HashSet()){it.id}
+  waiting{askInstall(game,known,SUPPORT_ASKS,cut=false)}
  }
- /** [cut]: the app was away since the first request, which may have lost its connection though its host took it. */
- private fun askInstall(game:Game,left:Int,cut:Boolean){
+ /**
+  * [cut]: the app was away since the first request, which may have lost its connection though its host took it. Then the jobs are
+  * read first: one that is not among [known], those from before Download was pressed, answers it, and nothing is asked twice.
+  */
+ private fun askInstall(game:Game,known:Set<String>,left:Int,cut:Boolean){
   val body=installs[game.copyKey]?.body?:return
+  /** Whether the host lists such a job, however it ended; null when it does not answer. */
+  fun took()=askJobs(game.hostId)?.let{jobsOf(it).orEmpty().any{job->job.id !in known&&job.kind!="uninstall"&&jobMatches(job,game)}}
+  fun again(lost:Boolean)=later{away->askInstall(game,known,left-1,cut||lost||away)}
+  // Just back, the network may still be on its way: until a poll finds the host offline.
+  fun returning()=cut&&left>0&&online(game.hostId)
+  val before=if(cut)took() else false
+  if(before==null&&returning())return again(true)
+  if(before==true)return installed(game,null,true)
   fun address()=paired().firstOrNull{it.id==game.hostId}?.address
   val started=epoch.get();val asked=address()
   val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",body)
-  val conflict=reply?.takeIf{it.status==409}?.json()
-  // Just back, the network may still be on its way: until a poll finds the host offline.
-  val lost=reply==null&&(epoch.get()!=started||address()!=asked||cut&&online(game.hostId))
-  if(left>0&&(lost||conflict?.optString("error")=="store-support-required"))return later{away->askInstall(game,left-1,cut||lost||away)}
-  val taken=reply?.status==200||cut&&askJobs(game.hostId)?.let(::jobsOf).orEmpty().filter{jobMatches(it,game)}.maxByOrNull{it.updated}?.let{!it.isFinished()||it.state=="completed"&&it.kind!="uninstall"}==true
+  val lost=reply==null&&(epoch.get()!=started||address()!=asked||returning())
+  if(left>0&&(lost||reply?.status==409&&reply.json()?.optString("error")=="store-support-required"))return again(lost)
+  // Refused: the first request may only now have become a job.
+  installed(game,reply,reply?.status==200||cut&&took()==true)
+ }
+ /** Tells the page that asked last how [game]'s Download ended: [taken], or what the host's [reply] says. */
+ private fun installed(game:Game,reply:FeatureResponse?,taken:Boolean){
   val to=installs.remove(game.copyKey)?:return
   installRefusal=reply?.takeIf{it.status==403}?.json()?.optString("error")
-  val question=conflict?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
+  val question=reply?.takeIf{it.status==409}?.json()?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
   if(question!=null&&to.launcher==null)ui{to.asked(question)}
   else ui{to.done(taken)}
   // The new job shows on the page and its cover now, not at the next poll.

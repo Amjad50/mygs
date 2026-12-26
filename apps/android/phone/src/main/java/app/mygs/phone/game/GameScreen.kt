@@ -131,7 +131,8 @@ fun GameScreen(app:PhoneApp,key:String){
    (app.player.phase as? Phase.Ended)?.let{model.refreshHost(it.game.hostId)}
   }
  }
- DisposableEffect(key){onDispose{panel.close();app.player.acknowledge()}}
+ val here=remember(key){booleanArrayOf(true)}
+ DisposableEffect(key){onDispose{here[0]=false;panel.close();app.player.acknowledge()}}
  // Read from the store, not kept: each visit and each choice reads it again, so a deleted or renamed controller does not stay.
  var picked by remember(key){mutableStateOf(0)}
  val controller=remember(key,picked,title.copies){defaultController(app,title,game.source)}
@@ -147,7 +148,8 @@ fun GameScreen(app:PhoneApp,key:String){
   if(!install.start())return
   model.install(copy,launcher,install::asked){ok->
    note=installNote(ok,model.host(copy.hostId)?.name,code=model.installRefusal)
-   if(!ok){install.failed();app.cue(Cue.ERROR)}
+   // It can come minutes later, after the page: no sound without its line.
+   if(!ok){install.failed();if(here[0])app.cue(Cue.ERROR)}
   }
  }
  fun launch(action: String) {

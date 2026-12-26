@@ -164,7 +164,7 @@ object TvPreview {
     put("hostName",host.name);put("canType",true);put("liveCodec",true)
     put("perf",PerfSample(fps=59,mbps=28.4,decodeMs=4.1,presentMs=19.0,dropped=if(scene=="poor")9 else 0,droppedTotal=12,gapsTotal=1,latencyMs=if(scene=="weak")52.0 else 9.0,decoder="c2.made.hevc.decoder",lowFps=51.0,worstFrameMs=34.0,captureMs=2.4,hostMs=4.8,rttMs=6.0))
     put("hostStats",HostStats(23.0,54.0,"",87.0,71.0,"",9_100,24_576,12_600,32_768,60.0))
-    if(scene=="viewer")field(StreamPlayer::class.java,"watching").setBoolean(player,true)
+    if(scene=="viewer")put("watching",true)
     phase(Phase.Playing(title,game))
     scope.launch{runCatching{picture(player)}.onFailure{failed(scene,it)}}
     delay(1000)
