@@ -1040,10 +1040,7 @@ pub fn text_field(app: &App, key: &str) -> Option<crate::osk::Field> {
 
 /// A control the pointer can land focus on (`hoverGame`'s rule for every control).
 fn hot<'a>(content: Element<'a, Message>, key: &str) -> Element<'a, Message> {
-    mouse_area(ui::found(key, content))
-        .on_enter(Message::Hover(key.to_owned()))
-        .on_exit(Message::Unhover(key.to_owned()))
-        .into()
+    crate::views::pointed(ui::found(key, content), key)
 }
 
 fn press_msg(key: &str) -> Message {

@@ -1118,10 +1118,7 @@ fn lit(app: &App, key: &str) -> bool {
 
 /// A control the pointer can land focus on.
 pub(crate) fn hot<'a>(content: Element<'a, Message>, key: &str) -> Element<'a, Message> {
-    mouse_area(crate::ui::bound(key, content))
-        .on_enter(Message::Hover(key.to_owned()))
-        .on_exit(Message::Unhover(key.to_owned()))
-        .into()
+    crate::views::pointed(ui::bound(key, content), key)
 }
 
 fn press(key: &str) -> Message {

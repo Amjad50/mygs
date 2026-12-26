@@ -18,10 +18,10 @@ use crate::ui::cover::Art;
 use crate::ui::{self, entry};
 use crate::views::library::{decode, lit};
 use crate::views::next;
-use crate::views::settings::{self as settings_view, ext_sources, recomp_changes};
+use crate::views::settings::{self as settings_view, ext_sources, hot, recomp_changes};
 use base64::Engine as _;
 use iced::widget::scrollable::AbsoluteOffset;
-use iced::widget::{Space, container, mouse_area, operation, row, scrollable, text};
+use iced::widget::{Space, container, operation, row, scrollable, text};
 use iced::{Element, Length, Size, Task};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -728,13 +728,6 @@ pub fn hints(app: &App) -> Vec<(&'static [ui::hints::Control], &'static str)> {
         hints.push((&[More], "footer.filters"));
     }
     hints
-}
-
-fn hot<'a>(content: Element<'a, Message>, key: &str) -> Element<'a, Message> {
-    mouse_area(ui::bound(key, content))
-        .on_enter(Message::Hover(key.to_owned()))
-        .on_exit(Message::Unhover(key.to_owned()))
-        .into()
 }
 
 fn send(key: &str) -> Message {
