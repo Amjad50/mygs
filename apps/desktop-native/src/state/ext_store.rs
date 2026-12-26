@@ -145,12 +145,7 @@ pub enum Reading {
     Readme,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub op: &'static str,
-    pub payload: Value,
-    pub then: Then,
-}
+pub type Request = super::Request<Then>;
 
 /// What a reply leads to.
 #[derive(Clone, Debug, PartialEq)]

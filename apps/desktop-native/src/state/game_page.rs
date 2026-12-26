@@ -71,13 +71,7 @@ pub enum Then {
     Ignore,
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub then: Then,
-    pub op: &'static str,
-    pub payload: Value,
-}
+pub type Request = super::Request<Then>;
 
 fn request(then: Then, op: &'static str, payload: Value) -> Request {
     Request { then, op, payload }

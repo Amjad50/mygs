@@ -285,13 +285,7 @@ pub enum Then {
     Launch(u64),
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub op: &'static str,
-    pub payload: Value,
-    pub then: Then,
-}
+pub type Request = super::Request<Then>;
 
 fn request(host: &str, op: &'static str, rest: &str, fields: Value, then: Then) -> Request {
     if host == "local" {

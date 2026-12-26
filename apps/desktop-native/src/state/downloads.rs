@@ -977,13 +977,7 @@ pub enum Then {
     Cleared,
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub then: Then,
-    pub op: &'static str,
-    pub payload: Value,
-}
+pub type Request = super::Request<Then>;
 
 /// A row's action (`RowAction`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

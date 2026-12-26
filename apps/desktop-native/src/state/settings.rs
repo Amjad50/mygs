@@ -409,13 +409,7 @@ pub enum Then {
     Page(super::settings_pages::Then),
 }
 
-/// One bridge call the page makes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub op: &'static str,
-    pub payload: Value,
-    pub then: Then,
-}
+pub type Request = super::Request<Then>;
 
 /// Why a row could not change, as the row shows it (the cause goes to the log).
 pub fn save_failed() -> &'static str {
