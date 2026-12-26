@@ -2,6 +2,7 @@
 //! reply must never populate the next installation's controls.
 use super::*;
 use crate::i18n::{current, isolated, tr, tr_with};
+use crate::state::game_panel::fields::visible;
 
 /// The About line whose value is the source's own name, never a message key.
 pub const SOURCE_NAME: &str = "meta:source";
@@ -164,17 +165,8 @@ impl Detail {
             }
             let mut lines = vec![];
             for (j, item) in items(section.get("items")).iter().enumerate() {
-                if let Some(required) = item["visible_if"]["key"].as_str() {
-                    let current = self.page["sections"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .flat_map(|s| s["items"].as_array().into_iter().flatten())
-                        .find(|r| r["id"] == required)
-                        .map(editor::value);
-                    if current.as_ref() != Some(&item["visible_if"]["equals"]) {
-                        continue;
-                    }
+                if !visible(&self.page, item) {
+                    continue;
                 }
                 let k = format!("extension-field:{i}:{j}");
                 let label = text(&item["label"]);
@@ -467,6 +459,24 @@ fn about_names_the_store_source_or_says_it_is_gone() {
         source(json!({"store_source":{"id":"s","gone":true}})).as_deref(),
         Some("sources.gone")
     );
+}
+
+#[test]
+fn a_row_shows_while_its_condition_or_the_opposite_holds() {
+    let detail = Detail {
+        page: json!({"sections": [{"id": "s", "items": [
+            {"id": "mode", "kind": "switch", "label": "Mode", "value": false},
+            {"id": "a", "kind": "text", "label": "On", "visible_if": {"key": "mode", "equals": true}},
+            {"id": "b", "kind": "text", "label": "Not on",
+             "visible_if": {"key": "mode", "equals": true, "not": true}}
+        ]}]}),
+        ..Default::default()
+    };
+    let blocks = detail.blocks(&json!({}));
+    let lines = blocks.iter().flat_map(|b| &b.lines);
+    let fields = lines.filter(|l| l.key.starts_with(editor::FIELD));
+    let labels: Vec<_> = fields.map(|l| l.label.as_str()).collect();
+    assert_eq!(labels, ["Mode", "Not on"]);
 }
 
 #[test]
