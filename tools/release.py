@@ -18,7 +18,6 @@ import tarfile
 import tempfile
 import tomllib
 import urllib.request
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
@@ -26,26 +25,19 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'apps/desktop/tools'))
 import client_updates  # noqa: E402
 import collect_notices  # noqa: E402
-import package_tool  # noqa: E402
-import package_steam  # noqa: E402
-import package_steam_core  # noqa: E402
+import components  # noqa: E402
+from build_paths import neutral_paths, refuse_home_paths  # noqa: E402
 import streaming_bundle  # noqa: E402
 
 REPOSITORY = 'my-game-station/mygs'
 HOST_PROGRAMS = ('myhost', 'capture-station', 'myguardian', 'myclient', 'myinputv-guard')
-STORE_TOOLS = {'epic': 'legendary', 'gog': 'gogdl', 'amazon': 'nile'}
 NATIVE = 'apps/desktop-native/Cargo.toml'
 SIGN_IN = 'apps/sign-in/Cargo.toml'
 
 
-# The names install.py gives these files, so both layouts look alike.
-def tool_files(tool):
-    return {tool: tool, 'LICENSE': f'{tool}.LICENSE', 'provenance.json': f'{tool}.provenance.json'}
-
-
-STEAM_FILES = {'mygs-steam-helper': 'mygs-steam-helper', 'THIRD_PARTY_NOTICES.txt': 'steam.THIRD_PARTY_NOTICES.txt',
-               'BUN_LICENSE.md': 'steam.BUN_LICENSE.md', 'source.tar.gz': 'steam.source.tar.gz',
-               'provenance.json': 'steam.provenance.json'}
+# Whole-program optimisation for the programs of a release; an ordinary build stays quick.
+SMALL_PROGRAMS = {'CARGO_PROFILE_RELEASE_LTO': 'fat', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '1',
+                  'CARGO_PROFILE_RELEASE_STRIP': 'symbols'}
 APPIMAGE_RUNTIME = ('https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64',
                     '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d')
 TOOLS_IMAGE = 'mygs-release-tools:fedora45'
@@ -171,29 +163,6 @@ def build_mynav(root, env):
     shutil.copy2(release.parent / target / 'release' / MYNAV, release / MYNAV)
 
 
-def neutral_paths(root, home=None):
-    """Compiler settings that keep this machine's folders out of the programs. The last match counts."""
-    names = ((home or Path.home(), '/build'), (root, '/build/mygs'))
-    prefix_map = ' '.join(f'-ffile-prefix-map={folder}={name}' for folder, name in names)
-    return {'RUSTFLAGS': ' '.join(f'--remap-path-prefix={folder}={name}' for folder, name in names),
-            'CFLAGS': prefix_map, 'CXXFLAGS': prefix_map}
-
-
-def refuse_home_paths(files, home=None):
-    """A published program names no folder of the person who built it."""
-    home = f'{home or Path.home()}/'.encode()
-    named = []
-    for path in files:
-        data = path.read_bytes()
-        if path.suffix == '.apk':
-            with zipfile.ZipFile(path) as apk:
-                data = b''.join(apk.read(name) for name in apk.namelist())
-        if home in data:
-            named.append(path.name)
-    if named:
-        raise SystemExit(f'These files name the home folder of this machine: {", ".join(sorted(named))}')
-
-
 SIGNING = Path.home() / '.config/mygs-signing/android-signing.env'
 
 
@@ -228,18 +197,13 @@ def android_notices(root):
 def build(root, android_rustup=None):
     # The packaging steps below start compilers of their own, so the whole process gets these.
     os.environ.update(neutral_paths(root))
-    # The invoking build slot covers all children, including the Steam helper's Bun build.
     env = dict(os.environ)
-    run(['cargo', 'build', '--release', '--locked', '-p', 'mygs-host', '--bins'], root, env)
+    small = env | SMALL_PROGRAMS
+    run(['cargo', 'build', '--release', '--locked', '-p', 'mygs-host', '--bins'], root, small)
     build_mynav(root, android_env(env, android_rustup) if android_rustup else env)
     for manifest in (NATIVE, SIGN_IN):
         run(['cargo', 'build', '--release', '--locked', '--manifest-path', manifest,
-             '--target-dir', str(release_dir(root).parent)], root, env)
-    resources = root / 'local/desktop-resources'
-    for folder, tool in STORE_TOOLS.items():
-        package_tool.prepare(tool, resources / folder)
-    package_steam.prepare(resources / 'steam')
-    package_steam_core.prepare(resources / 'steam-runtime')
+             '--target-dir', str(release_dir(root).parent)], root, small)
     android = android_env(env, android_rustup) if android_rustup else dict(env)
     android_notices(root)
     with tempfile.TemporaryDirectory(prefix='.signing-') as folder:
@@ -252,6 +216,16 @@ def collect_cargo_notices(manifest, output):
     metadata = subprocess.run(['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', str(manifest)],
                               check=True, capture_output=True, text=True).stdout
     collect_notices.collect(json.loads(metadata), output)
+
+
+def pack_notices(folder, output):
+    """The texts repeat a lot: 22 MB of them pack into less than 1 MB."""
+    with tarfile.open(output, 'w:xz') as archive:
+        for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+            info = tarfile.TarInfo(f'third-party/{path.relative_to(folder)}')
+            info.size, info.mode = path.stat().st_size, 0o644
+            with path.open('rb') as stream:
+                archive.addfile(info, stream)
 
 
 def normalize(tree):
@@ -276,18 +250,16 @@ def release_dir(root):
 
 
 def stage(root, output, build, gamescope_runtime=None, notices=True):
-    # Stage the native app, its sign-in helper, and host and store support.
+    # Stage the native app, its sign-in helper and the host. Store parts are downloaded when a store needs them.
     release = release_dir(root)
     app, sign_in = (release / name for name in ('mygs', 'mygs-sign-in'))
     host = {name: release / name for name in HOST_PROGRAMS}
-    resources = root / 'local/desktop-resources'
     for path in (app, sign_in, *host.values()):
         if not path.is_file() or not os.access(path, os.X_OK):
             raise SystemExit(f'Build executable {path.name} first: {path}')
-    for folder, tool in STORE_TOOLS.items():
-        package_tool.validate_bundle(tool, resources / folder)
-    package_steam.validate_bundle(resources / 'steam', check_bun=False)
-    package_steam_core.validate_bundle(resources / 'steam-runtime')
+    found = components.problems(components.entries(root / 'stores/components.json'))
+    if found:
+        raise SystemExit('\n'.join(found))
     libexec = output / 'libexec'
     libexec.mkdir(parents=True)
     for executable in (app, sign_in):
@@ -304,12 +276,6 @@ def stage(root, output, build, gamescope_runtime=None, notices=True):
     else:
         streaming_bundle.copy_runtime(runtime, libexec / 'gamescope-pts')
         streaming_bundle.check_runtime_libraries(libexec / 'gamescope-pts')
-    for folder, tool in STORE_TOOLS.items():
-        for source, name in tool_files(tool).items():
-            shutil.copy2(resources / folder / source, libexec / name)
-    for source, name in STEAM_FILES.items():
-        shutil.copy2(resources / 'steam' / source, libexec / name)
-    shutil.copytree(resources / 'steam-runtime', libexec / 'steam-runtime', symlinks=True)
     (output / 'bin').mkdir()
     for name in ('mygs-desktop', 'check-system', 'install-update'):
         shutil.copy2(PACKAGING / name, output / 'bin' / name)
@@ -318,6 +284,7 @@ def stage(root, output, build, gamescope_runtime=None, notices=True):
         (output / 'share/packages' / system).write_text('\n'.join(names) + '\n')
     shutil.copy2(PACKAGING / 'app.mygs.desktop.desktop', output / 'share/app.mygs.desktop.desktop')
     (output / 'share/streamscope.desktop').write_text(streaming_bundle.DESKTOP_ENTRY)
+    shutil.copy2(root / 'stores/components.json', output / 'share/components.json')
     shutil.copy2(root / 'packaging/udev' / UDEV_RULE, output / 'share' / UDEV_RULE)
     licenses = output / 'licenses'
     licenses.mkdir()
@@ -327,9 +294,10 @@ def stage(root, output, build, gamescope_runtime=None, notices=True):
     shutil.copy2(root / 'LICENSE', licenses / 'MyGS-MIT.txt')
     shutil.copy2(root / 'LICENSES.md', licenses / 'LICENSES.md')
     if notices:
-        collect_cargo_notices(root / 'Cargo.toml', licenses / 'third-party/host')
-        collect_cargo_notices(root / NATIVE, licenses / 'third-party/desktop')
-        collect_cargo_notices(root / SIGN_IN, licenses / 'third-party/sign-in')
+        with tempfile.TemporaryDirectory() as folder:
+            for part, manifest in (('host', 'Cargo.toml'), ('desktop', NATIVE), ('sign-in', SIGN_IN)):
+                collect_cargo_notices(root / manifest, Path(folder) / part)
+            pack_notices(Path(folder), licenses / 'third-party.tar.xz')
     (output / 'BUILD_ID').write_text(build + '\n')
     refuse_home_paths(p for p in output.rglob('*') if p.is_file())
     normalize(output)
@@ -586,6 +554,7 @@ def releases_json(releases):
 
 
 def publish(root, version, dist, notes):
+    components.refuse_unpublished(components.entries(root / 'stores/components.json'))
     head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
     files = sorted(p for p in dist.iterdir() if p.is_file() and p.name != 'RELEASE_NOTES.md')
     command = ['gh', 'release', 'create', f'v{version}', '--repo', REPOSITORY, '--draft', '--target', head,

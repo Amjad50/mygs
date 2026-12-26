@@ -109,8 +109,7 @@ def ar_members(data):
 
 class BuildAndStage(unittest.TestCase):
     def test_release_builds_both_native_manifests(self):
-        with patch.object(release, 'run') as run, patch.object(release.package_tool, 'prepare'), \
-                patch.object(release.package_steam, 'prepare'), patch.object(release.package_steam_core, 'prepare'):
+        with patch.object(release, 'run') as run:
             with patch.object(subprocess, 'check_output', return_value='/sdk'), patch.object(shutil, 'copy2'), \
                     patch.dict(os.environ), patch.object(release, 'android_notices') as notices, \
                     patch.object(release, 'signing_env', return_value={'MYGS_ANDROID_KEYSTORE': '/key'}):
@@ -118,6 +117,10 @@ class BuildAndStage(unittest.TestCase):
         notices.assert_called_once()
         self.assertEqual(run.call_args_list[-1].args[2]['MYGS_ANDROID_KEYSTORE'], '/key')
         commands = [call.args[0] for call in run.call_args_list]
+        # The desktop programs are optimised as a whole; the Android build keeps its own settings.
+        self.assertEqual([call.args[2].get('CARGO_PROFILE_RELEASE_LTO') for call in run.call_args_list],
+                         ['fat' if 'mss-mynav' not in call.args[0] and call.args[0][0] == 'cargo' else None
+                          for call in run.call_args_list])
         self.assertTrue(any('mss-mynav' in c and 'x86_64-pc-windows-gnullvm' in c for c in commands))
         for manifest in (release.NATIVE, release.SIGN_IN):
             self.assertTrue(any(manifest in command and '--locked' in command for command in commands))
@@ -143,20 +146,16 @@ class BuildAndStage(unittest.TestCase):
                     path = root / item
                     path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(release.ROOT / item, path)
-                resources = root / 'local/desktop-resources'
-                for folder, tool in release.STORE_TOOLS.items():
-                    (resources / folder).mkdir(parents=True)
-                    for file in release.tool_files(tool):
-                        (resources / folder / file).write_text(file)
-                (resources / 'steam').mkdir()
-                for file in release.STEAM_FILES:
-                    (resources / 'steam' / file).write_text(file)
-                (resources / 'steam-runtime').mkdir()
-                with patch.object(release.package_tool, 'validate_bundle') as tools, \
-                        patch.object(release.package_steam, 'validate_bundle'), \
-                        patch.object(release.package_steam_core, 'validate_bundle'):
+                listed = root / 'stores/components.json'
+                listed.parent.mkdir()
+                listed.write_text('{"format": 1, "components": []}')
+                with self.assertRaisesRegex(SystemExit, 'steam-helper: not in the list'):
+                    release.stage(root, root / 'refused', 'test-build', notices=False)
+                with patch.object(release.components, 'problems', return_value=[]):
                     stage = release.stage(root, root / 'stage', 'test-build', notices=False)
-                self.assertEqual(tools.call_count, 3)
+                self.assertEqual((stage / 'share/components.json').read_bytes(), listed.read_bytes())
+                self.assertLessEqual({p.name for p in (stage / 'libexec').iterdir()},
+                                     {*release.HOST_PROGRAMS, release.MYNAV, 'vulkan-layer', 'gamescope-pts'})
                 self.assertEqual((stage / 'mygs').read_text(), 'mygs')
                 self.assertEqual((stage / 'mygs-sign-in').read_text(), 'mygs-sign-in')
                 self.assertEqual((stage / 'libexec/mynav.exe').read_text(), 'mynav.exe')
@@ -165,8 +164,6 @@ class BuildAndStage(unittest.TestCase):
                 self.assertIn('Permission is hereby granted', (stage / 'licenses/LICENSE-backhand').read_text())
                 for name in release.HOST_PROGRAMS:
                     self.assertEqual((stage / 'libexec' / name).read_text(), name)
-                for tool in release.STORE_TOOLS.values():
-                    self.assertEqual((stage / 'libexec' / tool).read_text(), tool)
                 self.assertIn('Exec=mygs\n', (stage / 'share/app.mygs.desktop.desktop').read_text())
                 self.assertTrue(os.access(stage / 'bin/check-system', os.X_OK))
                 self.assertTrue(os.access(stage / 'bin/install-update', os.X_OK))

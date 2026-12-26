@@ -1,14 +1,14 @@
 # Binary package of a tree staged by tools/release.py; rpmbuild -bb --define payload=<tree>.
 %global debug_package %{nil}
-# The Steam helper and core are single-file bundles that stripping would break.
+# The programs are stripped already.
 %global __os_install_post %{nil}
 %global _build_id_links none
 %global prefix /usr/lib/mygs
 # Private copies never satisfy another package's dependencies.
 %global __provides_exclude_from ^%{prefix}/.*$
-# The .NET Steam core and Streamscope carry their own libraries, built on another system: what those need
+# Streamscope carries its own libraries, built on another system: what those need
 # has names no Fedora package has.
-%global __requires_exclude_from ^%{prefix}/libexec/(steam-runtime|gamescope-pts/lib)/.*$
+%global __requires_exclude_from ^%{prefix}/libexec/gamescope-pts/lib/.*$
 %global source_date_epoch_from_changelog 0
 # tools/release.py mounts this folder at /packaging.
 %{!?packaging_dir:%global packaging_dir /packaging}
