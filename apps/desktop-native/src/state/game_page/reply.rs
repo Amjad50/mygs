@@ -112,11 +112,6 @@ impl GamePage {
                 }
 
                 self.busy = false;
-                let (title, local) = self
-                    .last
-                    .as_ref()
-                    .map(|l| (l.game.title.clone(), l.game.host_id == "local"))
-                    .unwrap_or_default();
                 if let Some(last) = &self.last
                     && !last.local
                 {
@@ -129,7 +124,7 @@ impl GamePage {
                 if self.recover(&failure, &error["choice"]) {
                     return self.epic_update_size().into_iter().collect();
                 }
-                self.launch_failed(failure, &title, local);
+                self.launch_failed(failure);
             }
             (then @ (Then::Policy(_) | Then::Suggestion(_) | Then::InstallTool(_)), result) => {
                 return self.recovered(then, result);

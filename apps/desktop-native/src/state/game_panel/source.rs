@@ -124,7 +124,7 @@ pub fn backup_label(backup: &Value) -> String {
     };
     format!(
         "{reason} · {}",
-        format_bytes(backup["bytes"].as_f64().unwrap_or_default())
+        size_label(backup["bytes"].as_f64().unwrap_or_default(), true)
     )
 }
 

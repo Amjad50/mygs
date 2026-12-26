@@ -61,7 +61,7 @@ fn details(app: &App, g: &Game) -> String {
         words.push(g.raw["version"].to_string())
     }
     if let Some(n) = g.number("size").filter(|v| *v > 0.) {
-        words.push(game_panel::format_bytes(n).replace(' ', "\u{a0}"))
+        words.push(crate::state::downloads::size_label(n, true).replace(' ', "\u{a0}"))
     }
     if g.host_id == "local"
         && g.source == "local"

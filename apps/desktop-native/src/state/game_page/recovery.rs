@@ -409,10 +409,8 @@ impl GamePage {
         self.busy = false;
         if asked {
             self.launch = None;
-        } else if !self.recover(&refused.failure, &refused.facts)
-            && let Some(game) = self.last.as_ref().map(|l| l.game.clone())
-        {
-            self.launch_failed(refused.failure, &game.title, game.host_id == "local");
+        } else if !self.recover(&refused.failure, &refused.facts) && self.last.is_some() {
+            self.launch_failed(refused.failure);
         }
     }
 

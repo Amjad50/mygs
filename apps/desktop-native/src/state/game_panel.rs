@@ -3,6 +3,7 @@
 //! came from, written with `settings.set` at the game's own scope; Default or Changed for
 //! this game on each row and Reset; the installation's actions with Hide or Show; About.
 use crate::i18n::{self, later, tr};
+use crate::state::downloads::size_label;
 use crate::state::game_page::Caps;
 use crate::state::titles::{self, Game};
 use serde_json::{Value, json};
@@ -203,12 +204,8 @@ pub fn device_values(receiver: &Value) -> Value {
         Value::Null => fallback,
         value => value.clone(),
     };
-    let resolution = match (receiver["width"].as_u64(), receiver["height"].as_u64()) {
-        (Some(w), Some(h)) => format!("{w}x{h}"),
-        _ => "current".into(),
-    };
     let mut values = json!({
-        "display.resolution": resolution,
+        "display.resolution": crate::state::settings::resolution(receiver),
         "display.fps": or("fps", json!(60)),
         "display.refresh_rate": receiver["refreshRate"],
         "display.vrr": or("vrr", json!(false)),
@@ -219,21 +216,6 @@ pub fn device_values(receiver: &Value) -> Value {
     });
     stream::add_values(&mut values, receiver);
     values
-}
-
-/// A byte count in words, one decimal (`formatBytes` with `fixed`).
-pub fn format_bytes(bytes: f64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let (mut value, mut unit) = (bytes, 0);
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{value} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }
 
 /// The About tab: what is known about the game; a row without a value is left out.
@@ -260,7 +242,7 @@ pub fn about(game: &Game, host: &str) -> Vec<AboutSection> {
                 .or_else(|| value.as_str()?.trim().parse().ok());
             bytes
                 .filter(|b| *b > 0.0)
-                .map(format_bytes)
+                .map(|b| size_label(b, true))
                 .unwrap_or_default()
         }
     };
@@ -980,7 +962,7 @@ impl Panel {
             },
             // Parts that fail leave their rows out and say why.
             (_, Err(error)) => {
-                self.error = Some(crate::state::launch::Failure::from_error(&error).message);
+                self.error = Some(crate::state::launch::sentence(&error));
             }
         }
         Vec::new()

@@ -390,6 +390,11 @@ impl Failure {
     }
 }
 
+/// The cause's sentence of a failed call.
+pub fn sentence(error: &Value) -> String {
+    Failure::from_error(error).message
+}
+
 /// The take-over question's words (`takeOverPrompt`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Prompt {

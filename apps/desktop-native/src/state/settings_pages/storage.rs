@@ -88,9 +88,7 @@ impl Pages {
 
     /// Copies of removed Windows setups: the group is there only when there is one.
     pub(super) fn copy_block(&self) -> Option<Block> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0., |d| d.as_secs_f64());
+        let now = crate::state::banners::wall_ms() / 1000.;
         let unread = self.errors.contains_key(COPIES_UNREAD);
         let unread = unread.then(|| {
             line(

@@ -149,21 +149,10 @@ fn text(value: &Value) -> String {
 }
 
 fn free(bytes: &Value) -> String {
-    let Some(mut value) = bytes.as_f64() else {
+    let Some(bytes) = bytes.as_f64() else {
         return tr("Free space unknown").into();
     };
-    let mut units = ["KB", "MB", "GB", "TB"].into_iter();
-    let mut unit = "B";
-    while value >= 1024. {
-        let Some(next) = units.next() else { break };
-        value /= 1024.;
-        unit = next;
-    }
-    let size = if unit == "B" {
-        format!("{value} B")
-    } else {
-        format!("{value:.1} {unit}")
-    };
+    let size = crate::state::downloads::size_label(bytes, true);
     tr_with("{size} free", &[("size", &size)])
 }
 
@@ -784,10 +773,8 @@ impl Pages {
                 {
                     // storage.ts keeps the list and displays the local host's
                     // refusal on the location. Do not infer a reason from text.
-                    self.errors.insert(
-                        key,
-                        crate::state::launch::Failure::from_error(error).message,
-                    );
+                    self.errors
+                        .insert(key, crate::state::launch::sentence(error));
                     return (failed, vec![]);
                 }
                 if failed.is_some() {

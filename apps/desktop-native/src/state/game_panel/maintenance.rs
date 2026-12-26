@@ -213,7 +213,7 @@ impl Maintenance {
         let v = match result {
             Ok(v) if v["ok"] != false => v,
             Err(e) | Ok(e) => {
-                self.error = Some(crate::state::launch::Failure::from_error(&e).message);
+                self.error = Some(crate::state::launch::sentence(&e));
                 return vec![];
             }
         };

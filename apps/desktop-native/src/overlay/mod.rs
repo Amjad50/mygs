@@ -5,7 +5,7 @@ mod order;
 mod rows;
 mod view;
 mod window;
-use crate::i18n::{Language, t, t_with};
+use crate::i18n::{Language, isolated, t, t_with};
 use crate::{state::game_panel::fields, tokens, ui};
 use iced::{
     Element, Event, Subscription, Task, event, keyboard,
@@ -973,13 +973,6 @@ impl Live {
             Task::perform(write.send(session), move |r| Msg::Done(epoch, r)).abortable();
         self.active_write = Some(handle);
         task
-    }
-}
-/// A size inside a sentence. In an Arabic one its two numbers would change places.
-fn size(language: Language, size: String) -> String {
-    match language {
-        Language::Ar => format!("\u{2066}{size}\u{2069}"),
-        Language::En => size,
     }
 }
 fn scroll(id: &'static str, y: f32) -> Task<Msg> {

@@ -402,7 +402,7 @@ impl Panel {
             Ok(v) if v["ok"] != false => v,
             Err(e) | Ok(e) => {
                 editor.closing = false;
-                editor.error = Some(crate::state::launch::Failure::from_error(&e).message);
+                editor.error = Some(crate::state::launch::sentence(&e));
                 return vec![];
             }
         };
