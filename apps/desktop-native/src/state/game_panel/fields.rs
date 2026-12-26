@@ -1,7 +1,7 @@
 //! Host page item semantics, shared by the game banner and panel controls.
+pub use super::Call;
 use super::*;
 use crate::i18n::{tr, tr_with};
-pub type Call = (PanelThen, &'static str, Value);
 pub fn items(section: &Value) -> impl Iterator<Item = &Value> {
     section["items"].as_array().into_iter().flatten()
 }

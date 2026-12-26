@@ -14,7 +14,6 @@ pub enum Op {
     Config,
     Runners,
 }
-type Call = (PanelThen, &'static str, Value);
 impl Environment {
     pub fn reads(id: &str) -> Vec<Call> {
         vec![

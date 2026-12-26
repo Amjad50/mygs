@@ -23,11 +23,7 @@ impl Panel {
             .filter(move |s| s["surface"] == "panel" && s["tab"] == name)
     }
 
-    pub fn source_request(
-        &mut self,
-        id: &str,
-        by: i32,
-    ) -> Option<(PanelThen, &'static str, Value)> {
+    pub fn source_request(&mut self, id: &str, by: i32) -> Option<Call> {
         let (_, item) = self.source_field(id)?;
         if !fields::enabled(&self.host, self.running, item) {
             return None;

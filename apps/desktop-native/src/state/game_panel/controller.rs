@@ -301,7 +301,7 @@ pub enum Op {
     Save(Option<String>),
     Select,
 }
-type Calls = Vec<(PanelThen, &'static str, Value)>;
+type Calls = Vec<Call>;
 impl Panel {
     fn layout_call(&mut self, op: Op, name: &'static str, mut args: Value) -> Calls {
         let Some(editor) = &mut self.editor else {

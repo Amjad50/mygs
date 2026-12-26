@@ -3,7 +3,6 @@
 use super::*;
 use crate::i18n::tr;
 use environment::{Environment, Op as EnvironmentOp};
-type Call = (PanelThen, &'static str, Value);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
