@@ -32,8 +32,6 @@ sealed interface Event {
  /** This device asks (or invites) again: the last refusal is over. */
  data object Asked:Event
  data class Refused(val code:String):Event
- data object Granted:Event
- data object RemovedReply:Event
 }
 
 /** The page under a dialog, or the page itself. */
@@ -92,22 +90,7 @@ fun reduce(screen:Screen,event:Event):Screen = when(event){
  Event.Cancelled->if(screen is Screen.Asking)page(screen) else screen
  is Event.Refused->refusedOn(screen,event.code)
  Event.Asked->if(screen is Screen.Alone||screen is Screen.InGroup)refusedOn(screen,null) else screen
- Event.Granted->screen
- Event.RemovedReply->Screen.Removed
 }
 
 /** The line a refusal shows, from its code, when no device or wait is known. */
 fun refusalLine(code:String,device:String?=null,waitSecs:Int?=null):String = GroupWords.refusal(code,device,waitSecs)
-
-/** Which step of the join panel shows. */
-enum class JoinPhase { None, Name, Pick }
-
-/**
- * The join panel's step for [screen]: the approver of two alone devices names the group first
- * (until [nameConfirmed]), then every dialog picks on the circles.
- */
-fun joinPhase(screen:Screen,nameConfirmed:Boolean):JoinPhase = when(screen){
- is Screen.Approving->if(screen.groupNameField!=null&&!nameConfirmed)JoinPhase.Name else JoinPhase.Pick
- is Screen.Asking,is Screen.Invited->JoinPhase.Pick
- else->JoinPhase.None
-}

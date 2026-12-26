@@ -5,7 +5,6 @@ import android.view.Display
 import app.mygs.receiver.DecodeSupport
 import app.mygs.receiver.PlayingDisplay
 import app.mygs.receiver.ScreenMode
-import app.mygs.receiver.StreamPreferences
 import org.json.JSONObject
 import app.mygs.core.settings.*
 import app.mygs.core.stream.*

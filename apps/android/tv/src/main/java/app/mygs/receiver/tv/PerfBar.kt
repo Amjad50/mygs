@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.mygs.receiver.ReceiverTelemetry
-import org.json.JSONObject
-import java.util.Locale
 import app.mygs.core.stream.*
 import app.mygs.ui.*
 

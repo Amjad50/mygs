@@ -49,7 +49,7 @@ internal class AudioLane(private val sink:Sink,private val maxPackets:Int=MAX_PA
   try {
    var backlog=false
    while(true){
-    // With PCM the output has not taken yet, try again soon; idle, still wake for diagnostics and markers.
+    // With PCM the output has not taken yet, try again soon; idle, still wake for diagnostics.
     val wait=if(backlog)BACKLOG_WAIT_MS else IDLE_WAIT_MS
     val from=source
     val job=if(from==null)jobs.poll(wait,TimeUnit.MILLISECONDS) else jobs.poll()

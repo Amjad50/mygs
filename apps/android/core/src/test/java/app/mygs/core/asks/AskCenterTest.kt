@@ -471,7 +471,7 @@ class AskCenterTest {
    {"id":"3","kind":"needs_owner","severity":"info","title":"Q","body":"","created":9,"updated":9,"count":1,"action":"ask","ask":"q"},
    {"id":"4","kind":"event","severity":"info","title":"x","body":"","created":9,"updated":9,"count":1,"action":"join_controllers"},{"id":7}]}"""
   val sent=mutableListOf<String>()
-  val n=HostNotices({_,m,p,_,_->sent+="$m $p";PanelReply(if(m=="GET")200 else 204,body)},{listOf("den" to "Den")},{work.addLast(it)},{it()})
+  val n=HostNotices({_,m,p,_,_->sent+="$m $p";PanelReply(if(m=="GET")200 else 204,body)},{listOf("den" to "Den")},{work.addLast(it)},{it()},{work.addLast(it)})
   n.refresh();run()
   assertEquals(listOf("Cloud conflict","Download finished (2)"),n.items.map{it.title})
   n.clear();run()

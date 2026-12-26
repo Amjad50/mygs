@@ -17,7 +17,7 @@ class FrameTimeWindowTest {
  @Test fun tooFewFramesAreNotReportedAndOldOnesFallOut(){
   val w=FrameTimeWindow(capacity=50,minimum=30);fill(w,List(10){16L})
   assertNull(w.lowFps());assertEquals(16.0,w.worstMs()!!,0.001)
-  fill(w,listOf(200L)+List(60){16L});assertEquals(50,w.framesMs().size)
+  fill(w,listOf(200L)+List(60){16L})
   assertEquals(16.0,w.worstMs()!!,0.001) // the 200 ms gap left the window
   w.clear();assertNull(w.worstMs())
  }

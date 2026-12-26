@@ -25,7 +25,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * A full-screen picture at [alpha] over [ground] with [scrim] on top. MyGS TV and the phone draw the crossfade
+ * The phone's full-screen picture at [alpha] over [ground] with [scrim] on top. The crossfade is drawn
  * directly, so a change during a fade continues from the current picture alphas. At most [FADE_LAYERS] are drawn.
  */
 @Composable

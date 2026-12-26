@@ -32,14 +32,6 @@ object HapticMixer {
   for(i in pattern.durations.indices){var left=pattern.durations[i];while(left>0){val period=minOf(10L,left);val level=pattern.amplitudes[i];val on=(period*level/255.0).roundToLong().coerceIn(0,period);val off=period-on;if(off>0){times.add(off);levels.add(0)};if(on>0){times.add(on);levels.add(255)};left-=period}}
   return HapticPattern(times.toLongArray(),levels.toIntArray())
  }
- /** 5ms RMS windows; validates the same bounded PCM domain as the wire protocol. */
- fun pcmEnvelope(sampleRate:Int,channels:Int,pcm:IntArray):HapticPattern {
-  require(sampleRate in 8000..48000&&channels in 1..2&&pcm.isNotEmpty()&&pcm.size<=9600&&pcm.size%channels==0);require(pcm.all{it in -32768..32767})
-  val frames=pcm.size/channels;val window=maxOf(1,sampleRate/200);val times=mutableListOf<Long>();val levels=mutableListOf<Int>();var start=0;var total=0L
-  while(start<frames&&total<200){val end=minOf(frames,start+window);var square=0.0;for(i in start*channels until end*channels){val v=pcm[i]/32768.0;square+=v*v};val duration=minOf(200-total,((end-start)*1000.0/sampleRate).roundToLong().coerceAtLeast(1));times.add(duration);levels.add((sqrt(square/((end-start)*channels))*255).roundToInt().coerceIn(0,255));total+=duration;start=end}
-  return HapticPattern(times.toLongArray(),levels.toIntArray())
- }
- fun smooth(pattern:HapticPattern):HapticPattern {val levels=pattern.amplitudes.mapIndexed{i,_->val from=maxOf(0,i-2);(from..i).map{pattern.amplitudes[it]}.average().roundToInt()}.toIntArray();return HapticPattern(pattern.durations.copyOf(),levels)}
 }
 /** Main-thread routing with a generation lease covering session and device changes. */
 class HapticRouter(private val phone:HapticActuator,private val clock:()->Long) {
@@ -61,7 +53,6 @@ class HapticRouter(private val phone:HapticActuator,private val clock:()->Long) 
  fun slotController(slot:Int,actuator:HapticActuator?){slotPads.remove(slot)?.let{it.cancel();it.release()};actuator?.let{slotPads[slot]=it}}
  fun stop(){cancel();controller?.release();slotPads.values.forEach{it.release()};generation++;session=null;slotPads.clear()}
  fun cancel(){phone.cancel();controller?.cancel();slotPads.values.forEach{it.cancel()}}
- fun availability():String="Phone: ${if(phone.available)if(phone.amplitudeControl)"amplitude" else "pulsed" else "unavailable"}; controller: ${controller?.let{if(it.available)if(it.amplitudeControl)"amplitude" else "pulsed" else "unavailable"}?:"unavailable"}"
  private fun apply(target:HapticActuator?,pattern:HapticPattern?){if(target==null||!target.available)return;target.cancel();if(pattern!=null&&pattern.amplitudes.any{it>0})target.play(if(target.amplitudeControl)pattern else HapticMixer.pulses(pattern))}
  /** A controller with two motors gets the heavy and the light level each on its own motor. */
  private fun dual(strong:Int,weak:Int,left:Long,pad:HapticActuator?=controller):Boolean {
@@ -122,6 +113,5 @@ class HapticRouter(private val phone:HapticActuator,private val clock:()->Long) 
    "player_leds"->playerLeds(f.getInt("mask"),generation,slot)
   }
  }
- fun hdHaptics(sampleRate:Int,channels:Int,pcm:IntArray,generation:Long,receivedAt:Long){if(!eligible(generation))return;val pattern=HapticMixer.pcmEnvelope(sampleRate,channels,pcm);val elapsed=(clock()-receivedAt).coerceAtLeast(0);if(toPhone)apply(phone,pattern.gain(settings.phoneGain*strength).remaining(elapsed));if(toController)apply(controller,HapticMixer.smooth(pattern).gain(settings.controllerGain*strength).remaining(elapsed))}
  fun test(){cancel();generation++;val pattern=HapticMixer.rumble(32000,120);if(toPhone)apply(phone,pattern.gain(settings.phoneGain*strength));if(toController)apply(controller,pattern.gain(settings.controllerGain*strength))}
 }

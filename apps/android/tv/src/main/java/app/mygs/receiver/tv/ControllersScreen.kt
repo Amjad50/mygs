@@ -1,6 +1,5 @@
 package app.mygs.receiver.tv
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,8 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.FocusRequester
@@ -44,7 +39,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -61,6 +55,8 @@ fun PadIcon(family:String,modifier:Modifier)=PadArt(family,modifier,labels=false
 
 private val PLAYERS=listOf(Choice(0,"Off"))+(1..4).map{Choice(it,"$it")}
 private val EFFECTS=listOf(Choice("off","Off"),Choice("resistance","Resistance"),Choice("weapon","Trigger"),Choice("vibrate","Vibrate"))
+private val TV_TEST=PadTestSizes(cardPad=12.dp,cardTitle=Tv.ScreenTitle,key=31.dp,keysTop=4.dp,keyRows=0.dp,stick=84.dp,stickLines=2.dp,gap=10.dp,
+ figure=Tv.Row.copy(fontWeight=FontWeight.SemiBold),note=Tv.Caption,bar=10.dp,name=36.dp,travel=Tv.Row,travelWidth=44.dp,none="–",release=true)
 private fun rgb(c:Int)=listOf(c shr 16 and 255,c shr 8 and 255,c and 255)
 
 /**
@@ -96,18 +92,8 @@ fun PadTestScreen(app:TvApp,pad:PadRef){
  val canLight=features.light&&(!local||lights!=null)
  when(pad){
   is PadRef.Local->{
-   val monitor=app.padMonitor
-   // Holding East (Circle or B) finishes the test: the controller navigates again, from Start test.
-   val hold=remember<(Int)->Unit>(pad.deviceId){{i->if(i==PadButton.EAST){monitor.finish();app.ui.post{runCatching{start.requestFocus()}}}}}
-   // The monitor is this page's while it holds [hold]: a page still sliding out leaves a newer test page's monitor alone.
-   DisposableEffect(pad.deviceId){
-    monitor.deviceId=pad.deviceId;monitor.onHold=hold
-    onDispose{if(monitor.onHold===hold)monitor.reset()}
-   }
-   // Reset swaps the findings without taking the monitor down.
-   SideEffect{if(monitor.onHold===hold)monitor.test=test}
+   LocalPadTest(app.padMonitor,pad.deviceId,test,start,app.ui.post){shown=it}
    DisposableEffect(lights){if(canLight)lights?.color(light);onDispose{lights?.close()}}
-   LaunchedEffect(Unit){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(true){shown=monitor.reading;delay(100)}}}
   }
   is PadRef.Remote->LaunchedEffect(pad){
    if(features.light)setLight(light)
@@ -142,16 +128,16 @@ fun PadTestScreen(app:TvApp,pad:PadRef){
     PadArt(family,Modifier.fillMaxWidth().aspectRatio(PAD_ART_RATIO).clip(RoundedCornerShape(Tv.CardRadius)).background(Tv.Surface).padding(10.dp),
      reading=live,tested={test.tested},light={if(!canLight)null else if(light<0)Color.Transparent else Color(0xFF000000.toInt() or light)})
     Spacer(Modifier.height(10.dp))
-    Checklist(checklist,names,shown,test)
+    PadChecklist(checklist,names,shown,test,TV_TEST)
    }
    Column(Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-    Card("Sticks",sticksVerdict(test)){
-     Row(horizontalArrangement=Arrangement.spacedBy(16.dp)){for(n in 0..1)StickBlock(n,test,live,shown)}
+    PadTestCard("Sticks",sticksVerdict(test),TV_TEST){
+     Row(horizontalArrangement=Arrangement.spacedBy(16.dp)){for(n in 0..1)PadStick(n,test,live,shown,TV_TEST)}
     }
-    Card("Triggers",triggersVerdict(test)){
-     for(n in 0..1)TriggerRow(names[PadButton.LT+n],n,test,shown)
+    PadTestCard("Triggers",triggersVerdict(test),TV_TEST){
+     for(n in 0..1)PadTrigger(names[PadButton.LT+n],n,test,shown,TV_TEST)
     }
-    if(!local&&(features.touchpad||features.gyro))Card(if(features.touchpad)"Touchpad and motion" else "Motion",if((!features.touchpad||test.touched)&&(!features.gyro||test.moved))"Tested" else "Not tested"){
+    if(!local&&(features.touchpad||features.gyro))PadTestCard(if(features.touchpad)"Touchpad and motion" else "Motion",if((!features.touchpad||test.touched)&&(!features.gyro||test.moved))"Tested" else "Not tested",TV_TEST){
      Txt(touchLine(shown,features.touchpad),Tv.Row.copy(fontFamily=FontFamily.Monospace))
     }
     if(local)TvButton("Start test",{test=PadTest();app.padMonitor.start()},Modifier.focusRequester(start).remembered("padtest","start",first=true),kind=ButtonKind.PRIMARY)
@@ -166,70 +152,6 @@ fun PadTestScreen(app:TvApp,pad:PadRef){
    }
   }
  }
- }
-}
-
-/** One measuring card: title and what it found so far, then its content. */
-@Composable
-private fun Card(title:String,verdict:String,content:@Composable ()->Unit){
- Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Tv.CardRadius)).background(Tv.Surface).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-  Row{
-   Txt(title,Tv.ScreenTitle);Spacer(Modifier.weight(1f))
-   Txt(verdict,Tv.Caption.copy(color=when(verdict){"Not tested"->Tv.Muted;"Possible drift","Stops short of 100%"->Tv.Warn;else->Tv.Ok}))
-  }
-  content()
- }
-}
-
-/** Buttons pressed at least once: a bar each, green once pressed, accent while held. */
-@Composable
-private fun Checklist(buttons:List<Int>,names:List<String>,r:PadReading,test:PadTest){
- Row{
-  Txt("Buttons pressed",Tv.Caption);Spacer(Modifier.weight(1f))
-  Txt("${test.testedCount(buttons)} / ${buttons.size}",Tv.Caption.copy(color=Tv.Foreground,fontWeight=FontWeight.SemiBold))
- }
- Spacer(Modifier.height(4.dp))
- buttons.chunked(12).forEach{row->
-  Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-   row.forEach{i->
-    val on=(r.buttons.getOrNull(i)?:0f)>0.5f
-    Column(Modifier.width(31.dp),horizontalAlignment=Alignment.CenterHorizontally){
-     Spacer(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(if(on)Tv.Accent else if(test.tested[i])Tv.Ok else Tv.Line))
-     Txt(names[i],Tv.Hint.copy(color=if(test.tested[i])Tv.Foreground else Tv.Muted))
-    }
-   }
-  }
- }
-}
-
-@Composable
-private fun StickBlock(n:Int,test:PadTest,live:()->PadReading,shown:PadReading){
- val s=test.sticks[n]
- Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-  StickPlot(n,test,live,Modifier.size(84.dp).clip(RoundedCornerShape(Tv.ControlRadius)).background(Tv.Background))
-  Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
-   Txt(if(n==0)"Left" else "Right",Tv.Caption)
-   // Kept left to right, so in Arabic a minus stays before its number.
-   Txt("\u2066%.2f, %.2f\u2069".format(Locale.ROOT,shown.axes[n*2],shown.axes[n*2+1]),Tv.Row.copy(fontWeight=FontWeight.SemiBold))
-   Txt("Error "+(circularity(s)?.let{"%.1f%%".format(Locale.ROOT,it*100)}?:"–"),Tv.Caption)
-   val drift=s.drift
-   Txt("Drift "+(drift?.let{"%.3f".format(Locale.ROOT,it)}?:"–"),Tv.Caption.copy(color=when{drift==null->Tv.Muted;drift>DRIFT_LIMIT->Tv.Warn;else->Tv.Ok}))
-  }
- }
-}
-
-@Composable
-private fun TriggerRow(name:String,n:Int,test:PadTest,shown:PadReading){
- val t=test.triggers[n];val v=shown.buttons[PadButton.LT+n].coerceIn(0f,1f)
- fun pct(x:Float)="${(x*100).toInt()}%"
- Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-  Txt(name,Tv.Row.copy(fontWeight=FontWeight.SemiBold),Modifier.width(36.dp))
-  Canvas(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Tv.Background)){
-   drawRect(Tv.Accent,size=Size(size.width*v,size.height))
-   if(t.peak>0)drawRect(Tv.Warn,Offset(size.width*t.peak-2f,0f),Size(2f,size.height))
-  }
-  Txt(pct(v),Tv.Row,Modifier.width(44.dp))
-  Txt("Peak ${if(t.peak>0)pct(t.peak) else "–"} · Release ${t.release?.let(::pct)?:"–"}",Tv.Caption)
  }
 }
 

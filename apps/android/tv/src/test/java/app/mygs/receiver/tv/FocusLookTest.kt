@@ -1,6 +1,12 @@
 package app.mygs.receiver.tv
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.graphics.luminance
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -41,6 +47,24 @@ class FocusLookTest {
   assertFalse(isFastMove(400))
   // The first press ever (lastMoveAt 0) is a huge gap, and a clock that went back is not a repeat.
   assertFalse(isFastMove(-5))
+ }
+ /** A new item at rest asks for no frame, and focus lost before the lift's first frame still ends the lift. */
+ @Test fun anItemAtRestDoesNotAnimate()=runBlocking{
+  var frames=0
+  val clock=object:MonotonicFrameClock{
+   override suspend fun <R> withFrameNanos(onFrame:(Long)->R):R{yield();return onFrame(++frames*16_000_000L)}
+  }
+  withContext(clock){
+   val p=Animatable(0f)
+   p.settle(0f,Motion.peer())
+   assertEquals(0,frames)
+   launch{p.settle(1f,Motion.focus())};yield()
+   assertTrue(p.isRunning);assertEquals(0f,p.value,0f)
+   p.settle(0f,Motion.peer());yield()
+   assertFalse(p.isRunning);assertEquals(0f,p.value,0f)
+   p.settle(1f,Motion.focus())
+   assertEquals(1f,p.value,0f)
+  }
  }
  @Test fun motionIsSlowAndSoft(){
   assertEquals(listOf(160,220,300,340),listOf(Motion.MICRO,Motion.FOCUS,Motion.PEER,Motion.DRILL))

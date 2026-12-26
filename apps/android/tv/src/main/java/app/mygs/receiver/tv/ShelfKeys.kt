@@ -8,14 +8,10 @@ enum class ShelfZone{COVER,DETAILS}
 /** Whether the owner has opened the selected game: its buttons and details, not its cover alone. */
 internal fun opensGame(zone:ShelfZone)=zone==ShelfZone.DETAILS
 
-enum class ShelfInput{A,B,UP,DOWN,Y}
+enum class ShelfInput{B,UP,DOWN,Y}
 
 sealed interface ShelfMove{
  data class Focus(val zone:ShelfZone):ShelfMove
- /** Run the focused cover's main action (Wake, Play, Resume or Install). */
- object RunMain:ShelfMove
- /** No main action: the caller plays the error cue and opens the game view on its buttons. */
- object Error:ShelfMove
  /** Y on a cover or in its game view opens More. */
  object Menu:ShelfMove
  /** Up from a cover: the active tab, by its requester; a spatial search would land on the tab above the cover. */
@@ -26,9 +22,8 @@ sealed interface ShelfMove{
 }
 
 /** [onButtons]: focus is on the game view's buttons, its top, where Up goes back to the cover. */
-fun shelfKey(zone:ShelfZone,key:ShelfInput,hasMain:Boolean,onButtons:Boolean):ShelfMove=when(zone){
+fun shelfKey(zone:ShelfZone,key:ShelfInput,onButtons:Boolean):ShelfMove=when(zone){
  ShelfZone.COVER->when(key){
-  ShelfInput.A->if(hasMain)ShelfMove.RunMain else ShelfMove.Error
   // One move into the game view, its main button focused.
   ShelfInput.DOWN->ShelfMove.Focus(ShelfZone.DETAILS)
   ShelfInput.UP->ShelfMove.Tabs
@@ -44,7 +39,7 @@ fun shelfKey(zone:ShelfZone,key:ShelfInput,hasMain:Boolean,onButtons:Boolean):Sh
 
 /** Consume Y and X before they can reach a focused clickable or Android's fallback. */
 internal fun shelfFaceKey(zone:ShelfZone,code:Int,action:Int,repeat:Int,menuAllowed:Boolean=true):ShelfMove=when(code){
-  KeyEvent.KEYCODE_BUTTON_Y->if(menuAllowed&&action==KeyEvent.ACTION_DOWN&&repeat==0)shelfKey(zone,ShelfInput.Y,true,false) else ShelfMove.Consume
+  KeyEvent.KEYCODE_BUTTON_Y->if(menuAllowed&&action==KeyEvent.ACTION_DOWN&&repeat==0)shelfKey(zone,ShelfInput.Y,false) else ShelfMove.Consume
   KeyEvent.KEYCODE_BUTTON_X->ShelfMove.Consume
   else->ShelfMove.Pass
 }

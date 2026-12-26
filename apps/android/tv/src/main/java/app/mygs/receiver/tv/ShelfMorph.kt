@@ -10,8 +10,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import kotlin.math.abs
-import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 /** Shelf covers: smaller than the grid's so the selected game's buttons show under the row; decoded at the grid's size (106 dp). */
@@ -94,8 +93,6 @@ private const val DETAILS_START=0.5f
 const val DETAILS_AHEAD_MS=350L
 /** Far below the screen: the details at rest. */
 private const val DETAILS_AWAY=100_000f
-/** The details lie under the head while open or moving ([expanded]), or composed ahead at rest ([ready]). */
-fun detailsLaidOut(expanded:Boolean,ready:Boolean)=expanded||ready
 /**
  * Of the [total] items under the Shelf's head (the details, then each page section), how many are laid out now: all
  * once [expanded], else the [staged] ones composed ahead at rest, one more a frame ([ShelfMorph.staged]).
@@ -137,23 +134,20 @@ class ShelfMorph(private val open:()->Boolean,private val returning:()->Boolean)
  val place=Modifier.onPlaced{placed=it}
  /** Off a cover or moving: the details are composed (unseen until they come in) and the cover decodes at its size. */
  val expanded by derivedStateOf{!returning()||p.value>0f}
- /** The details are composed and measured ahead, while focus rests on a cover ([DETAILS_AHEAD_MS]): Down opens them ready. */
- var ready by mutableStateOf(false)
- /** The details are laid out under the head, open or ready; otherwise the head fills the Shelf and they are not composed. */
- val laidOut by derivedStateOf{detailsLaidOut(expanded,ready)}
  /**
-  * The items under the head composed ahead so far: one more a frame once [ready], so no one frame composes and lays out
-  * all of a game's details and sections (round 3 on the TV: 400 to 900 ms at rest, the remote waiting on it).
+  * The items under the head composed ahead so far, while focus rests on a cover ([DETAILS_AHEAD_MS]), so Down opens them
+  * ready: one more a frame, so no one frame composes and lays out all of a game's details and sections (round 3 on the
+  * TV: 400 to 900 ms at rest, the remote waiting on it).
   */
  var staged by mutableIntStateOf(0)
+ /** The details are laid out under the head, open or composed ahead; otherwise the head fills the Shelf and they are not composed. */
+ val laidOut by derivedStateOf{expanded||staged>0}
  /**
-  * Once [ready], stages the items under the head up to [ahead], one a [frame]. Called again when [ahead] grows: a page
+  * Stages the items under the head up to [ahead], one a [frame], until cancelled. It follows [ahead] as it grows: a page
   * that loads after the first ones were staged still comes in ahead, not all in the frame Down opens it.
   */
- suspend fun stageAhead(ahead:Int,frame:suspend()->Unit){
-  androidx.compose.runtime.snapshotFlow{ready}.first{it}
-  while(staged<ahead){frame();staged++}
- }
+ suspend fun stageAhead(ahead:()->Int,frame:suspend()->Unit)=
+  snapshotFlow(ahead).collect{n->while(staged<n){frame();staged++}}
 
  suspend fun go(details:Boolean){
   val to=if(details)1f else 0f

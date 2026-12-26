@@ -238,6 +238,17 @@ class RestartGameTest {
   assertEquals("1280x720",s.exactResolution)
   assertTrue(p.restart!!.rows(restartValues(s),listOf("picture:resolution")).isEmpty())
  }
+ /** A game continued from another device plays on Settings' own values, a matrix run too: a live pick there is kept nowhere. */
+ @Test fun a_live_pick_is_the_games_own_or_kept_nowhere(){
+  val prefs=FakePrefs();val general=ClientSettings(prefs);val game=GameStreamSettings(FakePrefs(),prefs).forGame(TestPlayer.TITLE)
+  for(s in listOf(general,game)){
+   val p=TestPlayer(s).playing();p.attached()
+   assertTrue(p.live!!.begin(JSONObject().put("display.resolution","1280x720")))
+   p.control("""{"mygs_action":"session.settings.apply","ok":true,"settings":{"applied":{"display.resolution":"1280x720"}}}""")
+  }
+  assertEquals("1280x720",game.exactResolution)
+  assertNull(general.exactResolution);assertNull(ClientSettings(prefs).exactResolution)
+ }
  @Test fun a_game_left_running_keeps_what_it_owes_after_another_game_played_here(){
   val s=ClientSettings(FakePrefs());val p=TestPlayer(s)
   val a=TestPlayer.GAME;val b=a.copy(id="2".repeat(64))

@@ -1,6 +1,6 @@
 <resources>
  <style name="Theme.MygsTv.Base" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
-  <item name="android:windowBackground">@drawable/tv_start</item>
+  <item name="android:windowBackground">@drawable/start_window</item>
  </style>
  <style name="Theme.MygsTv" parent="Theme.MygsTv.Base"/>
 </resources>

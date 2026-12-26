@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -55,7 +56,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import app.mygs.ui.R
 import app.mygs.core.art.*
 import app.mygs.core.library.*
 import app.mygs.core.panel.*
@@ -84,6 +84,8 @@ fun GamePanel(
  app:TvApp,open:Boolean,title:Title,game:Game,target:PageTarget,page:Page?,
  data:GamePanelData,launch:(String)->Unit,onClose:()->Unit,
 ){
+ // Closed, none of its tabs and rows are built: the page around it recomposes often.
+ val progress=panelSlide(open)?:return
  val ui=app.ui
  // This game's values, read again after a reset or once its host's values arrive.
  var values by remember(title.key,game.hostId,game.id,app.hostValues.version){mutableStateOf(app.valuesFor(title,game))}
@@ -107,26 +109,23 @@ fun GamePanel(
  val rows=remember{FocusRequester()}
  /** Raised by LB/RB: once the new tab's rows are drawn, focus goes into them (or stays on the anchor when it has none). */
  var stepped by remember{mutableStateOf(0)}
- /** Holds focus without a ring while a tab's rows are replaced; focusable only then, so no arrow key finds it. */
- val anchor=remember{FocusRequester()}
- var parked by remember{mutableStateOf(false)}
- val anchorHeld=remember{booleanArrayOf(false)}
+ val anchor=remember{SheetAnchor()}
  // Opening parks focus on the anchor, then it moves into the first tab's rows.
- LaunchedEffect(open,active.id){if(open){advanced=false;returned=false;parked=true;stepped++}}
+ LaunchedEffect(open,active.id){if(open){advanced=false;returned=false;anchor.open();stepped++}}
  /** LB/RB and LT/RT switch the tab in place: focus never passes through the rail, so the ring does not travel and no name tip shows. */
  fun step(delta:Int){
   val next=stepTab(tabs,active,delta)
   if(next.id==active.id)return
   ui.cue(Cue.PAGE);data.tab=next.id;advanced=false;returned=false
   // The rows being left are gone at the next frame: the anchor holds focus until the new ones are drawn.
-  parked=true;runCatching{anchor.requestFocus()}
+  anchor.park()
  }
  LaunchedEffect(stepped){if(stepped>0){
   repeat(2){withFrameNanos{}}
   if(!returned||!runCatching{advancedRow.requestFocus()}.getOrDefault(false))runCatching{rows.requestFocus()}
  }}
  /** Opens or leaves the Advanced rows: the anchor holds focus until the new rows are drawn. */
- fun showAdvanced(open:Boolean){advanced=open;returned=!open;parked=true;runCatching{anchor.requestFocus()};stepped++}
+ fun showAdvanced(open:Boolean){advanced=open;returned=!open;anchor.park();stepped++}
  // Advanced has its own list position so Back can focus the opener at its old scroll position.
  val mainScroll=remember(active.id){LazyListState()}
  val scroll=if(advanced)remember(active.id){LazyListState()} else mainScroll
@@ -137,12 +136,8 @@ fun GamePanel(
  var tip by remember{mutableStateOf(false)}
  LaunchedEffect(active.id,open){if(open){tip=true;kotlinx.coroutines.delay(1200);tip=false}}
  // The anchor takes focus only while parked: a focused row that leaves (Pause, once the download ends) hands it to the rows.
- PanelSheet(open,PANEL_WIDTH,{if(advanced){ui.cue(Cue.BACK);showAdvanced(false)} else onClose()},anchor,rows){
-  Column(Modifier.fillMaxSize().onKeyEvent{e->
-   val d=when(e.key){Key.ButtonL1,Key.ButtonL2->-1;Key.ButtonR1,Key.ButtonR2->1;else->return@onKeyEvent false}
-   if(e.type==KeyEventType.KeyDown)step(d)
-   true
-  }){
+ PanelSheet(open,PANEL_WIDTH,{if(advanced)showAdvanced(false) else onClose()},anchor.focus,progress,rows){
+  Column(Modifier.fillMaxSize().tabKeys(::step)){
    Row(Modifier.weight(1f).fillMaxWidth().padding(top=10.dp)){
     // The rail shows where you are; it never takes focus. Over the rows, so a tab's name can float on them.
     Column(Modifier.zIndex(1f).width(TAB+RAIL_PAD*2).fillMaxHeight()
@@ -153,9 +148,7 @@ fun GamePanel(
     BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()){
     val columns=pageCardColumns(maxWidth-26.dp)
     // When rows change, the anchor keeps focus inside the sheet.
-    Box(Modifier.size(1.dp).focusRequester(anchor).focusProperties{canFocus=parked}
-     .onFocusChanged{if(it.isFocused)anchorHeld[0]=true else if(anchorHeld[0]){anchorHeld[0]=false;parked=false}}
-     .onKeyEvent{e->e.key==Key.DirectionLeft||e.key==Key.DirectionRight||e.key==Key.DirectionUp||e.key==Key.DirectionDown}.focusable())
+    anchor.Spot()
     // The rows: Up and Down stay among them (past an end they show the rest of a long text);
     // Left on a row that does not use it does nothing.
     LazyColumn(Modifier.fillMaxSize().focusRequester(rows)
@@ -181,12 +174,7 @@ fun GamePanel(
       if(advanced)item("advanced:heading"){Heading("Advanced",first=true)}
       items(all.filter{it.advanced==advanced},key={"setting:${it.key}"}){row->
        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-        SpecControl(row.spec)
-        row.note?.let{Txt(it,Tv.Hint,Modifier.padding(start=12.dp),maxLines=2)}
-        if(row.key==PAD_ROW){if(app.hostValues.controllerTypeChanged(game))LinkRow("Changed for this game","Reset"){app.hostValues.changeControllerType(game,null)} else Txt("Default",Tv.Hint,Modifier.padding(start=12.dp),maxLines=1)}
-        else if(row.key==LAYOUT_ROW){if(app.hostValues.layoutChanged(game))LinkRow("Changed for this game","Reset"){app.hostValues.changeLayout(game,null)} else Txt("Default",Tv.Hint,Modifier.padding(start=12.dp),maxLines=1)}
-        else if(app.games.custom(title,row.key))LinkRow("Changed for this game","Reset"){app.hostValues.reset(title,game,row.key);rebuilt()}
-        else Txt("Default",Tv.Hint,Modifier.padding(start=12.dp),maxLines=1)
+        GameSettingRow(row,title,game,app.games,app.hostValues,::rebuilt)
        }
       }
       if(!advanced&&all.any{it.advanced})item("advanced:open"){
@@ -197,7 +185,12 @@ fun GamePanel(
       }
      }
      when(active.id){
-      "maintenance"->item("maintenance"){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){MaintenanceTab(app,title,game,target,data)}}
+      "maintenance"->item("maintenance"){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+       MaintenanceRows(app.model,app.asks,title,game,target,data,MaintenanceLook("Installation",uninstallQuestion(title.name),
+        row={label,value,ink,act->PanelRow(label,ink=ink,onClick=act){Txt(value,Tv.Row.copy(color=Tv.Muted),Modifier.widthIn(max=200.dp))}},
+        busy={PanelRow(it){Spinner(16.dp,Tv.Muted)}},heading={text,first->Heading(text,first)},
+        confirm={question,action,danger,lines,cancel,close,accept->ConfirmWindow(question,action,lines,cancel,danger,close,accept)}))
+      }}
       "advanced"->item("advanced:host"){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){AdvancedTab(app,game)}}
       "about"->item("about"){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){AboutTab(app,title,game)}}
      }
@@ -213,6 +206,25 @@ fun GamePanel(
    }
   }
  }
+}
+
+/** Holds focus without a ring while the rows of [GamePanel] or [PlayOverlay] are replaced; focusable only then, so no arrow key finds it. */
+internal class SheetAnchor {
+ val focus=FocusRequester()
+ private var parked by mutableStateOf(false)
+ private var held=false
+ /** It may take focus from now until focus has left it again. */
+ fun open(){parked=true}
+ fun park(){open();runCatching{focus.requestFocus()}}
+ @Composable fun Spot()=Box(Modifier.size(1.dp).focusRequester(focus).focusProperties{canFocus=parked}
+  .onFocusChanged{if(it.isFocused)held=true else if(held){held=false;parked=false}}
+  .onKeyEvent{e->e.key==Key.DirectionLeft||e.key==Key.DirectionRight||e.key==Key.DirectionUp||e.key==Key.DirectionDown}.focusable())
+}
+/** LB/RB and LT/RT switch a sheet's tab in place, round past the ends; its rail itself never takes focus. */
+internal fun Modifier.tabKeys(step:(Int)->Unit)=onKeyEvent{e->
+ val d=when(e.key){Key.ButtonL1,Key.ButtonL2->-1;Key.ButtonR1,Key.ButtonR2->1;else->return@onKeyEvent false}
+ if(e.type==KeyEventType.KeyDown)step(d)
+ true
 }
 
 /** A rail tab's id for one of the overlay's tabs, apart from the host page's own. */
@@ -236,46 +248,6 @@ private fun RailTab(t:PageTab,selected:Boolean,tip:Boolean,modifier:Modifier){
 /** A group's heading in a tab (desktop UI-Group); the first sits at the top. */
 @Composable
 private fun Heading(text:String,first:Boolean=false)=SettingSection(text,modifier=if(first)Modifier else Modifier.padding(top=10.dp))
-
-/** The installation's job on its host, then Hide or Show (every game has it). */
-@Composable
-private fun MaintenanceTab(app:TvApp,title:Title,game:Game,target:PageTarget,data:GamePanelData){
- val model=app.model
- val listed=jobFor(game,model.jobs(game.hostId))
- // Uninstalling shows at once after the confirmation and while the host's job runs, in place of Uninstall.
- val removing=uninstalling(game,listed,model.uninstallAsked(game))
- val job=listed?.takeIf{it.id.isNotEmpty()&&model.online(game.hostId)&&it.kind!="uninstall"}
- val actions=job?.let(::coverJobActions)?.takeIf{it.toggle!=null||it.cancel}
- if(job!=null&&actions!=null){
-  Heading(job.extension?.let{job.displayTitle}?:"Installation",first=true)
-  val status=coverStatus(job).let{s->listOfNotNull(s.label,s.percent?.takeUnless{s.busy}?.let{"$it%"}).joinToString(" ")}
-  actions.toggle?.let{PanelValue(it,status){data.job(target,if(it=="Pause")"pause" else "resume",job)}}
-  // Cancel asks first, about this job only: one that ended or was replaced takes its question with it.
-  var cancelling by remember(game.hostId,job.id){mutableStateOf(false)}
-  if(actions.cancel)PanelValue("Cancel",if(actions.toggle==null)status else ""){cancelling=true}
-  if(cancelling&&actions.cancel)CancelWindow(title.name,job,{cancelling=false}){cancelling=false;data.job(target,"cancel",job)}
- }
- // Uninstall asks first; focus starts on Cancel, as on the desktop.
- var asking by remember(game.hostId,game.id){mutableStateOf(false)}
- val removable=!removing&&canUninstall(game,listed,model.online(game.hostId))
- if(removable||removing)Heading("Installation",first=actions==null)
- if(removing)PanelRow("Uninstalling"){Spinner(16.dp,Tv.Muted)}
- else if(removable)PanelRow("Uninstall",ink=Tv.Danger,onClick={asking=true})
- // A dialog hidden because the copy stopped qualifying must not come back by itself.
- LaunchedEffect(removable){if(!removable)asking=false}
- if(asking&&removable)ConfirmWindow(uninstallQuestion(title.name),"Uninstall",listOf(UNINSTALL_LOST),close={asking=false}){
-  asking=false
-  // A second send is refused: the row turns into Uninstalling until the job ends or the host says no.
-  model.askUninstall(game)
-  // The host may ask about the saves it cannot simply remove: read now, its window opens over this panel.
-  data.uninstall(target,game){ok->if(ok)app.asks.askAbout(game.hostId,game.id) else model.uninstallAskEnded(game)}
- }
- Heading("Library",first=actions==null&&!removable&&!removing)
- // Hide and Show act on the whole title (every copy), as on the desktop.
- PanelValue(if(title.hidden)"Show" else "Hide",""){
-  model.mark(title,hidden=!title.hidden){who->data.note="$who could not save it";app.ui.cue(Cue.ERROR)}
- }
-}
 
 /** The host for this copy. Source settings occupy their served tabs. */
 @Composable
@@ -327,6 +299,5 @@ private fun AboutLine(label:String,value:String){
  }
 }
 
-/** The uninstall question and what it loses, worded as on the desktop. */
+/** The uninstall question, worded as on the desktop. */
 internal fun uninstallQuestion(name:String)="Uninstall $name?"
-internal const val UNINSTALL_LOST="Setup changes are lost. Mods and other files you added stay."

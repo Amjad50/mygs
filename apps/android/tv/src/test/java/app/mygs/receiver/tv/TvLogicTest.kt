@@ -18,11 +18,11 @@ class TvLogicTest {
 
  @Test fun back_closes_an_open_search_before_the_screen_answers(){
   val nav=TvNav();var closed=0;var screen=0
-  nav.onBack={screen++;false}
-  nav.closeSearch={closed++}
+  nav.layers.set(Layer(over=false){screen++;false},true)
+  nav.searchOpen=true;nav.search.back={closed++;true}
   assertTrue(nav.goBack())
   assertEquals(1,closed);assertEquals(0,screen)
-  nav.closeSearch=null
+  nav.searchOpen=false
   assertEquals(HOME_APP,nav.goBack())   // The first tab: MyGS TV may exit, MyGS Launcher stays.
   assertEquals(1,screen)
  }
@@ -76,33 +76,6 @@ class TvLogicTest {
   assertEquals(null,playingDevice(null,Roster(running=false),streamed,"GamingPc"))
   // The group's table wins.
   assertEquals("TV",playingDevice("TV",roster,streamed,"GamingPc"))
- }
-}
-
-/** In-memory SharedPreferences for JVM tests. */
-class FakePrefs:android.content.SharedPreferences {
- val map=mutableMapOf<String,Any?>()
- override fun getAll()=map
- override fun getString(k:String,d:String?)=map[k] as String? ?:d
- override fun getStringSet(k:String,d:MutableSet<String>?)=d
- override fun getInt(k:String,d:Int)=map[k] as Int? ?:d
- override fun getLong(k:String,d:Long)=map[k] as Long? ?:d
- override fun getFloat(k:String,d:Float)=map[k] as Float? ?:d
- override fun getBoolean(k:String,d:Boolean)=map[k] as Boolean? ?:d
- override fun contains(k:String)=k in map
- override fun registerOnSharedPreferenceChangeListener(l:android.content.SharedPreferences.OnSharedPreferenceChangeListener?){}
- override fun unregisterOnSharedPreferenceChangeListener(l:android.content.SharedPreferences.OnSharedPreferenceChangeListener?){}
- override fun edit()=object:android.content.SharedPreferences.Editor{
-  override fun putString(k:String,v:String?)=apply{map[k]=v}
-  override fun putStringSet(k:String,v:MutableSet<String>?)=this
-  override fun putInt(k:String,v:Int)=apply{map[k]=v}
-  override fun putLong(k:String,v:Long)=apply{map[k]=v}
-  override fun putFloat(k:String,v:Float)=apply{map[k]=v}
-  override fun putBoolean(k:String,v:Boolean)=apply{map[k]=v}
-  override fun remove(k:String)=apply{map.remove(k)}
-  override fun clear()=apply{map.clear()}
-  override fun commit()=true
-  override fun apply(){}
  }
 }
 

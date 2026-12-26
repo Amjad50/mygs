@@ -12,8 +12,8 @@ internal class VideoTimingDiagnostics(private val capacity:Int=256) {
   /** The window's mean in microseconds; null when it measured nothing. */
   fun meanUs():Long?=if(count>0)meanNs/1000 else null
  }
- data class Summary(val decoded:Metric,val lead:Metric,val audioDelay:Metric,val presented:Metric,
-  val surface:Metric,val scheduleError:Metric,val pending:Int,val evicted:Long,val cleared:Long,
+ data class Summary(val decoded:Metric,val presented:Metric,
+  val surface:Metric,val pending:Int,val evicted:Long,val cleared:Long,
   val unmatched:Long,val untrackedOutputs:Long,val callbackOverflow:Long,
   /** Frames handed to the surface that a newer frame replaced before a refresh showed them. */
   val superseded:Long=0,
@@ -26,14 +26,13 @@ internal class VideoTimingDiagnostics(private val capacity:Int=256) {
   fun add(ns:Long){count++;total+=ns;maximum=maxOf(maximum,ns)}
   fun take():Metric {val value=Metric(count,if(count==0L)0 else total/count,if(count==0L)0 else maximum);count=0;total=0;maximum=Long.MIN_VALUE;return value}
  }
- private data class Frame(val admittedNs:Long,var outputNs:Long?=null,var scheduledNs:Long=0,var decoderId:Long=0)
+ private data class Frame(val admittedNs:Long,var outputNs:Long?=null,var decoderId:Long=0)
  private data class Rendered(val ptsUs:Long,val timeNs:Long,val decoderId:Long)
  init {require(capacity>0)}
  private val pending=LinkedHashMap<Long,Frame>()
  private val callbacks=AtomicReferenceArray<Rendered?>(capacity)
  private val read=AtomicLong();private val write=AtomicLong();private val overflow=AtomicLong()
- private val decoded=Samples();private val lead=Samples();private val audioDelay=Samples()
- private val presented=Samples();private val surface=Samples();private val scheduleError=Samples()
+ private val decoded=Samples();private val presented=Samples();private val surface=Samples()
  private var evicted=0L;private var cleared=0L;private var unmatched=0L;private var untrackedOutputs=0L
  private var superseded=0L;private var maxDecoding=0
  private var drops=ArrayList<DropEvent>()
@@ -45,14 +44,12 @@ internal class VideoTimingDiagnostics(private val capacity:Int=256) {
   pending[ptsUs]=Frame(nowNs);maxDecoding=maxOf(maxDecoding,decoding())
  }
  /** A null scheduledNs means the decoded output was intentionally dropped. */
- fun output(ptsUs:Long,nowNs:Long,scheduledNs:Long?,audioDelayNs:Long?,decoderId:Long){
-  if(scheduledNs!=null)lead.add(scheduledNs-nowNs)
-  if(audioDelayNs!=null)audioDelay.add(audioDelayNs)
+ fun output(ptsUs:Long,nowNs:Long,scheduledNs:Long?,decoderId:Long){
   val frame=pending[ptsUs]
   if(frame==null){untrackedOutputs++;return}
   decoded.add(nowNs-frame.admittedNs)
   if(scheduledNs==null){pending.remove(ptsUs);drop(nowNs,DropCause.DECODER_STALL,ptsUs);return}
-  frame.outputNs=nowNs;frame.scheduledNs=scheduledNs;frame.decoderId=decoderId
+  frame.outputNs=nowNs;frame.decoderId=decoderId
  }
  fun rendered(ptsUs:Long,timeNs:Long,decoderId:Long){
   val next=write.get()
@@ -71,11 +68,11 @@ internal class VideoTimingDiagnostics(private val capacity:Int=256) {
     while(older.hasNext()){val entry=older.next();older.remove();if(entry.key==event.ptsUs)break;if(entry.value.outputNs!=null)superseded++ else evicted++
      drop(event.timeNs,if(entry.value.outputNs!=null)DropCause.SUPERSEDED else DropCause.DECODER_STALL,entry.key)}
     presented.add(event.timeNs-frame.admittedNs)
-    surface.add(event.timeNs-output);scheduleError.add(event.timeNs-frame.scheduledNs)
+    surface.add(event.timeNs-output)
    }
    next++;read.set(next)
   }
-  val result=Summary(decoded.take(),lead.take(),audioDelay.take(),presented.take(),surface.take(),scheduleError.take(),pending.size,evicted,cleared,unmatched,untrackedOutputs,overflow.getAndSet(0),superseded,decoding(),maxDecoding,drops)
+  val result=Summary(decoded.take(),presented.take(),surface.take(),pending.size,evicted,cleared,unmatched,untrackedOutputs,overflow.getAndSet(0),superseded,decoding(),maxDecoding,drops)
   evicted=0;cleared=0;unmatched=0;untrackedOutputs=0;superseded=0;maxDecoding=0;drops=ArrayList()
   return result
  }

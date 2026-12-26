@@ -17,6 +17,22 @@ class ShortcutKeysTest {
   assertEquals(ShortcutAction.CONSUME,keys.key(code,false,0,false,1,40,false,true))
  }
 
+ /** The Launcher's Menu: a tap opens Shortcuts as it is let go, a hold opens Android's settings, one press never both. */
+ @Test fun aHeldMenuOpensAndroidsSettingsAndATapShortcuts(){
+  val keys=ShortcutKeys(menuHolds=true)
+  fun menu(down:Boolean,at:Long,repeat:Int=0,canceled:Boolean=false,open:Boolean=false,heldMs:Long=0)=keys.key(KEYCODE_MENU,down,repeat,canceled,1,at,open,true,heldMs)
+  assertEquals(ShortcutAction.ARM_MENU,menu(true,10));assertEquals(ShortcutAction.OPEN,menu(false,10,heldMs=90))
+  assertEquals("the hold's timer comes too late",ShortcutAction.CONSUME,keys.menuHeld(10,true))
+  assertEquals("open, it closes at once",ShortcutAction.CLOSE,menu(true,20,open=true));assertEquals(ShortcutAction.CONSUME,menu(false,20))
+  assertEquals(ShortcutAction.ARM_MENU,menu(true,30));assertEquals(ShortcutAction.CONSUME,menu(true,30,repeat=1))
+  assertEquals(ShortcutAction.ANDROID,keys.menuHeld(30,true));assertEquals(ShortcutAction.CONSUME,menu(false,30,heldMs=900))
+  assertEquals(ShortcutAction.ARM_MENU,menu(true,40));assertEquals("let go before the timer ran",ShortcutAction.ANDROID,menu(false,40,heldMs=600))
+  assertEquals(ShortcutAction.ARM_MENU,menu(true,50));assertEquals(ShortcutAction.CONSUME,menu(false,50,canceled=true))
+  // The window lost focus, or a stream started, while it was held.
+  menu(true,60);keys.cancelSelect();assertEquals(ShortcutAction.CONSUME,keys.menuHeld(60,true));assertEquals(ShortcutAction.CONSUME,menu(false,60))
+  menu(true,70);assertEquals(ShortcutAction.CONSUME,keys.menuHeld(70,false))
+ }
+
  @Test fun startIsLeftToTheScreen(){
   for(open in listOf(false,true)){
    assertEquals(ShortcutAction.PASS,keys.key(KEYCODE_BUTTON_START,true,0,false,1,10,open,true))

@@ -167,7 +167,7 @@ fun withChrome(groups:List<RowGroup>,s:ClientSettings,autoBitrate:(Boolean)->Uni
   "streaming.video_codec" in keys->g.with(g.rows.after("streaming.video_codec",listOf(autoBitrateRow(s,autoBitrate))))
   "input.haptic_strength" in keys&&test!=null->g.with(g.rows.after("input.haptic_strength",listOf(testVibrationRow(test))))
   "updates.check_host" in keys&&updates==null->g.with(g.rows.filter{it.key!="updates.check_host"}).takeIf{it.rows.isNotEmpty()||it.advanced.isNotEmpty()}
-  "updates.check_host" in keys->g.with(g.rows.after("updates.check_host",updates.orEmpty().filter{it.key!="updates.check_host"}))
+  "updates.check_host" in keys->g.with(g.rows.after("updates.check_host",updates.orEmpty()))
   else->g
  }
 }

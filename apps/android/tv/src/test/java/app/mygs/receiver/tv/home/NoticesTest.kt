@@ -119,10 +119,4 @@ class NoticesTest {
   }finally{TvNotices.items.value=emptyList()}
  }
 
- @Test fun aDismissalItsHostNeverHeardIsListedAgain(){
-  fun kept(status:Int?):Boolean{var kept=false;dismissOnHost({status}){kept=true};return kept}
-  assertEquals(listOf(true,true,true),listOf(null,500,403).map(::kept))
-  assertEquals("taken, or no longer there",listOf(false,false),listOf(204,404).map(::kept))
- }
-
 }

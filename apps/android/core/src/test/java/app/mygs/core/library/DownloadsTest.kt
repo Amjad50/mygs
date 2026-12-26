@@ -152,28 +152,30 @@ class DownloadsTest {
 
     @Test
     fun jobRequestsUseTheSheetRoutes() {
-        val extensionCancel = downloadsJobRequest(build, "cancel")!!
-        assertEquals("POST", extensionCancel.method)
-        assertEquals("/mygs/v1/jobs/build/cancel", extensionCancel.path)
-        assertTrue(extensionCancel.body.getBoolean("keepData"))
-        assertEquals(1, extensionCancel.body.length())
-        val downloadCancel = downloadsJobRequest(download, "cancel")!!
-        assertEquals("POST", downloadCancel.method)
-        assertEquals("/mygs/v1/jobs/cancel", downloadCancel.path)
-        assertEquals("download", downloadCancel.body.getString("id"))
-        assertTrue(downloadCancel.body.getBoolean("keepData"))
-        assertEquals(2, downloadCancel.body.length())
-        assertEquals("/mygs/v1/jobs/pause", downloadsJobRequest(download, "pause")?.path)
-        assertEquals("/mygs/v1/jobs/resume", downloadsJobRequest(download.copy(state = "paused_by_user"), "resume")?.path)
-        assertNull(downloadsJobRequest(build, "resume"))
-        val retry = downloadsJobRequest(build.copy(state = "failed"), "resume")!!
-        assertEquals("/mygs/v1/jobs/resume", retry.path)
-        assertEquals("build", retry.body.getString("id"))
-        val list = downloadsListRequest()
-        assertEquals("GET", list.method)
-        assertEquals("/mygs/v1/jobs", list.path)
-        assertEquals("""["downloads","background"]""", list.body.getJSONArray("categories").toString())
-        assertEquals(1, list.body.length())
+        val (extensionPath, extensionBody) = jobActionRequest(build, "cancel")!!
+        assertEquals("/mygs/v1/jobs/build/cancel", extensionPath)
+        assertTrue(extensionBody.getBoolean("keepData"))
+        assertEquals(1, extensionBody.length())
+        val (cancelPath, cancelBody) = jobActionRequest(download, "cancel")!!
+        assertEquals("/mygs/v1/jobs/cancel", cancelPath)
+        assertEquals("download", cancelBody.getString("id"))
+        assertTrue(cancelBody.getBoolean("keepData"))
+        assertEquals(2, cancelBody.length())
+        assertEquals("/mygs/v1/jobs/pause", jobActionRequest(download, "pause")?.first)
+        assertEquals("/mygs/v1/jobs/resume", jobActionRequest(download.copy(state = "paused_by_user"), "resume")?.first)
+        assertNull(jobActionRequest(build, "resume"))
+        val (retryPath, retryBody) = jobActionRequest(build.copy(state = "failed"), "resume")!!
+        assertEquals("/mygs/v1/jobs/resume", retryPath)
+        assertEquals("build", retryBody.getString("id"))
+    }
+
+    @Test
+    fun aButtonSaysResumeForAStoppedJobAndRetryForAFailedOne() {
+        fun words(state: String) = download.copy(state = state).let { job -> jobActions(job).map { actionWord(job, it) } }
+        assertEquals(listOf("Pause", "Cancel"), words("running"))
+        assertEquals(listOf("Resume", "Cancel"), words("paused_by_user"))
+        assertEquals(listOf("Retry", "Cancel"), words("needs_owner"))
+        assertEquals(listOf("Retry"), words("failed"))
     }
 
     @Test

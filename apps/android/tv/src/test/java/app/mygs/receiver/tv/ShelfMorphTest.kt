@@ -18,10 +18,11 @@ class ShelfMorphTest {
  }
 
  /** The details are laid out open, while moving, or composed ahead at rest; not while focus only passes the covers. */
- @Test fun detailsAreLaidOutAheadOnlyOnceReady(){
-  assertTrue(detailsLaidOut(expanded=true,ready=false))
-  assertTrue(detailsLaidOut(expanded=false,ready=true))
-  assertEquals(false,detailsLaidOut(expanded=false,ready=false))
+ @Test fun detailsAreLaidOutAheadOnlyOnceStaged(){
+  assertTrue(ShelfMorph({true},{false}).laidOut)
+  val rest=ShelfMorph({false},{true})
+  assertEquals(false,rest.laidOut)
+  rest.staged=1;assertTrue(rest.laidOut)
   assertTrue(DETAILS_AHEAD_MS>0)
  }
 
@@ -168,14 +169,14 @@ class ShelfMorphTest {
   assertEquals(4,shelfStaged(true,0,4))
   assertEquals(0,shelfStaged(false,-1,4))
  }
- /** Staging waits for ready, then a page that loads later stages its sections too, from where it stopped. */
- @Test fun stagingWaitsForReadyAndFollowsALatePage()=kotlinx.coroutines.runBlocking{
+ /** One item a frame, and a page that loads later stages its sections too, from where it stopped. */
+ @Test fun stagingFollowsALatePage()=kotlinx.coroutines.runBlocking{
   val m=ShelfMorph({false},{true});var frames=0
-  val waiting=launch{m.stageAhead(1){frames++}}
-  kotlinx.coroutines.yield();assertEquals(0,m.staged)
-  m.ready=true;androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications();waiting.join()
-  assertEquals(1,m.staged)
-  m.stageAhead(4){frames++}
+  val ahead=androidx.compose.runtime.mutableIntStateOf(1)
+  val staging=launch{m.stageAhead({ahead.intValue}){frames++}}
+  repeat(5){kotlinx.coroutines.yield()};assertEquals(1,m.staged)
+  ahead.intValue=4;androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+  repeat(5){kotlinx.coroutines.yield()};staging.cancel()
   assertEquals(4,m.staged);assertEquals(4,frames)
  }
 }

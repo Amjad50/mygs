@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import app.mygs.core.panel.Page
 import app.mygs.core.panel.PageFeature
 import app.mygs.core.panel.PanelReply
+import app.mygs.core.panel.decodePageValue
 import app.mygs.core.panel.pageString
 import app.mygs.core.panel.parsePage
 import org.json.JSONObject
@@ -42,6 +43,8 @@ class DescribedSettings(
     /** The last reply by [key]. */
     private val served = mutableStateMapOf<String, String>()
     private val offline = HashMap<String, String>()
+    /** The reply parsed last by [key], with its page. */
+    private val parsed = HashMap<String, Pair<String, Page?>>()
     /** Bumped when a value changes here, so the rows show it. */
     private var revision by mutableStateOf(0)
 
@@ -74,6 +77,15 @@ class DescribedSettings(
         served[key] ?: offline[key] ?: (cache.load(key)?.takeIf { pageOf(it) != null } ?: bundled(page)?.let { JSONObject().put("page", JSONObject(it)).toString() })?.also { offline[key] = it }
     }
 
+    /** [drawn]'s page, parsed once per reply text: [groups] runs on every redraw. */
+    internal fun drawnPage(page: String): Page? {
+        val reply = drawn(page) ?: return null
+        val key = key(page)
+        val last = parsed[key]?.takeIf { it.first == reply }
+            ?: (reply to runCatching { parsePage(JSONObject(reply).getJSONObject("page")) }.getOrNull()).also { parsed[key] = it }
+        return last.second
+    }
+
     /** Reads [page] from the first online host that serves it; with none, the cached or bundled page stays drawn. */
     fun load(page: String) {
         lane(page).run { without.clear(); read = true }
@@ -84,7 +96,7 @@ class DescribedSettings(
     fun groups(page: String): List<RowGroup>? {
         revision
         val values = settings.registryValues() + lane(page).pending.mapValues { it.value.write.value }
-        return describedGroups(withValues(drawn(page) ?: return null, values) ?: return null, host ?: "the host") { w ->
+        return describedGroups(drawnPage(page)?.withValues(values) ?: return null, host ?: "the host") { w ->
             // A newer value takes the place of one not answered yet, and still replaces what the host last knew.
             val pending = lane(page).pending
             val now = pending[w.id]?.takeIf(::stands)?.let { Pending(w, it.before, it.undo) } ?: Pending(w, value(w.id), settings.undo(w.id))
@@ -116,7 +128,7 @@ class DescribedSettings(
         lane.pending.values.forEach { if (it.write.id in settings.registryValues()) body.getJSONObject("deviceValues").put(it.write.id, it.before ?: JSONObject.NULL) }
         write?.run {
             sent++
-            val section = drawn(page)?.let(::pageOf)?.sections?.firstOrNull { s -> s.items.any { it.id == this.write.id } }
+            val section = drawnPage(page)?.sections?.firstOrNull { s -> s.items.any { it.id == this.write.id } }
             body.put("section", section?.id ?: this.write.section).put("revision", section?.revision ?: this.write.revision)
                 .put("id", this.write.id).put("value", this.write.value ?: JSONObject.NULL)
         }
@@ -200,20 +212,10 @@ private fun pageOf(reply: String): Page? = runCatching {
     parsePage(page).takeIf { p -> p.sections.any { it.items.isNotEmpty() } }
 }.getOrNull()
 
-/** The served reply's page with every item this device keeps showing [values] (registry form), in place of the served ones. */
-internal fun withValues(reply: String, values: Map<String, Any?>): Page? = runCatching {
-    val page = JSONObject(reply).getJSONObject("page")
-    val sections = page.optJSONArray("sections")
-    if (sections != null) for (i in 0 until sections.length()) {
-        val items = sections.getJSONObject(i).optJSONArray("items") ?: continue
-        for (j in 0 until items.length()) {
-            val item = items.getJSONObject(j)
-            val id = item.optString("id")
-            if (id in values) item.put("value", values[id] ?: JSONObject.NULL)
-        }
-    }
-    parsePage(page)
-}.getOrNull()
+/** This page with every item this device keeps showing [values] (registry form), in place of the served ones. */
+internal fun Page.withValues(values: Map<String, Any?>): Page = copy(sections = sections.map { section ->
+    section.copy(items = section.items.map { if (it.id in values) it.copy(value = decodePageValue(values[it.id])) else it })
+})
 
 /** [page]'s description in a bundled `assets/settings/<form>.json` (`{vocabulary, pages: [{id, title, page}]}`), or null. */
 fun bundledPage(bundle: String?, page: String): String? = runCatching {

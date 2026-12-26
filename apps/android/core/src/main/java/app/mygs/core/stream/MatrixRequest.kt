@@ -35,7 +35,7 @@ data class MatrixRequest(
    val codec=StreamPreferences.Codec.entries.firstOrNull{it.wire==json.getString("codec")}?:error("Invalid codec")
    return MatrixRequest(token,game,width,height,number("fps",30..240),number("duration",1..1800),
     StreamPreferences(codec=codec,hdr=optional("hdr","on","off")=="on",audioCodec="opus",
-     fecScheme=optional("fec_scheme","auto","xor").takeIf{it=="xor"},earlyLoss=optional("early_loss","on","off")?.let{it=="on"},
+     fecScheme=optional("fec_scheme","auto","xor").takeIf{it=="xor"},earlyLoss=optional("early_loss","on","off")!="off",
      packetSize=optional("packet_size","standard","auto","1100","1000"),
      bitrateKbps=if(json.isNull("bitrate_mbps"))null else number("bitrate_mbps",1..360)*1000,
      fec=choice("fec","adaptive","on","off")!="off",fecAdaptive=json.getString("fec")=="adaptive",videoTransport=choice("video_transport","udp","quic"),

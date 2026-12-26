@@ -1,32 +1,14 @@
 package app.mygs.receiver.tv
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import app.mygs.core.join.Roster
-import app.mygs.ui.LiveDot
 import app.mygs.ui.PlayerSeats
 import app.mygs.ui.SeatSizes
 
 // The TV's now-playing parts: the desktop's NowPlaying.svelte.
-
-/** The pill under the logo while the game runs: the breathing light and where it plays. */
-@Composable
-fun PlayingChip(text:String){
- Row(Modifier.clip(RoundedCornerShape(Tv.ControlRadius)).background(Tv.Ok.copy(alpha=0.16f)).padding(horizontal=12.dp,vertical=5.dp),
-  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-  LiveDot(10.dp)
-  Txt(text,Tv.Row.copy(color=Tv.Ok,fontWeight=FontWeight.SemiBold))
- }
-}
 
 /** Which seat has focus after seat [i] gained or lost it: a seat that lost it does not clear the one that has it now. */
 internal fun seatHeld(now:Int?,i:Int,focused:Boolean)=if(focused)i else now.takeUnless{it==i}

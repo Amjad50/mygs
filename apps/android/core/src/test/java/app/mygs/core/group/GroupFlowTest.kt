@@ -43,16 +43,6 @@ class GroupFlowTest {
   assertEquals(99,(reduce(invited,Event.Tick) as Screen.Invited).secondsLeft)
  }
 
- @Test fun join_phase_names_the_group_first_only_when_both_are_alone(){
-  val alone=Screen.Approving("r","Phone",listOf(1,2,3),"Home")
-  assertEquals(JoinPhase.Name,joinPhase(alone,false))
-  assertEquals(JoinPhase.Pick,joinPhase(alone,true))
-  assertEquals(JoinPhase.Pick,joinPhase(alone.copy(groupNameField=null),false))
-  assertEquals(JoinPhase.Pick,joinPhase(Screen.Asking(7,"studybook",75),false))
-  assertEquals(JoinPhase.Pick,joinPhase(Screen.Invited("r","Sam","studybook",listOf(1,2,3)),false))
-  assertEquals(JoinPhase.None,joinPhase(Screen.Alone(),false))
- }
-
  @Test fun group_name_field_defaults_to_home(){
   val incoming=listOf(Incoming("r","studybook","computer",listOf(1,2,3),120))
   val alone=reduce(Screen.Alone(),Event.Status(status(incoming=incoming))) as Screen.Approving
@@ -80,7 +70,6 @@ class GroupFlowTest {
   assertEquals(Screen.Alone(),reduce(removed,Event.Dismissed))
   // In a group again meanwhile: there is nothing left to tell.
   assertEquals(Screen.InGroup(home),reduce(removed,Event.Status(status(home))))
-  assertEquals(Screen.Removed,reduce(Screen.InGroup(home),Event.RemovedReply))
  }
 
  /** The group gives a device its colour: the apps only draw it. Null for the only one of its kind, missing from an older library. */

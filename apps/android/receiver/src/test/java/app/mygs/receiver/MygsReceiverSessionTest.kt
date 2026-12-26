@@ -54,11 +54,11 @@ class MygsReceiverSessionTest {
   val replies=CopyOnWriteArrayList<String>()
   override fun onControl(generation:Long,json:String){replies.add(json)}
   override fun onFeedback(generation:Long,json:String){}
-  override fun onError(generation:Long,message:String){throw AssertionError(message)}
+  override fun onError(generation:Long,message:String,reason:String?){throw AssertionError(message)}
  }
  private fun waitFor(test:()->Boolean){val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(!test()){if(System.nanoTime()>until)fail("Worker did not reach expected state");Thread.sleep(2)}}
  private fun session(wire:Wire,players:MutableList<Player>,listener:Listener=Listener(),executor:Executor=Executor{it.run()},takesAudio:Boolean=false) =
-  MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,executor,false,wire,{Player(takes=takesAudio).also{players.add(it)}},null)
+  MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,executor,wire,{Player(takes=takesAudio).also{players.add(it)}})
  /** The close goes out on the session that plays the game; its connection is let go only after the host has it and answered. */
  @Test fun closingTheGameKeepsTheConnectionUntilTheHostHasTheClose(){
   val wire=Wire();val players=CopyOnWriteArrayList<Player>();val session=session(wire,players)
@@ -118,12 +118,10 @@ class MygsReceiverSessionTest {
   waitFor{listener.replies.size==1};assertTrue(players.isEmpty())
   session.close();session.close();assertEquals(1,wire.closed);assertFalse(session.command("{}"))
  }
- @Test fun replacedOrClosedGenerationCannotDeliverQueuedCallbacks() {
-  val tasks=LinkedBlockingQueue<Runnable>();val first=Listener();val second=Listener();val wire=Wire()
-  val session=session(wire,CopyOnWriteArrayList(),first,Executor{tasks.put(it)})
-  wire.reply("{\"ok\":true}");val stale=tasks.poll(3,TimeUnit.SECONDS)!!
-  session.setListener(second,Executor{tasks.put(it)});stale.run();assertTrue(first.replies.isEmpty());assertTrue(second.replies.isEmpty())
-  wire.reply("{\"ok\":true}");val closing=tasks.poll(3,TimeUnit.SECONDS)!!;session.close();closing.run();assertTrue(second.replies.isEmpty())
+ @Test fun closedGenerationCannotDeliverQueuedCallbacks() {
+  val tasks=LinkedBlockingQueue<Runnable>();val listener=Listener();val wire=Wire()
+  val session=session(wire,CopyOnWriteArrayList(),listener,Executor{tasks.put(it)})
+  wire.reply("{\"ok\":true}");val closing=tasks.poll(3,TimeUnit.SECONDS)!!;session.close();closing.run();assertTrue(listener.replies.isEmpty())
  }
  @Test fun surfaceReplacementHasOneOwnerAndFreshReferenceGateAndMute() {
   val wire=Wire();val players=CopyOnWriteArrayList<Player>();val session=session(wire,players)
@@ -212,7 +210,7 @@ class MygsReceiverSessionTest {
  @Test fun aRebuildMakesANewPlaybackOnTheSameSurfaceWithTheNewLatencyAndAsksForAKeyFrame() {
   val wire=Wire();val players=CopyOnWriteArrayList<Player>();val built=CopyOnWriteArrayList<LatencyProfile>()
   val latency=java.util.concurrent.atomic.AtomicReference(LatencyProfile.LOW)
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),Listener(),Executor{it.run()},false,wire,{built.add(latency.get());Player().also{players.add(it)}},null,false,latency)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),Listener(),Executor{it.run()},wire,{built.add(latency.get());Player().also{players.add(it)}},false,latency)
   val request="""{"type":"request_keyframe"}"""
   try{
    // Nothing to rebuild before a Surface: the playback is built once it arrives.
@@ -239,9 +237,9 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener{
    override fun onControl(generation:Long,json:String){}
    override fun onFeedback(generation:Long,json:String){}
-   override fun onError(generation:Long,message:String){errors.add(message)}
+   override fun onError(generation:Long,message:String,reason:String?){errors.add(message)}
   }
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},false,wire,{Player().also{players.add(it)}},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},wire,{Player().also{players.add(it)}})
   try{
    session.setSurface(Surface(null as android.graphics.SurfaceTexture?))
    val initial=VideoStream("av1",1920,1080,60,false)
@@ -302,23 +300,23 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){session.setSurface(null);closedAtReturn=players[0].closed;detached.countDown()}
    override fun onFeedback(generation:Long,json:String){}
-   override fun onError(generation:Long,message:String){}
+   override fun onError(generation:Long,message:String,reason:String?){}
   }
-  session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},false,wire,{Player().also{players.add(it)}},null)
+  session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},wire,{Player().also{players.add(it)}})
   session.setSurface(Surface(null as android.graphics.SurfaceTexture?));wire.reply("{\"ok\":true}")
   assertTrue(detached.await(3,TimeUnit.SECONDS));assertEquals("setSurface(null) must acknowledge decoder release even on worker callbacks",1,closedAtReturn);session.close()
  }
 
- @Test fun controllerReplacementAndInputGateFenceQueuedFeedback() {
+ @Test fun disconnectAndInputGateFenceQueuedFeedback() {
   val wire=Wire();val tasks=LinkedBlockingQueue<Runnable>();val feedback=AtomicInteger()
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){}
    override fun onFeedback(generation:Long,json:String){feedback.incrementAndGet()}
-   override fun onError(generation:Long,message:String){}
+   override fun onError(generation:Long,message:String,reason:String?){}
   }
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{tasks.put(it)},false,wire,{Player()},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{tasks.put(it)},wire,{Player()})
   wire.packets.put(byteArrayOf(4)+"{\"kind\":\"rumble\"}".toByteArray());val stale=tasks.poll(3,TimeUnit.SECONDS)!!
-  session.clearFeedback();stale.run();assertEquals(0,feedback.get())
+  session.command("{\"type\":\"disconnect\"}");stale.run();assertEquals(0,feedback.get())
   wire.packets.put(byteArrayOf(4)+"{\"kind\":\"rumble\"}".toByteArray());val gated=tasks.poll(3,TimeUnit.SECONDS)!!
   session.setInputEnabled(false);gated.run();assertEquals(0,feedback.get());session.close()
  }
@@ -330,9 +328,9 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){closeInCallback()}
    override fun onFeedback(generation:Long,json:String){closeInCallback()}
-   override fun onError(generation:Long,message:String){failure.set(AssertionError(message));finished.countDown()}
+   override fun onError(generation:Long,message:String,reason:String?){failure.set(AssertionError(message));finished.countDown()}
   }
-  session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,executor,false,wire,{Player()},null)
+  session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,executor,wire,{Player()})
   try {
    wire.packets.put(byteArrayOf(packetKind.toByte())+"{\"ok\":true,\"kind\":\"rumble\"}".toByteArray())
    assertTrue("Listener must finish closing its session",finished.await(3,TimeUnit.SECONDS))
@@ -353,9 +351,9 @@ class MygsReceiverSessionTest {
    val listener=object:MygsReceiverSession.Listener {
     override fun onControl(generation:Long,json:String){}
     override fun onFeedback(generation:Long,json:String){}
-    override fun onError(generation:Long,message:String){errors.add(message)}
+    override fun onError(generation:Long,message:String,reason:String?){errors.add(message)}
    }
-   val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},false,wire,{player},null)
+   val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},wire,{player})
    try{
     session.setSurface(Surface(null as android.graphics.SurfaceTexture?))
     assertEquals(listOf("$failAt setup failure"),errors)
@@ -372,9 +370,9 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){admitted.countDown();try{release.await(3,TimeUnit.SECONDS)}finally{completed.countDown()}}
    override fun onFeedback(generation:Long,json:String){}
-   override fun onError(generation:Long,message:String){}
+   override fun onError(generation:Long,message:String,reason:String?){}
   }
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,callbacks,false,wire,{Player()},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,callbacks,wire,{Player()})
   try{
    wire.reply("{\"ok\":true}");assertTrue(admitted.await(3,TimeUnit.SECONDS))
    closer.submit{session.close()}.get(500,TimeUnit.MILLISECONDS)
@@ -389,9 +387,9 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){}
    override fun onFeedback(generation:Long,json:String){delivered.incrementAndGet()}
-   override fun onError(generation:Long,message:String){}
+   override fun onError(generation:Long,message:String,reason:String?){}
   }
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{tasks.put(it)},false,wire,{Player()},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{tasks.put(it)},wire,{Player()})
   try{
    session.setInputEnabled(false);wire.packets.put(byteArrayOf(4)+"{\"kind\":\"rumble\"}".toByteArray())
    wire.reply("{\"ok\":true}");val first=tasks.poll(3,TimeUnit.SECONDS)!!
@@ -403,7 +401,7 @@ class MygsReceiverSessionTest {
   val wire=Wire();val players=CopyOnWriteArrayList<Player>();val blocking=java.util.concurrent.atomic.AtomicBoolean()
   val entered=java.util.concurrent.Semaphore(0);var release=CountDownLatch(1)
   val hold:()->Unit={if(blocking.get()){entered.release();release.await(3,TimeUnit.SECONDS)}}
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),Listener(),Executor{it.run()},false,wire,{Player(hold=hold).also{players.add(it)}},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),Listener(),Executor{it.run()},wire,{Player(hold=hold).also{players.add(it)}})
   val sender=Executors.newSingleThreadExecutor()
   try{
    session.setSurface(Surface(null as android.graphics.SurfaceTexture?));waitFor{players.size==1}
@@ -427,11 +425,10 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){controls.add(json)}
    override fun onFeedback(generation:Long,json:String){}
-   override fun onError(generation:Long,message:String){}
    override fun onError(generation:Long,message:String,reason:String?){errors.add(reason)}
   }
   val drain:()->Unit={if(stuck.get())release.await(10,TimeUnit.SECONDS)}
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},false,wire,{Player(draining=drain).also{players.add(it)}},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},wire,{Player(draining=drain).also{players.add(it)}})
   try{
    session.setSurface(Surface(null as android.graphics.SurfaceTexture?));waitFor{players.size==1}
    wire.reply("""{"mygs_action":"stream","ok":true,"session_id":"fixture"}""");waitFor{session.sessionId=="fixture"}
@@ -454,10 +451,9 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){}
    override fun onFeedback(generation:Long,json:String){}
-   override fun onError(generation:Long,message:String){}
    override fun onError(generation:Long,message:String,reason:String?){errors.add(reason)}
   }
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},false,wire,{Player(draining={Thread.sleep(50)}).also{players.add(it)}},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},wire,{Player(draining={Thread.sleep(50)}).also{players.add(it)}})
   try{
    session.setSurface(Surface(null as android.graphics.SurfaceTexture?));waitFor{players.size==1}
    Thread.sleep(2600)
@@ -470,11 +466,10 @@ class MygsReceiverSessionTest {
   val listener=object:MygsReceiverSession.Listener {
    override fun onControl(generation:Long,json:String){}
    override fun onFeedback(generation:Long,json:String){}
-   override fun onError(generation:Long,message:String){}
    override fun onError(generation:Long,message:String,reason:String?){errors.add(reason)}
   }
   lateinit var self:Player
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},false,wire,{Player(draining={repeat(4){Thread.sleep(800);self.mark()}}).also{self=it;players.add(it)}},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),listener,Executor{it.run()},wire,{Player(draining={repeat(4){Thread.sleep(800);self.mark()}}).also{self=it;players.add(it)}})
   try{
    session.setSurface(Surface(null as android.graphics.SurfaceTexture?));waitFor{players.size==1}
    Thread.sleep(3600)
@@ -484,7 +479,7 @@ class MygsReceiverSessionTest {
  // The player screen's own detach comes while the stream's teardown already detached: it must still wait for the decoder.
  @Test fun aSecondDetachWaitsForTheDecoderToLetGoOfTheSurface() {
   val wire=Wire();val players=CopyOnWriteArrayList<Player>();val entered=CountDownLatch(1);val release=CountDownLatch(1)
-  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),Listener(),Executor{it.run()},false,wire,{Player(closing={entered.countDown();release.await(3,TimeUnit.SECONDS)}).also{players.add(it)}},null)
+  val session=MygsReceiverSession("127.0.0.1:48200",byteArrayOf(1),Listener(),Executor{it.run()},wire,{Player(closing={entered.countDown();release.await(3,TimeUnit.SECONDS)}).also{players.add(it)}})
   val callers=Executors.newFixedThreadPool(2)
   try{
    session.setSurface(Surface(null as android.graphics.SurfaceTexture?));waitFor{players.size==1}

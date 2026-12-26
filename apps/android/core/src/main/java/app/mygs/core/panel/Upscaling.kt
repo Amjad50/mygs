@@ -2,9 +2,6 @@ package app.mygs.core.panel
 
 import app.mygs.core.settings.Choice
 
-/** The upscaling rows, shown together only when the source announces an upscaler. */
-val UPSCALING_KEYS = listOf("perf.upscaling", "perf.upscaler", "perf.render_scale")
-
 private val UPSCALER_LABELS = mapOf("dlss" to "DLSS", "fsr" to "FSR", "xess" to "XeSS")
 /** The registry's fallback steps for a source that lists none; Native (100) is what Off means. */
 private val FALLBACK_STEPS = listOf(33L to "Ultra performance", 50L to "Performance", 59L to "Balanced", 67L to "Quality", 77L to "Ultra quality")

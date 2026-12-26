@@ -181,7 +181,7 @@ class CatalogueTest {
   /** Screen text that stays in English in every language. */
   val ENGLISH_ONLY=setOf(
    // Names: stores, controllers, libraries.
-   "Steam","Epic Games","KytyPS5","DualSense","DualSense Edge","DualShock 4","Xbox","Xbox 360","Switch","Switch Pro","CameraX","ZXing","MyGS device report","MyGS Test Scene","Ethernet","Android","Steam Runtime %s",
+   "Steam","Epic Games","KytyPS5","DualSense","DualSense Edge","DualShock 4","Xbox","Xbox 360","Switch","Switch Pro","MyGS device report","MyGS Test Scene","Ethernet","Android","Steam Runtime %s",
    // TV input types, and Home: also a network's name, so it stays whole in a dotted line or a sentence.
    "Component","S-Video","DisplayPort","Home",
    // Keys of a keyboard and marks drawn on a controller.
@@ -192,8 +192,7 @@ class CatalogueTest {
    // Shapes too loose to match safely: a name on a name.
    "%s on %s","New %s",
    // Messages for a developer and log tags.
-   "MygsShelf","Game menu %s moved %s from %s to %s",
-   "MygsPlayback","MygsMatrix","MygsArt","Controls not provided","TvUi not provided","Invalid number","Invalid codec","Matrix receiver error","MyGS matrix_resolution %s %s","ComponentActivity still delivers it",
+   "MygsPlayback","MygsMatrix","MygsArt","Controls not provided","TvUi not provided","ShelfGameMenu not provided","HomeFrost not provided","Invalid number","Invalid codec","Matrix receiver error","MyGS matrix_resolution %s %s","ComponentActivity still delivers it",
   )
  }
 

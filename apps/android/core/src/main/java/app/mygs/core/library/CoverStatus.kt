@@ -253,6 +253,13 @@ fun jobActions(job: GameJob): List<String> {
     }
 }
 
+/** What the button of [action] ([jobActions]) says: a stopped job resumes, a failed or cancelled one is tried again. */
+fun actionWord(job: GameJob, action: String) = when (action) {
+    "pause" -> "Pause"
+    "resume" -> coverJobActions(job).toggle ?: "Resume"
+    else -> "Cancel"
+}
+
 /**
  * A title with several copies (titles.ts `titleMarker`): one store on several hosts reads
  * "N hosts"; otherwise up to two store marks and "+N" for the copies beyond them.

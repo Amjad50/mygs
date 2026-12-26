@@ -4,6 +4,10 @@ import app.mygs.ui.R
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
@@ -64,17 +68,12 @@ import app.mygs.core.emulator.ExtensionPane
 import app.mygs.core.emulator.extensionItemLock
 import app.mygs.core.emulator.extensionRow
 import app.mygs.core.emulator.extensionRowGone
-import app.mygs.core.library.HostStatus
 import app.mygs.core.panel.pageFeature
 import app.mygs.core.settings.RowGroup
 import app.mygs.core.settings.ClientSettings
 import app.mygs.core.settings.SettingInfo
 import app.mygs.core.settings.extensionRows
 import app.mygs.core.settings.extensionsQuiet
-import app.mygs.core.settings.DescribedCache
-import app.mygs.core.settings.DescribedSettings
-import app.mygs.core.settings.bundledPage
-import app.mygs.core.settings.deviceFacts
 import app.mygs.core.settings.deviceReportRows
 import app.mygs.core.settings.stepIndex
 import app.mygs.core.settings.withChrome
@@ -93,13 +92,14 @@ import app.mygs.ui.LocalSettingMenu
 import app.mygs.ui.PageItemRow
 import app.mygs.ui.PageSectionHeading
 import app.mygs.ui.PlayingDisplayProbe
-import app.mygs.ui.RailItem
 import app.mygs.ui.SettingMenuHost
 import app.mygs.ui.SettingSection
 import app.mygs.ui.SpecControl
 import app.mygs.ui.Strings
+import app.mygs.ui.describedSettings
 import app.mygs.ui.isLogo
 import app.mygs.ui.lockedForPage
+import app.mygs.ui.onlineHosts
 import app.mygs.ui.rememberPageAssets
 import app.mygs.ui.res
 import kotlin.math.roundToInt
@@ -108,7 +108,6 @@ import app.mygs.phone.BuildConfig
 
 private val RAIL_WIDTH=150.dp
 private val INFO_WIDTH=190.dp
-private val RAIL_OPEN=mutableStateOf(1f)
 private val mainHandler by lazy{android.os.Handler(android.os.Looper.getMainLooper())}
 
 /** Runs [on] when a finger goes down on the row, before the row itself sees the touch: the row the information column explains. */
@@ -146,16 +145,9 @@ fun SettingsScreen(app:PhoneApp)=SettingMenuHost(Modifier.fillMaxSize()){
  fun row(k:String)=rowFocus.getOrPut(k){FocusRequester()}
  val about=remember{FocusRequester()}
 
- val online=app.model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id}
+ val online=app.model.onlineHosts().map{it.first}
  // The host's Settings pages for this phone (host-described UI stage 1); the chrome rows stay drawn here.
- val bundle=remember{runCatching{activity.assets.open("settings/phone.json").bufferedReader().use{it.readText()}}.getOrNull()}
- val described=remember{DescribedSettings("phone",app.model::pageFeature,{app.model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id to it.host.name}},
-  DescribedCache(activity.getSharedPreferences("settings_pages",android.content.Context.MODE_PRIVATE)),s,
-  {deviceFacts(sup,hz.map{it.roundToInt()},s.lastCodec)},{id->bundledPage(bundle,id)},app.model::submit,app.post){key,_->when(key){
-   "appearance.sounds"->{app.sounds.enabled=s.sounds;if(s.sounds)app.cue(Cue.CONFIRM)}
-   "appearance.sound_volume"->app.sounds.volume=s.volume/100f
-   "updates.check_host"->app.updates?.changeChecks(s.checkHostUpdates)
-  }}}
+ val described=remember{describedSettings("phone",activity,app.model,s,{sup},hz.map{it.roundToInt()},app.sounds,{app.updates},app.post)}
  val served=cat.id.takeIf{cat!=Cat.EXTENSIONS&&cat!=Cat.ABOUT}
  // The language too: each has its own page.
  val upright=LocalUpright.current
@@ -270,7 +262,7 @@ fun SettingsScreen(app:PhoneApp)=SettingMenuHost(Modifier.fillMaxSize()){
   else Row(Modifier.fillMaxSize().padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
    // The rail: touch only. A controller changes the category with LT and RT, so focus never lands here.
    Column(Modifier.width(RAIL_WIDTH).fillMaxHeight().padding(top=2.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
-    Cat.entries.forEach{c->RailItem(c.icon,c.label,"",home=false,selected=c==cat,open=RAIL_OPEN,modifier=Modifier.focusProperties{canFocus=false},cue=Cue.PAGE){choose(c)}}
+    Cat.entries.forEach{c->RailItem(c,c==cat){choose(c)}}
    }
    Category(cat,Modifier.weight(1f))
    if(cat!=Cat.ABOUT)FocusedInfo(hint,rows.associate{it.key to it.info}+pageInfo,SettingInfo(if(cat==Cat.EXTENSIONS)extensions.open?.extension?.name?:"Your add-ons" else cat.label,cat.about),
@@ -303,6 +295,17 @@ private fun Category(c:Cat,modifier:Modifier,open:()->Unit)=
   }
   Icon(R.drawable.ic_chevron_right,14)
  }
+
+/** A category in the rail, filled while it is open. Its icon and name are drawn from the sizes of a card, smaller. */
+@Composable
+private fun RailItem(c:Cat,selected:Boolean,open:()->Unit){
+ val ink=if(selected)MygsColors.Foreground else MygsColors.Muted
+ Row(Modifier.focusProperties{canFocus=false}.fillMaxWidth().height(40.dp).phoneFocus(open,grow=0.03f,cue=Cue.PAGE).background(if(selected)MygsColors.AccentSoft else Color.Transparent,RoundedCornerShape(Phone.ControlRadius)).padding(horizontal=14.dp),
+  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+  Icon(c.icon,24,ink,Modifier.scale(0.8f))
+  BasicText(c.label,Modifier.graphicsLayer{scaleX=0.875f;scaleY=0.875f;transformOrigin=TransformOrigin(0f,0.5f)},style=Phone.ScreenTitle.copy(color=ink),maxLines=1,overflow=TextOverflow.Ellipsis)
+ }
+}
 
 /** The explanation of the row in [hint], else [about], over an upright category; reading [hint] here keeps a touch to this line. */
 @Composable

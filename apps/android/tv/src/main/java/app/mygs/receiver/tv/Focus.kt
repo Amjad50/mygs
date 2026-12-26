@@ -14,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -114,6 +115,14 @@ fun rememberFocusProgress()=remember{Animatable(0f)}
 fun Modifier.followLift(progress:Animatable<Float,AnimationVector1D>,kind:FocusLook,tileHeight:Dp)=
  graphicsLayer{translationY=(kind.scale-1f)*tileHeight.toPx()/2f*progress.value}
 
+/**
+ * Animates to [goal], unless it already rests there: a tween from 0 to 0 still asks for a frame at every step, and each new
+ * item in a row starts at rest. One still running is always replaced, even before its first frame moved it.
+ */
+internal suspend fun Animatable<Float,AnimationVector1D>.settle(goal:Float,spec:FiniteAnimationSpec<Float>){
+ if(isRunning||value!=goal)animateTo(goal,spec)
+}
+
 /** What a focused item remembers without composing: not state, so a focus move or hover redraws and recomposes nothing. */
 private class FocusFlags{var focused=false;var hovered=false;var pressed=false;var look=true}
 
@@ -164,7 +173,7 @@ fun Modifier.tvFocus(
   if(on)z.floatValue=1f else if(z.floatValue>0f)z.floatValue=0.5f
   scope.launch{
    if(!on&&ui.fastMove)p.snapTo(0f)
-   else p.animateTo(if(on)1f else 0f,if(ui.reduced)Motion.micro() else if(on)Motion.focus() else Motion.peer())
+   else p.settle(if(on)1f else 0f,if(ui.reduced)Motion.micro() else if(on)Motion.focus() else Motion.peer())
    if(!on&&!flags.focused&&!flags.hovered)z.floatValue=0f
   }
   Unit
@@ -221,7 +230,8 @@ fun Modifier.tvFocus(
    if(it.key!=Key.ButtonA)false else {
     when(it.type){
      KeyEventType.KeyDown->flags.pressed=true
-     KeyEventType.KeyUp->if(flags.pressed){flags.pressed=false;ui.cue(cue);onClick()}
+     // A cancelled release (the pad was unplugged, the window lost focus) is no press.
+     KeyEventType.KeyUp->if(flags.pressed){flags.pressed=false;if(!it.nativeKeyEvent.isCanceled){ui.cue(cue);onClick()}}
     }
     true
    }
@@ -249,8 +259,8 @@ private class RestBoxNode:Modifier.Node(),androidx.compose.ui.relocation.BringIn
 /** The shared setting controls with the TV's sizes, focus look and Back: an open list takes B first. */
 fun tvControls(ui:TvUi,nav:TvNav)=Controls(TvControls,{ui.cue(it)},{ui.reduced},{m,onClick,radius,grow,cue->m.tvFocus(onClick,radius=radius,grow=grow,cue=cue,kind=FocusLook.ROW)},
  {m,content->MarqueeRow(m,content)},{t,style,m,lines->Txt(t,style,m,lines)},
- {close->val before=nav.onBack;val route=nav.top;val mine={menuBack(nav.top==route){close(true)}};nav.onBack=mine
-  {open->if(nav.onBack===mine)nav.onBack=if(open)null else before}},device="TV")
+ {close->val route=nav.top;val list=Layer(nav.panelOpen){menuBack(nav.top==route){close(true)}};nav.layers.set(list,true);
+  {_->nav.layers.set(list,false)}},device="TV")
 
 /** The soft shadow under a lifted text, so it floats without a pill: the top bar's own BAR_SHADOW. */
 val TextLift=BAR_SHADOW

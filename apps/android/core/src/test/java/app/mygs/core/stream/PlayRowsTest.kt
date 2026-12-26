@@ -30,6 +30,19 @@ class PlayRowsTest {
  private fun phone(player:StreamPlayer,p:Phone,game:ClientSettings=p.games.forGame(t),page:Page?=null)=PlayContext(player,p.settings,sup,game,phone=true,hz=listOf(60f,120f),page=page)
  private fun keys(rows:List<PlayRow>,advanced:Boolean)=rows.filter{it.advanced==advanced}.map{it.key}
 
+ /** A redraw asks for several tabs: the Settings rows they come from are built once, not once a tab. */
+ @Test fun every_tab_together_reads_the_settings_as_often_as_one_tab(){
+  var reads=0
+  val prefs=FakePrefs()
+  val counted=object:android.content.SharedPreferences by prefs{
+   override fun getString(k:String,d:String?):String?{if(k=="last_codec")reads++;return prefs.getString(k,d)}
+  }
+  val c=tv(TestPlayer().playing(),ClientSettings(counted))
+  reads=0;playRows(PlayTab.STREAM,c);val one=reads
+  reads=0;playTabs(c);val all=reads
+  assertTrue(one>0);assertTrue("$all reads for every tab, $one for one",all<=one*2)
+ }
+
  @Test fun the_tabs_end_with_leave_and_the_phone_keeps_controls_first(){
   assertEquals(listOf(PlayTab.PICTURE,PlayTab.STREAM,PlayTab.SOUND,PlayTab.CONTROLS,PlayTab.INFO,PlayTab.LEAVE),PlayTab.order(phone=false))
   assertEquals(listOf(PlayTab.CONTROLS,PlayTab.PICTURE,PlayTab.STREAM,PlayTab.SOUND,PlayTab.INFO,PlayTab.LEAVE),PlayTab.order(phone=true))

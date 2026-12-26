@@ -100,7 +100,6 @@ fun MarqueeRow(modifier:Modifier,content:@Composable (Modifier)->Unit){
  CompositionLocalProvider(LocalMarquee provides moving){content(modifier.onFocusChanged{focused=it.isFocused})}
 }
 
-
 enum class ButtonKind { PRIMARY, SECONDARY, DANGER }
 
 /**
@@ -112,7 +111,6 @@ fun TvButton(text:String,onClick:()->Unit,modifier:Modifier=Modifier,kind:Button
  val reduced=LocalTvUi.current.reduced
  val focus=rememberFocusProgress()
  val (fill,ink)=when(kind){ButtonKind.PRIMARY->Tv.Accent to Tv.OnAccent;ButtonKind.SECONDARY->Tv.Raised to Tv.Foreground;ButtonKind.DANGER->Tv.DangerFill to Color.White}
- val shownInk=ink
  val r=Tv.ControlRadius
  // Eased like the focus look, so handing over to it (Down to this button) cross-fades with no shrink.
  val a=animateFloatAsState(if(armed)1f else 0f,if(reduced)Motion.micro() else Motion.peer(),label="armed")
@@ -122,8 +120,8 @@ fun TvButton(text:String,onClick:()->Unit,modifier:Modifier=Modifier,kind:Button
   .drawBehind{drawRect(fill)}.padding(horizontal=20.dp),
   // Centred: a button given a width (a pairing card's equal buttons) keeps its label in the middle.
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp,Alignment.CenterHorizontally)){
-  if(busy)Spinner(18.dp,shownInk) else glyph?.let{GlyphIcon(it,18.dp,shownInk)}
-  Txt(text,Tv.Row.copy(color=shownInk,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold))
+  if(busy)Spinner(18.dp,ink) else glyph?.let{GlyphIcon(it,18.dp,ink)}
+  Txt(text,Tv.Row.copy(color=ink,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold))
  }
 }
 
@@ -133,7 +131,6 @@ fun TvButton(text:String,onClick:()->Unit,modifier:Modifier=Modifier,kind:Button
  */
 @Composable
 fun WindowButton(text:String,onClick:()->Unit,modifier:Modifier=Modifier,kind:ButtonKind=ButtonKind.SECONDARY,maxLines:Int=1){
- 
  val danger=kind==ButtonKind.DANGER
  val focus=rememberFocusProgress()
  // The words change colour once, halfway through the fill, so a focus move composes each button once.

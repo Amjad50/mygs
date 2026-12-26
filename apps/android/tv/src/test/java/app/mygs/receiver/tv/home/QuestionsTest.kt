@@ -42,7 +42,7 @@ class QuestionsTest {
   assertNotNull(asks.window)
   // What is open inside the window closes first.
   val inside=TvNav();var list=true
-  inside.onBack={list.also{list=false}}
+  inside.layers.set(Layer(over=false){list.also{list=false}},true)
   windowBack(inside,asks::closeWindow);assertNotNull(asks.window)
   windowBack(inside,asks::closeWindow);assertNull(asks.window)
   assertEquals("closed is no answer",0,answers);assertEquals(1,asks.open.size)

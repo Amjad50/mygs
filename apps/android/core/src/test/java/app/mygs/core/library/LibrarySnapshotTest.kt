@@ -22,35 +22,67 @@ class LibrarySnapshotTest {
  }
  private fun host(n:Int)=byteArrayOf(n.toByte()).let{PairedHost(it.joinToString(""){b->"%02x".format(b)}.padEnd(64,'0'),"Host $n","10.0.0.$n:48189",it)}
 
+ private fun own(file:File,id:String)=File(file.parentFile,"library/$id")
+
  @Test fun what_a_host_sent_is_read_back_by_the_next_run(){
   val file=file()
   LibrarySnapshot(file).apply{put("one",body("A"),"e1");put("two",body("B"),null)}
-  assertEquals(mapOf("one" to KeptLibrary(body("A"),"e1"),"two" to KeptLibrary(body("B"),null)),LibrarySnapshot(file).read())
-  // A host no longer paired leaves.
+  val both=mapOf("one" to KeptLibrary(body("A"),"e1"),"two" to KeptLibrary(body("B"),null))
+  assertEquals(both,LibrarySnapshot(file).read())
+  // Read ahead on another thread, then taken once.
+  LibrarySnapshot(file).run{preload();assertEquals(both,read());assertEquals(both,read())}
+  // A host no longer paired leaves, and nothing half written stays.
   LibrarySnapshot(file).keep(setOf("two"))
   assertEquals(setOf("two"),LibrarySnapshot(file).read().keys)
-  assertFalse(File(file.path+".tmp").exists())
+  assertEquals(listOf("two"),own(file,"").list()!!.toList())
  }
 
- @Test fun a_damaged_or_other_version_file_reads_as_nothing_kept(){
+ @Test fun a_damaged_or_other_version_file_costs_only_its_own_hosts_library(){
   val file=file()
   assertTrue(LibrarySnapshot(file).read().isEmpty())
-  file.writeText("{\"version\":1,\"hosts\":{\"one\":");assertTrue(LibrarySnapshot(file).read().isEmpty())
-  file.writeText("""{"version":3,"hosts":{"one":"x"}}""");assertTrue(LibrarySnapshot(file).read().isEmpty())
+  LibrarySnapshot(file).apply{put("one",body("A"),"e1");put("two",body("B"),"e2");put("six",body("C"),"e3")}
+  own(file,"one").writeText("");own(file,"six").writeText("9 e3\n${body("C")}")
+  assertEquals(mapOf("two" to KeptLibrary(body("B"),"e2")),LibrarySnapshot(file).read())
   // It is replaced by the next answer.
   LibrarySnapshot(file).put("one",body("A"),"e1")
   assertEquals(KeptLibrary(body("A"),"e1"),LibrarySnapshot(file).read()["one"])
+  // An id that is no plain name writes no file.
+  LibrarySnapshot(file).put("../out",body("A"),"e1");assertFalse(File(file.parentFile,"out").exists())
  }
 
- @Test fun a_version_1_file_reads_as_bodies_without_an_etag_and_is_written_as_version_2(){
+ @Test fun the_one_file_of_an_older_build_is_read_once_and_replaced(){
+  val hosts=JSONObject().put("one",body("A")).put("two",body("B"))
+  val second=JSONObject().put("one",JSONObject().put("body",body("A")).put("etag","e1")).put("two",JSONObject().put("body",body("B")))
+  for((version,etag) in listOf(1 to null,2 to "e1")){
+   val file=file()
+   file.writeText(JSONObject().put("version",version).put("hosts",if(version==1)hosts else second).toString())
+   val kept=mapOf("one" to KeptLibrary(body("A"),etag),"two" to KeptLibrary(body("B"),null))
+   assertEquals(kept,LibrarySnapshot(file).read())
+   assertFalse("replaced",file.exists());assertEquals(kept,LibrarySnapshot(file).read())
+  }
+ }
+
+ @Test fun an_answer_or_a_host_that_left_before_the_old_file_was_read_stands(){
   val file=file()
-  val v1=JSONObject().put("version",1).put("hosts",JSONObject().put("one",body("A")).put("two",body("B")))
-  file.writeText(v1.toString())
-  assertEquals(mapOf("one" to KeptLibrary(body("A"),null),"two" to KeptLibrary(body("B"),null)),LibrarySnapshot(file).read())
-  // The next answer writes version 2; the other host's body stays.
-  LibrarySnapshot(file).put("one",body("A2"),"e2")
-  assertEquals(2,JSONObject(file.readText()).getInt("version"))
+  fun old()=file.writeText(JSONObject().put("version",1).put("hosts",JSONObject().put("one",body("A")).put("two",body("B"))).toString())
+  old();LibrarySnapshot(file).put("one",body("A2"),"e2")
   assertEquals(mapOf("one" to KeptLibrary(body("A2"),"e2"),"two" to KeptLibrary(body("B"),null)),LibrarySnapshot(file).read())
+  // The old file still there (it could not be replaced): what a host's own file holds is newer.
+  old();assertEquals(KeptLibrary(body("A2"),"e2"),LibrarySnapshot(file).read()["one"])
+  old();LibrarySnapshot(file).keep(setOf("one"));assertEquals(setOf("one"),LibrarySnapshot(file).read().keys)
+ }
+
+ @Test fun an_old_file_that_cannot_be_replaced_is_still_read(){
+  val file=file()
+  file.writeText(JSONObject().put("version",1).put("hosts",JSONObject().put("one",body("A"))).toString())
+  // Something else sits where the folder goes: nothing can be written.
+  File(file.parentFile,"library").writeText("")
+  assertEquals(mapOf("one" to KeptLibrary(body("A"),null)),LibrarySnapshot(file).read());assertTrue(file.exists())
+ }
+
+ @Test fun a_damaged_old_file_is_nothing_kept(){
+  val file=file()
+  for(text in listOf("{\"version\":1,\"hosts\":{\"one\":","""{"version":3,"hosts":{"one":"x"}}""")){file.writeText(text);assertTrue(LibrarySnapshot(file).read().isEmpty())}
  }
 
  @Test fun kept_games_are_not_running_and_a_damaged_body_is_no_games(){

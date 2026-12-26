@@ -103,8 +103,6 @@ object PlayingDisplay {
   return (listOfNotNull(choice.wire)+auto).filter{it in codecs}.distinct()
  }
 
- /** The frame rate x1000 to ask for when [fps] is the screen's own [refreshHz]: 0.1 Hz less, one repeat every 10 s instead of every second. Null leaves the rate alone. */
- internal fun driftGuardMillis(fps:Int,refreshHz:Float):Int? = if(kotlin.math.abs(refreshHz-fps)<0.02f)fps*1000-100 else null
  /** The screen's own rate x1000 when it is fractional (59.94 Hz is 59940) and [fps] is the rate it rounds up to; the host streams that exact rate. Null for a whole-hertz screen. */
  internal fun fractionalMillis(fps:Int,refreshHz:Float):Int? {
   val millis=kotlin.math.round(refreshHz*1000).toInt()
@@ -140,37 +138,20 @@ object PlayingDisplay {
   val hdrCodecs=listOf("hevc","av1").filter{c->decoders.any{it.codec==c&&it.hdr10&&it.supports(width,height,fps)}}
   val hdr=prefs.hdr&&screenHdr&&hdrCodecs.isNotEmpty()
   val preferred=prefs.codec.wire?.takeIf{it in codecs}
-  return JSONObject()
+  return prefs.delivery()
    .put("current",JSONArray(listOf(cw,ch)))
    // The screen itself (resolution-follow-v1): a followed stream never streams above it.
    .put("screen",JSONArray(listOf(current.first,current.second)))
    .put("supported",JSONArray(modes.map{JSONArray(it.toList())}))
    .put("codecs",JSONArray(order(codecs,hdr,width,height,prefs.codec)))
    .put("hdr",hdr)
-   .put("hdr_codecs",JSONArray(if(hdr||prefs.tenBitSdr)hdrCodecs else emptyList()))
-   .apply{if(prefs.tenBitSdr)put("ten_bit_sdr",true);if(prefs.fullRange)put("full_range",true)}
+   .put("hdr_codecs",JSONArray(if(hdr)hdrCodecs else emptyList()))
    .put("preferred_codec",preferred?:JSONObject.NULL)
-   .put("bitrate_kbps",prefs.bitrateKbps?:JSONObject.NULL)
    .put("adaptive_bitrate",prefs.bitrateKbps==null)
-   .apply{prefs.maxBitrateMbps?.let{put("max_bitrate_mbps",it)}}
    .put("max_fps",exactRate?.takeIf{it==fps}?:prefs.maxFps?:JSONObject.NULL)
-   .apply{refreshHz?.let{hz->(if(prefs.driftGuard)driftGuardMillis(fps,hz) else null)?:fractionalMillis(fps,hz)}?.let{put("fps_millis",it)}}
+   .put("fps_millis",refreshHz?.let{fractionalMillis(fps,it)})
    .put("max_height",prefs.maxHeight?:JSONObject.NULL)
-   .put("audio_codec",prefs.audioCodec?:JSONObject.NULL)
-   .put("fec",prefs.fec?:JSONObject.NULL)
-   .apply{if(prefs.fecAdaptive)put("fec_adaptive",true)}
-   .put("fec_scheme",prefs.fecScheme)
-   .put("video_transport",prefs.videoTransport?:"udp")
-   .put("loss_recovery",prefs.lossRecovery?:"request")
-   .put("late_window_ms",prefs.lateWindowMs?:80)
-   .put("early_loss",prefs.earlyLoss?:true)
-   .put("audio_fec",prefs.audioFec?:true)
-   .put("frame_cap",prefs.frameCap?:"single")
-   .put("pacing",prefs.pacing?:true)
    .put("decoders",decoderReport(all))
-   .put("audio",prefs.audio)
-   .put("audio_frame_ms",prefs.audioFrameMs)
-   .apply{prefs.packetSize?.let{put("packet_size",it)}}
    .apply{
     val chroma=if(prefs.chroma444)VideoStream.CODECS.filter{c->decoders.any{it.codec==c&&it.chroma444&&it.supports(width,height,fps)}} else emptyList()
     if(chroma.isNotEmpty())put("chroma_444",JSONArray(chroma))
