@@ -105,6 +105,8 @@ pub(super) fn reset_view(app: &App) -> Element<'_, Message> {
         icon: None,
         body: None,
         error: None,
+        sent: None,
+        load: None,
         answers: resets(),
         prefix: "",
         close: add::click("reset-cancel"),
