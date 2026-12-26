@@ -176,10 +176,12 @@ pub(crate) fn launch_env(
     if let Some(helper) = steam {
         env.push(("MYGS_STEAM_HELPER_BINARY", helper.into()));
     }
+    // An update can have removed a program this app found when it started.
+    env.retain(|(name, path)| !name.ends_with("_BINARY") || Path::new(path).is_file());
     env
 }
 
-/// Native packages place all three pinned store tools in libexec. Their provenance
+/// Older packages place all three pinned store tools in libexec. Their provenance
 /// files distinguish packaged GOG and Amazon helpers from loose legacy binaries.
 fn store_tool_env(legendary: &Path) -> Vec<(&'static str, OsString)> {
     let mut env = vec![("MYGS_LEGENDARY_BINARY", legendary.into())];
@@ -520,26 +522,39 @@ exit 0
     }
 
     #[test]
-    fn only_packaged_store_tools_reach_the_unit() {
+    fn a_unit_names_only_programs_that_are_there() {
         let dir = tempfile::tempdir().unwrap();
-        let legendary = dir.path().join("legendary");
+        let path = |name: &str| dir.path().join(name);
+        let (legendary, steam) = (path("legendary"), path("mygs-steam-helper"));
+        let tools = || -> Vec<_> {
+            launch_env(dir.path(), Some(&legendary), Some(&steam))
+                .into_iter()
+                .filter(|(name, _)| name.ends_with("_BINARY"))
+                .collect()
+        };
+        // An update took the programs away that this app found when it started.
+        assert_eq!(tools(), []);
+        for tool in ["legendary", "mygs-steam-helper", "gogdl", "nile"] {
+            std::fs::write(path(tool), "").unwrap();
+        }
         // An older install's gogdl and nile beside it are not used.
-        for tool in ["gogdl", "nile"] {
-            std::fs::write(dir.path().join(tool), "").unwrap();
-        }
         assert_eq!(
-            store_tool_env(&legendary),
-            [("MYGS_LEGENDARY_BINARY", legendary.as_os_str().to_owned())]
+            tools(),
+            [
+                ("MYGS_LEGENDARY_BINARY", legendary.clone().into()),
+                ("MYGS_STEAM_HELPER_BINARY", steam.clone().into())
+            ]
         );
         for tool in ["gogdl", "nile"] {
-            std::fs::write(dir.path().join(format!("{tool}.provenance.json")), "").unwrap();
+            std::fs::write(path(&format!("{tool}.provenance.json")), "").unwrap();
         }
-        let env = store_tool_env(&legendary);
         assert_eq!(
-            env[1],
-            ("MYGS_GOGDL_BINARY", dir.path().join("gogdl").into())
+            tools()[1..3],
+            [
+                ("MYGS_GOGDL_BINARY", path("gogdl").into()),
+                ("MYGS_NILE_BINARY", path("nile").into())
+            ]
         );
-        assert_eq!(env[2], ("MYGS_NILE_BINARY", dir.path().join("nile").into()));
     }
 
     #[test]

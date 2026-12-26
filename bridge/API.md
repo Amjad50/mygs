@@ -93,7 +93,7 @@ Steam-specific launch and owner operations retain their names, including
 `steam.runtime.*` and `steam.native-saves.*`. Store settings, languages, tools and
 installed copies come from the page descriptions.
 
-Epic operations run in the host through the packaged Legendary helper. Credentials,
+Epic operations run in the host through the Legendary of its store component. Credentials,
 login codes, launch recipes and downloads never cross a paired-host route.
 
 | Operation | Payload | Result |
@@ -105,12 +105,12 @@ login codes, launch recipes and downloads never cross a paired-host route.
 
 Library entries use `source: "epicgames"`, `source_id: <app_name>` and SHA-256 of
 `epicgames:<app_name>` as their stable game ID. Owned, uninstalled titles stay in
-the library with `launch_ready:false`. Legendary is packaged with MyGS; the desktop
+the library with `launch_ready:false`. Legendary is a store component of MyGS; the desktop
 refuses its manual install/update/removal operations. External runtimes retain their
 upstream licenses.
 
 Steam operations also accept only an absent or `local` hostId. Rust supervises
-the packaged `mygs-steam-helper` with bounded newline-delimited JSON stdin/stdout;
+the `mygs-steam-helper` with bounded newline-delimited JSON stdin/stdout;
 credentials and tokens never cross a paired-host route or appear in results,
 arguments or diagnostics. Default private state is `$XDG_CONFIG_HOME/mygs/steam`
 or `~/.config/mygs/steam`. The helper uses that root through `MYGS_STEAM_ROOT`.
