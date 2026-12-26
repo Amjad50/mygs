@@ -457,26 +457,28 @@ class LibraryModel(
   * read first: one that is not among [known], those from before Download was pressed, answers it, and nothing is asked twice.
   */
  private fun askInstall(game:Game,known:Set<String>,left:Int,cut:Boolean){
-  val body=installs[game.copyKey]?.body?:return
-  /** Whether the host lists such a job, however it ended; null when it does not answer. */
-  fun took()=askJobs(game.hostId)?.let{jobsOf(it).orEmpty().any{job->job.id !in known&&job.kind!="uninstall"&&jobMatches(job,game)}}
+  val sent=installs[game.copyKey]?:return
+  /** Whether the host lists such a job, however it ended; null when it does not answer. A save's upload is of the same game, but no Download. */
+  fun took()=askJobs(game.hostId)?.let{jobsOf(it).orEmpty().any{job->job.id !in known&&job.category!=BACKGROUND&&job.kind!="uninstall"&&jobMatches(job,game)}}
   fun again(lost:Boolean)=later{away->askInstall(game,known,left-1,cut||lost||away)}
   // Just back, the network may still be on its way: until a poll finds the host offline.
   fun returning()=cut&&left>0&&online(game.hostId)
   val before=if(cut)took() else false
   if(before==null&&returning())return again(true)
-  if(before==true)return installed(game,null,true)
+  if(before==true)return installed(game,sent,null,true)
   fun address()=paired().firstOrNull{it.id==game.hostId}?.address
   val started=epoch.get();val asked=address()
-  val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",body)
+  val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",sent.body)
   val lost=reply==null&&(epoch.get()!=started||address()!=asked||returning())
   if(left>0&&(lost||reply?.status==409&&reply.json()?.optString("error")=="store-support-required"))return again(lost)
   // Refused: the first request may only now have become a job.
-  installed(game,reply,reply?.status==200||cut&&took()==true)
+  installed(game,sent,reply,reply?.status==200||cut&&took()==true)
  }
  /** Tells the page that asked last how [game]'s Download ended: [taken], or what the host's [reply] says. */
- private fun installed(game:Game,reply:FeatureResponse?,taken:Boolean){
+ private fun installed(game:Game,sent:Install,reply:FeatureResponse?,taken:Boolean){
   val to=installs.remove(game.copyKey)?:return
+  // Pressed again with another answer about the launcher as this one ended: that is a request of its own.
+  if(!taken&&to.launcher!=sent.launcher)return install(game,to.launcher,to.asked,to.done)
   installRefusal=reply?.takeIf{it.status==403}?.json()?.optString("error")
   val question=reply?.takeIf{it.status==409}?.json()?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
   if(question!=null&&to.launcher==null)ui{to.asked(question)}
