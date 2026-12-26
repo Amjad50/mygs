@@ -426,6 +426,11 @@ pub struct Asks {
 }
 
 impl Asks {
+    /// No host asks anything, and none has a notification of a question.
+    pub fn none(&self) -> bool {
+        self.open.is_empty() && self.notices.is_empty() && self.waiting.is_none()
+    }
+
     pub fn get(&self, id: &Id) -> Option<&Ask> {
         self.open.iter().find(|a| a.id == *id)
     }

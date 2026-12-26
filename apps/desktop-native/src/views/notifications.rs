@@ -25,14 +25,12 @@ use iced::widget::{
     Space, column, container, mouse_area, opaque, operation, row, scrollable,
     scrollable::AbsoluteOffset, text,
 };
-use iced::{Border, Element, Length, Subscription, Task};
+use iced::{Border, Element, Length, Task};
 use serde_json::Value;
-use std::time::Duration;
 
 /// The dialog name (`s.modal`).
 pub const MODAL: &str = "notifications";
 /// How often the host's notifications are read (the web app's 5 s lifecycle tick).
-const POLL: Duration = Duration::from_secs(5);
 const PANEL_ID: &str = "notifications-panel";
 const CLEAR: &str = "notif:clear";
 /// Focus while the list is empty: nothing to land on, Back closes.
@@ -660,10 +658,6 @@ pub fn sync(app: &mut App) -> Task<Message> {
     app.notifications_open = now_open;
     app.needs_you = app.banners.needs_you();
     task
-}
-
-pub fn subscription(_app: &App) -> Subscription<Message> {
-    iced::time::every(POLL).map(|_| Message::Notifications(Msg::Monitor))
 }
 
 fn lit(app: &App, key: &str) -> bool {

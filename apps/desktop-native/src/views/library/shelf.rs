@@ -253,8 +253,17 @@ pub(super) fn view<'a>(app: &'a App, titles: &[Title]) -> Element<'a, Message> {
     let w = width(app);
     let inset = tokens::grid(app.window_size.width).2;
     // The chosen cover stays sharp under its game's panel.
-    let covers = titles.iter().map(|t| {
+    let pitch = w + tokens::SHELF_GAP;
+    let length = inset + titles.len() as f32 * pitch + app.window_size.width - w;
+    let reach = grid::Reach::new(app, scrolled(app).0, app.window_size.width, length);
+    let covers = titles.iter().enumerate().map(|(i, t)| {
         let chosen = t.key == title.key;
+        if !chosen && !reach.holds(inset + i as f32 * pitch, w, std::slice::from_ref(t)) {
+            return Space::new()
+                .width(w)
+                .height(grid::tile_height(app, t, w))
+                .into();
+        }
         let sharp = ui::motion::Effect::Sharp;
         ui::motion::animate(
             tile_view(app, t, w),

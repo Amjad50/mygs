@@ -58,6 +58,9 @@ pub fn key_message(
     }
 }
 
+/// The input mode is the mouse's already, as of the last update.
+pub(super) static POINTING: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn on_event(
     event: Event,
     status: event::Status,
@@ -78,9 +81,11 @@ pub(super) fn on_event(
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
             Some(Message::Navigate(InputMode::Mouse, "back"))
         }
-        Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::ButtonPressed(_)) => {
-            Some(Message::Input(InputMode::Mouse))
+        // A movement in the mouse's hands is news to no one: what it touches redraws itself.
+        Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+            (!POINTING.load(Ordering::Relaxed)).then_some(Message::Input(InputMode::Mouse))
         }
+        Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Message::Input(InputMode::Mouse)),
         Event::Window(window::Event::Moved(_)) => Some(Message::Moved(_window)),
         Event::Window(window::Event::Focused) => Some(Message::WindowFocused(true)),
         Event::Window(window::Event::Unfocused) => Some(Message::WindowFocused(false)),

@@ -19,13 +19,11 @@ use crate::views::{app_update, hot};
 use iced::widget::{column, container, mouse_area, scrollable, text};
 use iced::{Element, Length, Subscription, Task};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 /// How often the open page reads the lists (`POLL_MS`).
 const POLL: Duration = Duration::from_secs(2);
-/// How often the lists are read elsewhere, for the tab's count and the Library's covers (the
-/// web app's 5 s lifecycle tick).
-const BACKGROUND_POLL: Duration = Duration::from_secs(5);
 /// The dialog name of the Clear question (`s.modal`).
 pub const ASK_CLEAR: &str = "clear-downloads";
 const RETRY: &str = "downloads:retry-runtime";
@@ -98,6 +96,12 @@ pub(super) fn answer(app: &mut App, row: &str, file: Option<&str>) -> Option<Tas
 }
 
 /// Reads every host's list (at start, on the page and on the poll).
+/// What `read` asks of each host.
+pub fn questions(app: &App) -> Vec<serde_json::Value> {
+    let hosts = hosts(app);
+    hosts.iter().map(|host| downloads::question(host)).collect()
+}
+
 pub fn read(app: &mut App) -> Task<Message> {
     let hosts = hosts(app);
     run(app.downloads.read(&hosts))
@@ -115,6 +119,11 @@ fn store_id(app: &App) -> impl Fn(&Game) -> Option<String> + '_ {
 /// The game a row belongs to, for its cover and title.
 pub(crate) fn game_of<'a>(app: &'a App, job: &Job) -> Option<&'a Game> {
     downloads::game_for_job(job, &app.library.games, &store_id(app))
+}
+
+/// Whether the job can be this game's: what `game_of` asks of each game in turn.
+pub(crate) fn names(app: &App, job: &Job, game: &Game) -> bool {
+    downloads::names(job, game, &store_id(app))
 }
 
 /// One row's buttons: action, label, icon and width, in order (`JobRow`'s actions).
@@ -522,6 +531,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             Task::none()
         }
         Msg::Drag(id) => {
+            let y = f32::from_bits(POINTER_Y.load(Ordering::Relaxed));
+            app.downloads.reorder_motion.pointer(y);
             app.downloads.begin_drag(id.clone());
             if app.downloads.drag.is_some() {
                 app.focus.focus(format!("drag:{id}"))
@@ -657,6 +668,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
         app.downloads.drag = None;
     }
     app.downloads_open = open;
+    DRAGS.store(app.downloads.drag.is_some(), Ordering::Relaxed);
     let ours = app.route.modal == ASK_CLEAR;
     let asking = app.downloads.clearing.is_some();
     if asking && !ours && app.downloads_asked {
@@ -681,34 +693,39 @@ pub fn sync(app: &mut App) -> Task<Message> {
     task
 }
 
+/// Where the pointer is on the open page. Only while a row is dragged does the app hear of it.
+static POINTER_Y: AtomicU32 = AtomicU32::new(0);
+static DRAGS: AtomicBool = AtomicBool::new(false);
+
 fn interval(app: &App) -> Duration {
-    if !on_page(app) {
-        BACKGROUND_POLL
-    } else if app.downloads.jobs().iter().any(|j| j.state == "running") {
+    if app.downloads.jobs().iter().any(|j| j.state == "running") {
         tokens::MOTION_GLIDE
     } else {
         POLL
     }
 }
 
-pub fn subscription(app: &App) -> Subscription<Message> {
-    let every = interval(app);
-    let poll = iced::time::every(every).map(|_| Message::Downloads(Msg::Poll));
+/// The open page's own clock; elsewhere the lists are read with the app's heartbeat, for the
+/// tab's count and the Library's covers.
+pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     if !on_page(app) {
-        return poll;
+        return None;
     }
+    let poll = iced::time::every(interval(app)).map(|_| Message::Downloads(Msg::Poll));
     let frames = if app.downloads.reorder_motion.moving() {
         iced::window::frames().map(|at| Message::Downloads(Msg::MotionFrame(at)))
     } else {
         Subscription::none()
     };
-    Subscription::batch([
+    Some(Subscription::batch([
         poll,
         frames,
         iced::event::listen_with(|event, _, _| {
             use iced::{Event, keyboard, mouse, window};
             if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
-                return Some(Message::Downloads(Msg::PointerY(position.y)));
+                POINTER_Y.store(position.y.to_bits(), Ordering::Relaxed);
+                let drags = DRAGS.load(Ordering::Relaxed);
+                return drags.then_some(Message::Downloads(Msg::PointerY(position.y)));
             }
             let cancel = match event {
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => false,
@@ -721,7 +738,7 @@ pub fn subscription(app: &App) -> Subscription<Message> {
             };
             Some(Message::Downloads(Msg::Drop(cancel)))
         }),
-    ])
+    ]))
 }
 
 fn lit(app: &App, key: &str) -> bool {

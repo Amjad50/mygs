@@ -19,6 +19,8 @@ const DENSITY: f32 = 2.;
 const STEPS: f32 = 100.;
 /// While gliding, a tile bakes at most this often; the resting value always bakes.
 const BAKE_EVERY: Duration = Duration::from_millis(200);
+/// How often a gliding clock looks whether its next picture is due.
+const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// A cover drawn this lately is on screen: its raster stays, however many there are.
 const IN_USE: Duration = Duration::from_secs(5);
 
@@ -108,8 +110,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Sweep<'_, M> {
                     self.held,
                     self.contain,
                 );
-            if moving || baking {
+            if baking {
                 shell.request_redraw();
+            } else if moving {
+                // The picture changes by steps, not with every frame.
+                shell.request_redraw_at(*now + LOOK_EVERY);
             }
         }
         self.content.as_widget_mut().update(

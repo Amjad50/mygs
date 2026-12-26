@@ -3,7 +3,7 @@ use crate::input::InputMode;
 use crate::state::titles::Mark;
 use serde_json::json;
 
-use super::Msg;
+use super::{AbsoluteOffset, Msg, SHELF_ID, shelf};
 
 fn app_with_games() -> App {
     let mut app = App::default();
@@ -646,5 +646,60 @@ fn a_changed_filter_keeps_its_way_back_clear_of_the_words() {
         let row = super::filters::filter_row(&app, item, tokens::DARK);
         let words = crate::ui::line::shown(row, width);
         assert_eq!(words.iter().any(|w| w == "Changed"), tagged, "{words:?}");
+    }
+}
+
+/// Tiles out of reach only keep their place: the picture is that of the whole list, wherever it
+/// is scrolled and whichever way it runs, and a large library builds few of them.
+#[test]
+fn only_tiles_near_the_window_are_built_and_nothing_looks_different() {
+    use crate::test_support::{Asked, Stage};
+    use iced::advanced::widget::{Id, operation::scrollable::scroll_to};
+    use iced::mouse::Cursor::Unavailable;
+    let games: Vec<_> = (0..60)
+        .map(|i| {
+            let name = match i % 3 {
+                0 => format!("Tide {i:03}"),
+                1 => format!("Tide {i:03}: The Complete and Definitive Collection of Everything"),
+                _ => format!("Tide {i:03} - Anniversary Edition"),
+            };
+            json!({"id": format!("g{i}"), "title": name, "installed": i % 4 != 0, "launch_ready": true})
+        })
+        .collect();
+    for (language, shelf_view) in [("en", false), ("en", true), ("ar", false), ("ar", true)] {
+        let mut app = App::default();
+        app.window_size = iced::Size::new(800., 360.);
+        let view = if shelf_view { "shelf" } else { "grid" };
+        drop(app.update(Message::Bootstrapped(Ok(json!({
+            "settings": {"view": view, "language": language, "sounds": false},
+            "localAvailable": true, "profiles": [],
+        })))));
+        let read = json!({"online": true, "games": games});
+        drop(app.update(Message::Library(Msg::Read("local".into(), Ok(read)))));
+        app.connection = None;
+        let count = shelf(&app).len();
+        assert_eq!(count, 60);
+        for at in [0., 1_500., 1e6] {
+            let to = if shelf_view { (at, 0.) } else { (0., at) };
+            app.shelf_scroll.insert(app.route.section.focus_key(), to);
+            let picture = |whole| {
+                let offset = AbsoluteOffset { x: to.0, y: to.1 };
+                let scroll = || Box::new(scroll_to(Id::new(SHELF_ID), offset.into())) as Asked;
+                let mut stage = Stage::new(app.window_size);
+                let view = app.view_with_accessibility(whole);
+                stage
+                    .frame(view, &[0., 6000.], None, Unavailable, &mut [scroll()])
+                    .0
+            };
+            let same = picture(false) == picture(true);
+            assert!(same, "{language}, {view}, scrolled to {at}");
+        }
+        let boxes = |whole| crate::input::layout_boxes(app.view_with_accessibility(whole)).len();
+        assert!(
+            boxes(false) * 2 < boxes(true),
+            "{view}: {} of {}",
+            boxes(false),
+            boxes(true)
+        );
     }
 }

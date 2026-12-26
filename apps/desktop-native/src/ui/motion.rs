@@ -6,6 +6,7 @@ pub mod pages;
 pub mod pose;
 mod sharp;
 
+use super::composite::Capture;
 use crate::i18n::tr;
 use crate::tokens;
 use iced::advanced::{
@@ -174,6 +175,8 @@ struct State {
     hover: Tween,
     press: Tween,
     down: bool,
+    /// Whether the pointer was on it, and held it, when it was last drawn.
+    touched: (bool, bool),
     pages: Option<Box<pages::Run>>,
     depth: Option<Box<depth::Run>>,
     journey: Option<Box<journey::Run>>,
@@ -427,6 +430,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 }
             }
             Event::Window(iced::window::Event::RedrawRequested(now)) => {
+                s.touched = (over, over && s.down);
                 if matches!(self.effect, Effect::Frost(..)) {
                     FLYING.set(false);
                 }
@@ -458,7 +462,12 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                             glide.unwrap_or(peer)
                         };
                         if s.width.sample(*now, fill, duration, glide.is_some()) {
-                            shell.request_redraw()
+                            if glide.is_none() {
+                                shell.request_redraw()
+                            } else if layout.bounds().intersects(viewport) {
+                                let part = s.width.next_part(*now, layout.bounds().width);
+                                shell.request_redraw_at(*now + part)
+                            }
                         }
                     }
                     Effect::Indicator(i) => {
@@ -611,6 +620,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
             }
             _ => {}
         }
+        // The pointer sends no message of its own, and its light begins with a frame.
+        if s.touched != (over, over && s.down) {
+            shell.request_redraw();
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -629,24 +642,23 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 **pages = pages::Run::default();
             } else {
                 let b = layout.bounds();
-                pages.remember(
-                    route.section,
-                    b,
-                    s.focus.value,
-                    s.direction,
-                    super::composite::hardware(renderer),
-                    |r| {
-                        self.content.as_widget().draw(
-                            &tree.children[0],
-                            r,
-                            &tokens::theme(),
-                            &page_ink(),
-                            layout,
-                            cursor,
-                            &b,
-                        )
-                    },
-                );
+                let hardware = super::composite::hardware(renderer);
+                pages.remember(route.section, b, s.focus.value, s.direction, |last| {
+                    // The page under it has just recorded the same, unless it flies.
+                    depth::whole(b).or_else(|| {
+                        Capture::record_reusing(b, last, hardware, |r| {
+                            self.content.as_widget().draw(
+                                &tree.children[0],
+                                r,
+                                &tokens::theme(),
+                                &page_ink(),
+                                layout,
+                                cursor,
+                                &b,
+                            )
+                        })
+                    })
+                });
             }
         }
         if let (

@@ -1,7 +1,7 @@
 //! Grid layout, cover overlay and first-load tiles.
 use super::*;
 use crate::i18n::tr;
-use iced::widget::column;
+use iced::widget::{Space, column};
 pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<'a, Message> {
     let palette = tokens::DARK;
     let library = &app.library;
@@ -36,7 +36,8 @@ pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<
         !game.installed() && !plays && !waits && !library.downloading.contains(&game.key());
     let name = titles::title_name(&library.games, title, title.first);
     // The stand-in cover has no colour to sweep in (`.cover-color` needs the art).
-    let progress = download::job_for(app, game).map(|job| {
+    let job = download::job_for(app, game);
+    let progress = job.map(|job| {
         let progress = download::tile_progress(game, job);
         ui::tile::TileProgress {
             fraction: if art.is_some() { progress.fraction } else { 0. },
@@ -100,7 +101,7 @@ pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<
     let tile = iced::widget::mouse_area(tile)
         .on_right_press(Message::Library(Msg::Context(title.key.clone())))
         .into();
-    let tile = download::overlay(app, game, width, ui::bound(&key, tile));
+    let tile = download::overlay(app, game, job, width, ui::bound(&key, tile));
     if crate::accessibility::enabled()
         && let Some(launch) = app.game.launch.as_ref().filter(|l| l.game == game.key())
     {
@@ -132,28 +133,79 @@ pub(super) fn pitch(width: f32) -> f32 {
     width / tokens::TILE_ASPECT + tokens::SPACE_3 + tokens::FIELD_LINE + tokens::GRID_GAP_Y
 }
 
+/// How high a title's tile is: its cover and the lines of its name.
+pub(super) fn tile_height(app: &App, title: &Title, width: f32) -> f32 {
+    let name = titles::title_name(&app.library.games, title, title.first);
+    width / tokens::TILE_ASPECT + tokens::SPACE_3 + tile::name_height(&name, width)
+}
+
+fn row_height(app: &App, titles: &[Title], width: f32) -> f32 {
+    let tiles = titles.iter().map(|title| tile_height(app, title, width));
+    tiles.fold(0., f32::max)
+}
+
 /// Where a row starts under the grid's padding, and how high it is with its names.
 pub(super) fn row_at(app: &App, shelf: &[Title], row: usize) -> (f32, f32) {
     let (columns, width, _) = grid_metrics(app);
-    let games = &app.library.games;
-    let height = |titles: &[Title]| {
-        let name = |t: &Title| tile::name_height(&titles::title_name(games, t, t.first), width);
-        let names = titles.iter().map(name).fold(tokens::FIELD_LINE, f32::max);
-        width / tokens::TILE_ASPECT + tokens::SPACE_3 + names
-    };
-    let mut rows = shelf.chunks(columns).map(height);
+    let mut rows = shelf
+        .chunks(columns)
+        .map(|titles| row_height(app, titles, width));
     let above = rows.by_ref().take(row).map(|h| h + tokens::GRID_GAP_Y);
     (above.sum(), rows.next().unwrap_or_default())
 }
 
+/// The part of a list that is worth building: what the window shows and one window more on each
+/// side. The rest only keeps its place, so a large library costs no more than a small one.
+pub(super) struct Reach<'a> {
+    app: &'a App,
+    from: f32,
+    to: f32,
+}
+
+impl<'a> Reach<'a> {
+    /// `at` is the offset last told, which can lie past the end of a list that got shorter.
+    pub(super) fn new(app: &'a App, at: f32, window: f32, length: f32) -> Self {
+        let at = at.min(length - window).max(0.);
+        Self {
+            app,
+            from: at - window,
+            to: at + 2. * window,
+        }
+    }
+
+    /// Also what the cover flight starts from, what the pointer has yet to leave, and the whole
+    /// list for a screen reader.
+    pub(super) fn holds(&self, start: f32, size: f32, titles: &[Title]) -> bool {
+        let app = self.app;
+        let hovered = app.input.hovered.as_deref();
+        let hovered = hovered.and_then(|key| key.strip_prefix("tile:"));
+        (start < self.to && start + size > self.from)
+            || crate::accessibility::enabled()
+            || titles.iter().any(|title| {
+                app.library.focused.as_ref() == Some(&title.key)
+                    || hovered == Some(title.key.as_str())
+            })
+    }
+}
+
 pub(super) fn grid<'a>(app: &'a App, shelf: &[Title]) -> Element<'a, Message> {
     let (columns, tile_width, inset) = grid_metrics(app);
-    let rows = shelf.chunks(columns).map(|chunk| {
-        chunk
-            .iter()
-            .fold(row![].spacing(tokens::GRID_GAP_X), |line, title| {
-                line.push(tile_view(app, title, tile_width))
-            })
+    let heights: Vec<_> = shelf
+        .chunks(columns)
+        .map(|titles| row_height(app, titles, tile_width))
+        .collect();
+    let head = grid_header(app) + tokens::GRID_TOP;
+    let length = head + heights.iter().map(|h| h + tokens::GRID_GAP_Y).sum::<f32>();
+    let reach = Reach::new(app, scrolled(app).1, app.window_size.height, length);
+    let mut top = head;
+    let rows = shelf.chunks(columns).zip(heights).map(|(titles, height)| {
+        let start = top;
+        top += height + tokens::GRID_GAP_Y;
+        if !reach.holds(start, height, titles) {
+            return Space::new().height(height).into();
+        }
+        row(titles.iter().map(|title| tile_view(app, title, tile_width)))
+            .spacing(tokens::GRID_GAP_X)
             .into()
     });
     // Beside the filters the grid scrolls in a wider box than it takes, so that no halo is cut.

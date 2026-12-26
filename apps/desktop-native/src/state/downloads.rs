@@ -908,8 +908,12 @@ pub fn game_for_job<'a>(
     games: &'a [Game],
     store_id: &dyn Fn(&Game) -> Option<String>,
 ) -> Option<&'a Game> {
-    let (extension, id) = job_key(job)?;
-    games.iter().find(|game| {
+    games.iter().find(|game| names(job, game, store_id))
+}
+
+/// The job is about this game, or about another copy of the same store and id before it.
+pub fn names(job: &Job, game: &Game, store_id: &dyn Fn(&Game) -> Option<String>) -> bool {
+    job_key(job).is_some_and(|(extension, id)| {
         game.host_id == job.host()
             && if extension {
                 game.id == id
@@ -975,6 +979,15 @@ pub enum Then {
     Acted,
     /// One `jobs.clear`.
     Cleared,
+}
+
+/// What `jobs.list` asks of a host.
+pub fn question(host: &str) -> Value {
+    if host == "local" {
+        json!({})
+    } else {
+        json!({"hostId": host, "categories": JOB_CATEGORIES})
+    }
 }
 
 /// One bridge call.
@@ -1062,6 +1075,12 @@ impl Downloads {
         active_job_count(&download_jobs(&self.local.jobs))
     }
 
+    /// Nothing here moves on by itself: no job, no answer to one, and no set-up that waits.
+    pub fn quiet(&self) -> bool {
+        let mut jobs = self.local.jobs.iter().chain(&self.remote);
+        self.runtime.is_none() && jobs.all(Job::finished)
+    }
+
     /// One read per host, skipping a host whose read is still out: this host's whole list,
     /// a paired host's list of every category. A host no longer listed leaves with its jobs.
     pub fn read(&mut self, hosts: &[String]) -> Vec<Request> {
@@ -1073,11 +1092,7 @@ impl Downloads {
             .map(|host| Request {
                 then: Then::Listed(host.clone()),
                 op: "jobs.list",
-                payload: if host == "local" {
-                    json!({})
-                } else {
-                    json!({"hostId": host, "categories": JOB_CATEGORIES})
-                },
+                payload: question(host),
             })
             .collect()
     }

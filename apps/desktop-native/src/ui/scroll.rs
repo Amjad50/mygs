@@ -194,6 +194,7 @@ pub fn beside<'a, M: 'a>(area: Scrollable<'a, M>, width: f32, margin: f32) -> El
                 ..Pane::default()
             },
             held: None,
+            lit: false,
         };
         Element::new(Barred { area, bar })
     } else {
@@ -212,6 +213,8 @@ struct Bar {
     seen: Pane,
     /// Where the thumb was taken, from 0 at its top to 1.
     held: Option<f32>,
+    /// Drawn with the pointer on it.
+    lit: bool,
 }
 
 /// The first scroll area below, as it is; `to` scrolls it.
@@ -332,6 +335,15 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Barred<'_, M> {
                 shell.capture_event();
                 return;
             }
+        }
+        let over = (bar.seen.bar()).is_some_and(|(rail, _)| cursor.is_over(rail));
+        if matches!(
+            event,
+            Event::Window(iced::window::Event::RedrawRequested(_))
+        ) {
+            bar.lit = over;
+        } else if bar.lit != over {
+            shell.request_redraw();
         }
         let state = &mut tree.children[0];
         area.update(

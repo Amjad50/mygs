@@ -66,3 +66,40 @@ fn what_grows_above_a_followed_control_does_not_push_it_out_of_sight() {
     assert_eq!(red(&mut stage, 260., &mut wheel), 0);
     assert_eq!(red(&mut stage, 300., &mut []), 0, "the page jumped back");
 }
+
+/// The app hears nothing of a pointer that only moves, so what lights up asks for its own frame:
+/// when the pointer comes, when it presses, and when it goes, and not in between.
+#[cfg(test)]
+#[test]
+fn the_pointer_wakes_only_what_it_comes_to_or_leaves() {
+    use crate::test_support::{NEXT, Stage};
+    use iced::mouse::{Button::Left, Cursor, Event::*};
+    use iced::window::RedrawRequest::{NextFrame, Wait};
+    let size = Size::new(400., 100.);
+    let [on, beside] = [50., 350.].map(|x| Cursor::Available(iced::Point::new(x, 50.)));
+    let moved = |cursor: Cursor| CursorMoved {
+        position: cursor.position().unwrap(),
+    };
+    for effect in [Effect::Control, Effect::Row, Effect::Nav, Effect::Chrome] {
+        let view = || -> Element<'static, ()> {
+            let box_ = iced::widget::Space::new().width(100.).height(100.);
+            animate(box_, effect, false, true, Color::WHITE)
+        };
+        let mut stage = Stage::new(size);
+        let mut clock = 0.;
+        let mut asks = |event, cursor| {
+            stage.frame(view(), &[], Some(event), cursor, &mut []);
+            let asked = NEXT.take();
+            // The light has come or gone by the next event.
+            clock += 1000.;
+            stage.frame(view(), &[clock, clock + 500.], None, cursor, &mut []);
+            asked
+        };
+        assert_eq!(asks(moved(beside), beside), Some(Wait));
+        assert_eq!(asks(moved(on), on), Some(NextFrame), "it comes");
+        assert_eq!(asks(moved(on), on), Some(Wait), "it only moves");
+        assert_eq!(asks(ButtonPressed(Left), on), Some(NextFrame));
+        assert_eq!(asks(ButtonReleased(Left), on), Some(NextFrame));
+        assert_eq!(asks(moved(beside), beside), Some(NextFrame), "it goes");
+    }
+}

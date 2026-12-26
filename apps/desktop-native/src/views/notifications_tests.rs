@@ -5,6 +5,7 @@ use crate::shell::chrome::Chrome;
 use crate::state::notices::Then;
 use crate::views::library::Msg as LibraryMsg;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 fn host(id: &str, kind: &str, title: &str, action: Value) -> Value {
     json!({"id": id, "kind": kind, "severity": "info", "title": title, "body": "",

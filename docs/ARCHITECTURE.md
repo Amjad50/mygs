@@ -66,6 +66,10 @@ credentials for reaching their peers.
   discovery. Exit MyGS stops the host and its workers as well as the app.
 - The host owns pause-while-playing. The desktop app stays open during play
 . The game and stream can outlive the desktop window or app process.
+- The desktop app asks its hosts for changes from one 5 second heartbeat
+  (`apps/desktop-native/src/app/rest.rs`). While the Library is open and nothing goes on, the
+  app hears only of new answers, so an idle window draws nothing. Of a large library the app
+  builds only the tiles near the window.
 - While a stream is active the host defers scheduled background work such as
   sync and artwork (`host.quiet_while_streaming`, on by default).
 - Early checks on the launch path are local, free of side effects and never wait. Getting a

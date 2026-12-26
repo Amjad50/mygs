@@ -108,7 +108,8 @@ impl Case {
         let (pose, wait, end) = (self.pose, self.wait, self.wait + self.ms);
         let mut look = settled();
         let frames = |ms: f32, moving: bool| {
-            let asked = NEXT.take().map(|next| next == RedrawRequest::NextFrame);
+            // What moves slowly asks for the frame in which it has moved.
+            let asked = NEXT.take().map(|next| next != RedrawRequest::Wait);
             if asked.is_some_and(|asked| asked != moving) {
                 let line = format!(
                     "{}, {ms:.0} ms: moving {moving}, wrong next frame",
