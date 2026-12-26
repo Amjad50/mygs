@@ -3,8 +3,8 @@
 //! compatibility tools (`CompatibilityTools.svelte`, `compatibility.runners`), Game
 //! information (`GameInformation.svelte`, `lib/state/metadata.ts`) and Extensions
 //! (`Emulators.svelte`, `lib/emulators.ts`). Each page is groups of lines; a press on a line
-//! sends the web app's operation, and the page reads its list again after a change. A remove
-//! asks for a second press on the same line. A typed key goes to the host and is never shown.
+//! sends the web app's operation, and the page reads its list again after a change. The view
+//! asks before a remove is pressed. A typed key goes to the host and is never shown.
 pub mod compat;
 pub mod editor;
 pub mod ext_sources;
@@ -99,8 +99,6 @@ pub struct Pages {
     pub metadata: Option<Value>,
     pub extensions: Option<Vec<Value>>,
     pub ext_sources: ext_sources::Sources,
-    /// The line whose next press removes.
-    pub armed: Option<String>,
     /// A line's failure by key; `load` for the open page's list.
     pub errors: HashMap<String, String>,
     /// A line's answer by key (a Test's message).
@@ -184,7 +182,6 @@ fn cause(error: &Value) -> String {
 impl Pages {
     /// The open page's list is read again (`chooseCategory`, each page's `load`).
     pub fn load(&mut self, category: &str) -> Vec<Request> {
-        self.armed = None;
         self.errors.clear();
         self.notes.clear();
         self.secrets.0.clear();
@@ -230,9 +227,6 @@ impl Pages {
             _ => return Vec::new(),
         };
         for line in blocks.iter_mut().flat_map(|b| b.lines.iter_mut()) {
-            if self.armed.as_deref() == Some(line.key.as_str()) {
-                line.value = tr("Press again to remove").to_owned();
-            }
             if let Some(error) = self.errors.get(&line.key) {
                 line.help = error.clone();
             } else if let Some(note) = self.notes.get(&line.key) {
@@ -371,20 +365,6 @@ impl Pages {
             }
             blocks.push(Block { title: name, lines });
         }
-        // The order: each source but the first moves one place up.
-        let order: Vec<Line> = sources
-            .iter()
-            .skip(1)
-            .map(|s| {
-                let name = text(&s["name"]);
-                line(
-                    format!("src:up:{}", text(&s["id"])),
-                    tr_with("Move {name} up", &[("name", &name)]),
-                    "",
-                    Kind::Action,
-                )
-            })
-            .collect();
         let mut out = Vec::new();
         if locked {
             out.push(Block {
@@ -402,12 +382,6 @@ impl Pages {
             lines: on,
         });
         out.extend(blocks);
-        if !order.is_empty() {
-            out.push(Block {
-                title: tr("Order").into(),
-                lines: order,
-            });
-        }
         out
     }
 
@@ -468,28 +442,19 @@ impl Pages {
                 lines: vec![line("ext:none".into(), "ext.none", "", Kind::Info)],
             });
         }
-        let mut manage = vec![
-            line("ext:store".into(), "extstore.title", "", Kind::Action),
-            line("ext:add".into(), "ext.add", "", Kind::Action),
-            line("ext:check".into(), "ext.checkUpdates", "", Kind::Action),
-            line("ext:scan".into(), "ext.scan", "", Kind::Action),
-        ];
-        for e in &sorted {
-            manage.push(line(
-                format!("ext:rm:{}", text(&e["id"])),
-                tr_with("Remove {name}", &[("name", &text(&e["name"]))]),
-                "",
-                Kind::Action,
-            ));
-        }
         blocks.push(Block {
             title: "ext.manage".into(),
-            lines: manage,
+            lines: vec![
+                line("ext:store".into(), "extstore.title", "", Kind::Action),
+                line("ext:add".into(), "ext.add", "", Kind::Action),
+                line("ext:check".into(), "ext.checkUpdates", "", Kind::Action),
+                line("ext:scan".into(), "ext.scan", "", Kind::Action),
+            ],
         });
         blocks
     }
 
-    /// A press on a line: the change it makes, or the second press a remove asks for.
+    /// A press on a line: the change it makes.
     pub fn press(&mut self, category: &str, key: &str) -> Vec<Request> {
         if category == "Extensions"
             && let Some(req) = self.extension_action(key, 0)
@@ -510,21 +475,6 @@ impl Pages {
         {
             return requests;
         }
-        let removes = [
-            "loc:rm:",
-            "copy:rm:",
-            "component:rm:",
-            "tool:rm:",
-            "src:clear:",
-            "ext:rm:",
-        ]
-        .iter()
-        .any(|p| key.starts_with(p));
-        if removes && self.armed.as_deref() != Some(key) {
-            self.armed = Some(key.to_owned());
-            return Vec::new();
-        }
-        self.armed = None;
         self.errors.remove(key);
         let acted = |op, payload| {
             vec![request(
@@ -546,14 +496,6 @@ impl Pages {
                 json!({"source":source,"path":null}),
                 Then::Folders(key.into()),
             )];
-        }
-        if key == "loc:to" {
-            return self.next_location().map_or_else(Vec::new, |path| {
-                acted(
-                    "locations.set-default",
-                    json!({"hostId": "local", "path": path}),
-                )
-            });
         }
         if let Some(path) = key.strip_prefix("loc:rm:") {
             return acted("locations.remove", json!({"hostId": "local", "path": path}));
@@ -611,25 +553,6 @@ impl Pages {
                 })
                 .collect();
         }
-        if let Some(id) = key.strip_prefix("src:up:") {
-            let mut order: Vec<String> = self.sources().iter().map(|s| text(&s["id"])).collect();
-            let Some(at) = order.iter().position(|s| s == id).filter(|at| *at > 0) else {
-                return Vec::new();
-            };
-            order.swap(at, at - 1);
-            // The rows move at once; the host's order follows on the reload.
-            if let Some(sources) = self
-                .metadata
-                .as_mut()
-                .and_then(|m| m["sources"].as_array_mut())
-            {
-                sources.swap(at, at - 1);
-            }
-            return acted(
-                "metadata.set_order",
-                json!({"hostId": "local", "order": order}),
-            );
-        }
         if let Some(id) = key.strip_prefix("ext:on:") {
             let Kind::Switch(on) = line.kind else {
                 return Vec::new();
@@ -639,25 +562,11 @@ impl Pages {
                 json!({"hostId": "local", "id": id, "enabled": !on}),
             );
         }
-        if let Some(id) = key.strip_prefix("ext:rm:") {
-            return acted("extensions.remove", json!({"hostId": "local", "id": id}));
-        }
         match key {
             "ext:check" => acted("extensions.check_updates", json!({"hostId": "local"})),
             "ext:scan" => acted("control", json!({"type": "reload-library"})),
             _ => Vec::new(),
         }
-    }
-
-    /// The location after the default one, wrapping (`Download to`'s next choice).
-    fn next_location(&self) -> Option<String> {
-        let locations = items(self.locations.as_ref()?.get("locations"));
-        let at = locations
-            .iter()
-            .position(|l| l["default"] == true)
-            .unwrap_or(0);
-        let next = locations.get((at + 1) % locations.len().max(1))?;
-        (locations.len() > 1).then(|| text(&next["path"]))
     }
 
     /// Enter in a key field: the typed key goes to the host and is dropped here. Empty

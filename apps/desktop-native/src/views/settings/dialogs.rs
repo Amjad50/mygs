@@ -372,14 +372,12 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
         if (id.starts_with(REMOVE_LOCATION) || id.starts_with(DELETE_COPY)) && key == OK {
             let line = id.strip_prefix(pages::PAGE)?.to_owned();
             close(app);
-            app.settings_page.pages.armed = Some(line.clone());
             return Some(run(app.settings_page.pages.press("Downloads", &line)));
         }
         if let Some(row) = runtime::removal(app, &id)
             && key == OK
         {
             close(app);
-            app.settings_page.pages.armed = Some(row.key.clone());
             return Some(run(app
                 .settings_page
                 .pages
@@ -391,7 +389,6 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
             && key == OK
         {
             close(app);
-            app.settings_page.pages.armed = Some(line.into());
             return Some(run(app.settings_page.pages.press("Game information", line)));
         }
         if let Some(storage) = id.strip_prefix("settings:page:storage:")
@@ -417,7 +414,6 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
             let line = id.strip_prefix(pages::PAGE)?;
             close(app);
             let pages = &mut app.settings_page.pages;
-            pages.armed = Some(line.into());
             return Some(run(pages.press("Extensions", line)));
         }
         if id.starts_with(store_panel::PREFIX) && key == OK {

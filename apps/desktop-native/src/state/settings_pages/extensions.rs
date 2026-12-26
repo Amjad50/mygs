@@ -330,7 +330,6 @@ impl Detail {
 impl Pages {
     /// Installs the offered update when the host said what it is; otherwise reads it first.
     fn start_update(&mut self) -> Option<Vec<Request>> {
-        self.armed = None;
         let d = self.detail.as_mut()?;
         let update = d.update()?.clone();
         if d.reading {
@@ -378,9 +377,6 @@ impl Pages {
         {
             blocks = d.blocks(e);
             for l in blocks.iter_mut().flat_map(|b| &mut b.lines) {
-                if self.armed.as_ref() == Some(&l.key) {
-                    l.value = tr("Press again to confirm").into();
-                }
                 if let Some(note) = self.notes.get(&l.key) {
                     l.value = note.clone();
                 }
@@ -390,13 +386,10 @@ impl Pages {
             }
             return blocks;
         }
-        for b in &mut blocks {
-            b.lines.retain(|l| !l.key.starts_with("ext:rm:"));
-            for l in &mut b.lines {
-                if let Some(id) = l.key.strip_prefix("ext:on:") {
-                    l.key = format!("extension:{id}");
-                    l.kind = Kind::Action;
-                }
+        for l in blocks.iter_mut().flat_map(|b| &mut b.lines) {
+            if let Some(id) = l.key.strip_prefix("ext:on:") {
+                l.key = format!("extension:{id}");
+                l.kind = Kind::Action;
             }
         }
         blocks
@@ -449,11 +442,6 @@ impl Pages {
             }
             _ => return None,
         };
-        if op == "extensions.rollback" && self.armed.as_deref() != Some(key) {
-            self.armed = Some(key.into());
-            return Some(vec![]);
-        }
-        self.armed = None;
         Some(vec![request(op, payload, then)])
     }
 }
