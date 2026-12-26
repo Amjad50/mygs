@@ -80,9 +80,12 @@ pub enum Look {
     Secondary,
     Danger,
     Text,
-    Plain,
-    Subtle,
-    Solid,
+}
+impl Look {
+    /// Of a main action, or of one beside it.
+    pub fn main(main: bool) -> Self {
+        if main { Self::Primary } else { Self::Secondary }
+    }
 }
 
 /// `Button`: primary (accent ground) or secondary, with an optional leading icon. Focus is
@@ -95,12 +98,14 @@ pub fn plain<'a, M: Clone + 'static>(
     palette: Palette,
     on_press: M,
 ) -> Element<'a, M> {
-    let look = if primary {
-        Look::Primary
-    } else {
-        Look::Secondary
-    };
-    action(label, icon, look, lit, palette, Some(on_press))
+    action(
+        label,
+        icon,
+        Look::main(primary),
+        lit,
+        palette,
+        Some(on_press),
+    )
 }
 
 /// `Button` in any look; without a message it is disabled (dimmed, takes no clicks).
@@ -160,8 +165,6 @@ pub fn sized<'a, M: Clone + 'static>(
     .view(label, icon, lit, palette, on_press)
 }
 
-/// Subtle and solid have no shared CSS declarations beyond the base
-/// button. Their callers supply the particular surface.
 pub struct Action {
     pub look: Look,
     pub width: Option<f32>,
@@ -209,11 +212,8 @@ impl Action {
         );
         let opacity = if enabled { 1. } else { tokens::DISABLED };
         let [danger, danger_hover, danger_ink, danger_edge] = p.danger_button;
-        let base = matches!(look, Subtle | Solid | Plain);
         let (height, pad) = if large {
             (tokens::BUTTON_LARGE_HEIGHT, tokens::BUTTON_LARGE_PAD)
-        } else if base {
-            (tokens::BUTTON_PLAIN_HEIGHT, tokens::BUTTON_PLAIN_PAD)
         } else if look == Text {
             (tokens::TEXT_ACTION_HEIGHT, 0.)
         } else {
@@ -278,16 +278,8 @@ impl Action {
                 text(super::words(label))
                     .font(tokens::FONT_BOLD)
                     .shaping(iced::widget::text::Shaping::Advanced)
-                    .size(if base {
-                        tokens::TYPE_16
-                    } else {
-                        tokens::TYPE_14
-                    })
-                    .line_height(iced::Pixels(if base {
-                        tokens::SECTION_HEIGHT
-                    } else {
-                        tokens::FIELD_LINE
-                    })),
+                    .size(tokens::TYPE_14)
+                    .line_height(iced::Pixels(tokens::FIELD_LINE)),
             );
         }
         if let Some(arrow) = row {
@@ -722,13 +714,7 @@ fn in_a_window_only_the_focused_answer_is_filled() {
 
 #[test]
 fn size_and_look_are_independent() {
-    for (look, h) in [
-        (Look::Plain, 24.),
-        (Look::Text, 36.),
-        (Look::Subtle, 24.),
-        (Look::Solid, 24.),
-        (Look::Primary, 44.),
-    ] {
+    for (look, h) in [(Look::Text, 36.), (Look::Primary, 44.)] {
         for large in [true, false] {
             let control = Action {
                 look,

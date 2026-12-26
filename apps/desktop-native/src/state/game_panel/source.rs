@@ -23,11 +23,7 @@ impl Panel {
             .filter(move |s| s["surface"] == "panel" && s["tab"] == name)
     }
 
-    pub fn source_request(
-        &mut self,
-        id: &str,
-        by: i32,
-    ) -> Option<(PanelThen, &'static str, Value)> {
+    pub fn source_request(&mut self, id: &str, by: i32) -> Option<Call> {
         let (_, item) = self.source_field(id)?;
         if !fields::enabled(&self.host, self.running, item) {
             return None;
@@ -124,7 +120,7 @@ pub fn backup_label(backup: &Value) -> String {
     };
     format!(
         "{reason} · {}",
-        format_bytes(backup["bytes"].as_f64().unwrap_or_default())
+        size_label(backup["bytes"].as_f64().unwrap_or_default(), true)
     )
 }
 

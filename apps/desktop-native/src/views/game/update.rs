@@ -103,14 +103,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             }
 
             if let Err(error) = &result {
-                let code = error["code"]
-                    .as_str()
-                    .filter(|s| {
-                        s.len() <= 80
-                            && s.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                    })
-                    .unwrap_or("unclassified");
+                let code = code(error);
                 mygs_library::log::line("native", &format!("game request failed: {code}"));
             }
 

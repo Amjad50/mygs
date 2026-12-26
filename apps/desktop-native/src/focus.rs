@@ -430,48 +430,6 @@ impl Focus {
     }
 }
 
-/// Focus memory per screen: each screen remembers its last focused control
-/// and gets it back on return. Content that loads later may take focus only while the
-/// player has not moved since the screen opened.
-#[derive(Clone, Debug, Default)]
-pub struct ScreenFocus {
-    last: HashMap<String, String>,
-    screen: String,
-    moved: bool,
-}
-
-impl ScreenFocus {
-    pub fn screen(&self) -> &str {
-        &self.screen
-    }
-    pub fn open(&mut self, screen: impl Into<String>) {
-        self.screen = screen.into();
-        self.moved = false;
-    }
-    pub fn moved(&mut self) {
-        self.moved = true;
-    }
-    pub fn untouched(&self) -> bool {
-        !self.moved
-    }
-    pub fn remember(&mut self, screen: impl Into<String>, key: impl Into<String>) {
-        self.last.insert(screen.into(), key.into());
-    }
-    /// The remembered control of `screen`, if it is still on screen and focusable.
-    pub fn recall<'a>(&self, screen: &str, items: &'a [Item]) -> Option<&'a Item> {
-        let key = self.last.get(screen)?;
-        items
-            .iter()
-            .find(|i| &i.key == key && !i.skip && i.rect.width > 0.0)
-    }
-}
-
-/// A stepped control's next value, clamped and rounded like the web app's `steppedValue`.
-pub fn stepped_value(value: f64, delta: f64, step: f64, min: f64, max: f64) -> f64 {
-    let next = ((value + delta * step) * 1e6).round() / 1e6;
-    next.clamp(min, max)
-}
-
 #[cfg(test)]
 mod tests {
     //! Ported from navigationGroups.test.ts, navigationGrid.test.ts and navigation.test.ts.
@@ -621,30 +579,6 @@ mod tests {
     }
 
     #[test]
-    fn remembers_focus_per_screen_and_lets_late_content_take_focus_only_while_untouched() {
-        let mut screens = ScreenFocus::default();
-        let mut items = vec![button("local:a", 0.0, 0.0), button("local:b", 200.0, 0.0)];
-        screens.open("Library");
-        screens.remember("Library", "local:b");
-        screens.open("Devices");
-        assert_eq!(
-            screens.recall("Library", &items).map(|i| i.key.as_str()),
-            Some("local:b")
-        );
-        assert!(screens.recall("Devices", &items).is_none());
-        // Late content: untouched since the screen opened, so it may take focus.
-        assert!(screens.untouched());
-        screens.moved();
-        assert!(!screens.untouched());
-        // Opening a screen again resets the player's movement.
-        screens.open("Library");
-        assert!(screens.untouched());
-        // A remembered control that is gone is not recalled.
-        items.pop();
-        assert!(screens.recall("Library", &items).is_none());
-    }
-
-    #[test]
     fn back_buttons_never_receive_directional_focus_even_when_they_are_the_only_target() {
         let items = vec![
             button("back", 0.0, 0.0).skipped(),
@@ -698,12 +632,5 @@ mod tests {
         assert!(focus.move_focus(&items, &groups, Down));
         assert_eq!(at(&focus), "search");
         assert!(!Focus::default().move_focus(&[], &groups, Down));
-    }
-
-    #[test]
-    fn stepped_values_round_and_clamp() {
-        assert_eq!(stepped_value(0.1, 1.0, 0.2, 0.0, 1.0), 0.3);
-        assert_eq!(stepped_value(0.9, 1.0, 0.2, 0.0, 1.0), 1.0);
-        assert_eq!(stepped_value(3.0, -1.0, 5.0, 0.0, f64::INFINITY), 0.0);
     }
 }

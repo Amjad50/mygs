@@ -26,14 +26,11 @@ pub fn settings(instance: &mygs_bridge::Instance) -> window::Settings {
     }
 }
 
+/// A small copy of the app's icon: reading the full one would hold up the window.
 fn icon() -> Option<Icon> {
-    let png = include_bytes!("../../../assets/brand/png/app-icon-color.png");
-    let rgba = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .ok()?
-        .resize_exact(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Triangle)
-        .into_rgba8()
-        .into_raw();
-    window::icon::from_rgba(rgba, ICON_SIZE, ICON_SIZE).ok()
+    let png = include_bytes!("../assets/window-icon.png");
+    let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
+    window::icon::from_rgba(picture.into_rgba8().into_raw(), ICON_SIZE, ICON_SIZE).ok()
 }
 
 use crate::app::Message;
@@ -99,9 +96,24 @@ mod tests {
         );
     }
 
+    /// `MYGS_WRITE_WINDOW_ICON=1` writes the copy again after the app's icon has changed.
     #[test]
-    fn the_icon_decodes_at_256() {
-        let (_, size) = icon().expect("the icon decodes").into_raw();
+    fn the_small_icon_is_the_apps_own_at_256() {
+        let png = include_bytes!("../../../assets/brand/png/app-icon-color.png");
+        let small = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+            .unwrap()
+            .resize_exact(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Triangle)
+            .into_rgba8();
+        if std::env::var_os("MYGS_WRITE_WINDOW_ICON").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/window-icon.png");
+            small.save(path).unwrap();
+            return;
+        }
+        let (rgba, size) = icon().expect("the icon decodes").into_raw();
         assert_eq!(size, Size::new(256, 256));
+        assert!(
+            rgba == small.into_raw(),
+            "another picture than the app's icon"
+        );
     }
 }

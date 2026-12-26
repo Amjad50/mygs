@@ -301,7 +301,7 @@ pub enum Op {
     Save(Option<String>),
     Select,
 }
-type Calls = Vec<(PanelThen, &'static str, Value)>;
+type Calls = Vec<Call>;
 impl Panel {
     fn layout_call(&mut self, op: Op, name: &'static str, mut args: Value) -> Calls {
         let Some(editor) = &mut self.editor else {
@@ -402,7 +402,7 @@ impl Panel {
             Ok(v) if v["ok"] != false => v,
             Err(e) | Ok(e) => {
                 editor.closing = false;
-                editor.error = Some(crate::state::launch::Failure::from_error(&e).message);
+                editor.error = Some(crate::state::launch::sentence(&e));
                 return vec![];
             }
         };

@@ -252,9 +252,7 @@ fn run(app: &mut App, answer: Answer) -> Task<Message> {
     match answer {
         Answer::Close => close(app),
         Answer::Exit { exit_mygs, flush } => {
-            app.dialogs.busy = true;
-            app.dialogs.error = None;
-            app.route.busy = true;
+            works(app);
             app.quit(exit_mygs, flush)
         }
         Answer::Ask(next) => {
@@ -304,9 +302,7 @@ fn run(app: &mut App, answer: Answer) -> Task<Message> {
             ])
         }
         Answer::CloseSession(host) => {
-            app.dialogs.busy = true;
-            app.route.busy = true;
-            app.dialogs.error = None;
+            works(app);
             Task::perform(
                 bridge::call("session.close", json!({"hostId":host})),
                 move |r| Message::Dialogs(Msg::Session(host.clone(), r)),
@@ -323,9 +319,7 @@ fn run(app: &mut App, answer: Answer) -> Task<Message> {
                 failed(app, words);
                 return Task::none();
             };
-            app.dialogs.busy = true;
-            app.route.busy = true;
-            app.dialogs.error = None;
+            works(app);
             Task::perform(bridge::call(job.op, job.payload), move |r| {
                 Message::Dialogs(Msg::Uninstalled(game.clone(), r))
             })
@@ -337,24 +331,27 @@ fn run(app: &mut App, answer: Answer) -> Task<Message> {
             path,
             token,
         } => {
-            app.dialogs.busy = true;
-            app.dialogs.error = None;
-            app.route.busy = true;
+            works(app);
             let payload = json!({"game": id, "path": path, "token": token});
             Task::perform(bridge::call("game.saves.bring", payload), move |result| {
                 Message::Dialogs(Msg::Brought(game.clone(), path.clone(), result))
             })
         }
         Answer::RemoveLocal { game, id } => {
-            app.dialogs.busy = true;
-            app.dialogs.error = None;
-            app.route.busy = true;
+            works(app);
             Task::perform(
                 bridge::call("local.remove", json!({ "gameId": id })),
                 move |result| Message::Dialogs(Msg::Removed(game.clone(), result)),
             )
         }
     }
+}
+
+/// The answer runs, and nothing closes the dialog meanwhile.
+fn works(app: &mut App) {
+    app.dialogs.busy = true;
+    app.dialogs.error = None;
+    app.route.busy = true;
 }
 
 /// The dialog goes without returning focus (the answer moves it elsewhere).

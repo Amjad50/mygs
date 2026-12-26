@@ -184,6 +184,8 @@ impl Room {
         } else {
             Language::En
         };
+        // The scene before it on this thread may have been in another language.
+        crate::i18n::open(app.language);
         app.input.mode = InputMode::Controller;
         Self {
             app,

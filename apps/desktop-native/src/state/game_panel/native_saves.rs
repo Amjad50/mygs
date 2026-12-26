@@ -4,7 +4,6 @@ use super::*;
 use crate::i18n::{later, tr};
 use crate::state::game_page::store_game_id;
 
-type Call = (PanelThen, &'static str, Value);
 pub const ROOTS: [(&str, &str); 4] = [
     ("home", later("Home folder")),
     ("config", later("Settings")),

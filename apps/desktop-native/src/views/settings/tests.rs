@@ -343,7 +343,6 @@ fn locations_follow_registry_rows_and_remove_requires_a_confirmation() {
         "settings:page:loc:rm:/fast".into(),
     )));
     assert_eq!(app.focus.focused.as_deref(), Some("settings:dialog:ok"));
-    assert!(app.settings_page.pages.armed.is_none());
     let _ = app.update(Message::Settings(Msg::Press(
         "settings:dialog:cancel".into(),
     )));
@@ -357,7 +356,6 @@ fn locations_follow_registry_rows_and_remove_requires_a_confirmation() {
     )));
     let _ = app.update(Message::Settings(Msg::Press("settings:dialog:ok".into())));
     assert!(app.route.modal.is_empty());
-    assert!(app.settings_page.pages.armed.is_none(), "sent");
     let before = layout(&app);
     let words = "This location holds installed games";
     let _ = app.update(Message::Settings(Msg::Reply(
@@ -417,7 +415,6 @@ fn deleting_a_copy_of_a_removed_setup_asks_with_cancel_focused() {
     }
     send(&mut app, Msg::Press("settings:dialog:cancel".into()));
     assert_eq!(app.focus.focused.as_deref(), Some(row));
-    assert!(app.settings_page.pages.armed.is_none());
     send(&mut app, Msg::Press(row.into()));
     CALLS.with(|calls| calls.borrow_mut().clear());
     send(&mut app, Msg::Press("settings:dialog:ok".into()));
@@ -1588,13 +1585,14 @@ fn an_action_that_ends_after_its_dialog_closed_still_reads_the_page_and_shows_it
     assert_eq!(reads.units(), 0);
     assert_eq!(a.banners.items.len(), 1, "the failure is said");
     assert!(a.settings_page.dialog_error.is_none());
-    // Another page keeps its errors and the question it asks.
+    // Another page keeps its errors.
     let _ = choose(&mut a, "Downloads");
-    a.settings_page.pages.armed = Some("loc:rm:1".into());
+    let errors = &mut a.settings_page.pages.errors;
+    errors.insert("loc:rm:1".into(), "Refused".into());
     let done = Ok(json!({"ok": true}));
     let reads = dialogs::reply(&mut a, epoch, "extensions.remove", done);
     assert_eq!(reads.units(), 0);
-    assert!(a.settings_page.pages.armed.is_some());
+    assert!(!a.settings_page.pages.errors.is_empty());
     // What only a dialog showed ends with it.
     let read = Err(json!({"code": "busy"}));
     let _ = dialogs::reply(&mut a, epoch, "control", read);

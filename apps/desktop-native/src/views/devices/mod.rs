@@ -145,12 +145,6 @@ fn card_key(device: &Device) -> String {
     format!("device:{}", device.key)
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
-}
-
 /// Every device as the page shows it.
 fn list(app: &App) -> Vec<Device> {
     devices::device_list(&devices::ListInput {
@@ -679,6 +673,21 @@ fn pane_height(app: &App) -> f32 {
 
 fn press(key: &str) -> Message {
     Message::Devices(Msg::Press(key.to_owned()))
+}
+
+/// A button of the page as wide as its words. Off, it takes no press.
+fn action_button<'a>(
+    app: &App,
+    key: &str,
+    label: impl Into<String>,
+    icon: Option<&str>,
+    look: Look,
+    enabled: bool,
+    p: Palette,
+) -> Element<'a, Message> {
+    let press = enabled.then(|| press(key));
+    let button = ui::button::action(label.into(), icon, look, lit(app, key), p, press);
+    hot(button, key)
 }
 
 fn line<'a>(words: String, ink: iced::Color) -> Element<'a, Message> {

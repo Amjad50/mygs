@@ -9,12 +9,14 @@ use crate::app::{App, Message};
 use crate::bridge;
 use crate::focus::{GroupInfo, Item};
 use crate::i18n::{tr, tr_with};
+use crate::state::banners::wall_ms;
 use crate::state::dialogs::{answers, choice};
 use crate::state::menu::{Item as Entry, Menu};
 use crate::state::stores::{self, CardAction, Request, Stores, Then, View};
 use crate::ui::cover::Art;
 use crate::ui::dialog::{Hold, Kind};
 use crate::views::dialogs::sign_in;
+use crate::views::downloads::now_secs;
 use crate::views::window::{Part, Sheet};
 use iced::{Subscription, Task};
 use serde_json::Value;
@@ -124,6 +126,14 @@ pub struct AccountsPage {
     pictures: HashMap<String, (String, Option<Art>)>,
 }
 
+impl AccountsPage {
+    pub fn forget_sign_in(&mut self) {
+        self.signing_in = None;
+        self.typed = Typed::default();
+        self.qr = None;
+    }
+}
+
 pub fn owns(key: &str) -> bool {
     key.starts_with("accounts:") || sign_in::owns(key)
 }
@@ -135,12 +145,6 @@ pub(crate) fn run(requests: Vec<Request>) -> Task<Message> {
             Message::Accounts(Msg::Reply(then.clone(), result))
         })
     }))
-}
-
-fn now_secs() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// The stores somebody is signed in to, in the host's order.
@@ -236,11 +240,8 @@ fn open_modal(app: &mut App, name: &str, focus: &str) {
 }
 
 fn close_modal(app: &mut App) {
-    app.route.modal.clear();
+    crate::views::leave_window(app);
     app.route.busy = false;
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
 }
 
 /// The sign-in dialog of `store` (Connect).
@@ -476,9 +477,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
     }
     if app.accounts.signing_in.is_some() && modal != SIGN_IN {
         app.accounts.support = None;
-        app.accounts.signing_in = None;
-        app.accounts.typed = Typed::default();
-        app.accounts.qr = None;
+        app.accounts.forget_sign_in();
         requests.extend(app.accounts.stores.cancel_sign_in());
     }
     if app.accounts.menu.is_some() && modal != MENU {
@@ -562,10 +561,6 @@ pub(crate) fn press(key: &str) -> Message {
     Message::Accounts(Msg::Press(key.to_owned()))
 }
 
-fn now_ms() -> f64 {
-    now_secs() * 1000.0
-}
-
 /// What an account's menu offers.
 pub fn action_menu(app: &App) -> Option<Menu> {
     let store = app.accounts.menu.as_deref()?;
@@ -581,7 +576,7 @@ pub fn action_menu(app: &App) -> Option<Menu> {
     let note = [
         view.waiting.then_some(waiting),
         (view.status != stores::Status::Connected).then(|| view.status.label().to_owned()),
-        Some(stores::captions(&view, now_ms())),
+        Some(stores::captions(&view, wall_ms())),
     ];
     let note: Vec<_> = note.into_iter().flatten().collect();
     let problem = [view.problem, view.problem_detail];

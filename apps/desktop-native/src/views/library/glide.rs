@@ -36,10 +36,7 @@ pub(super) fn strip(app: &mut App, delta: ScrollDelta, page: bool) -> Task<Messa
     };
     let pitch = shelf::width(app) + tokens::SHELF_GAP;
     let limit = shelf(app).len().saturating_sub(1) as f32 * pitch;
-    let here = app
-        .shelf_scroll
-        .get(&app.route.section.focus_key())
-        .map_or(0., |v| v.0);
+    let here = scrolled(app).0;
     let wheel = y.abs() > x.abs();
     // A page goes along the row; the hand on a touchpad goes across the screen.
     let x = if page { x } else { x * crate::ui::ahead() };

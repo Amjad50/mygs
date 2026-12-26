@@ -1,8 +1,7 @@
 //! What the Store shows of the host's listing: the recommended mix of its front, and each
 //! category's games or entries. It is worked out once, when the listing, the search or a filter
 //! changes, and only read after that.
-use super::ext_store::text;
-use super::platforms;
+use super::{platforms, text};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 

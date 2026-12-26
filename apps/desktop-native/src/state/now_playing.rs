@@ -2,6 +2,7 @@
 //! Once a snapshot arrived it decides every game's `running` and the device that shows it;
 //! before that (an older host) the library's own `running` and the roster stay in charge.
 //! No iced types.
+use super::text;
 use super::titles::Game;
 use serde_json::{Value, json};
 
@@ -34,7 +35,6 @@ impl NowPlaying {
         let Some(list) = snapshot["playing"].as_array() else {
             return;
         };
-        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         self.known = true;
         self.entries = list
             .iter()

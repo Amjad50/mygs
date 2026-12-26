@@ -45,21 +45,15 @@ impl Run {
         b: Rectangle,
         progress: f32,
         direction: f32,
-        hardware: bool,
-        draw: impl FnOnce(&mut iced::Renderer),
+        record: impl FnOnce(Option<&Capture>) -> Option<Capture>,
     ) {
         if progress >= 1. {
             self.outgoing.clear()
         }
         self.width = b.width;
         self.direction = direction;
-        self.current = Capture::record_reusing(
-            b,
-            self.current.as_ref().map(|layer| &layer.pixels),
-            hardware,
-            draw,
-        )
-        .map(|pixels| Layer {
+        let last = self.current.as_ref().map(|layer| &layer.pixels);
+        self.current = record(last).map(|pixels| Layer {
             section,
             pixels,
             x: (1. - progress) * b.width * direction,

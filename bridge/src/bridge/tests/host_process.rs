@@ -498,81 +498,6 @@ async fn emulator_management_operations_reach_this_device_only_and_validate_thei
     assert!(launch_action(&json!({"launchAction": "--x y"})).is_err());
     assert!(launch_action(&json!({"launchAction": ""})).is_err());
 }
-#[allow(clippy::await_holding_lock)]
-#[tokio::test]
-async fn stopping_the_owned_host_asks_it_to_shut_down_first() {
-    let _env = lock_env();
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().canonicalize().unwrap();
-    // SAFETY: serialised by `lock_env`.
-    unsafe {
-        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-        std::env::set_var("XDG_CONFIG_HOME", runtime.join("config"));
-    }
-    // The serving process must itself be our Child: a test-process socket with an
-    // unrelated sleep Child would bypass the real peer-PID ownership boundary.
-    let child = Command::new("python3")
-        .arg("-c")
-        .arg(
-            r#"
-import json, os, pathlib, socket, sys
-root = pathlib.Path(sys.argv[1])
-folder = root / "SOCKETS"
-folder.mkdir(mode=0o700)
-server = socket.socket(socket.AF_UNIX)
-server.bind(str(folder / "control.sock"))
-os.chmod(folder / "control.sock", 0o600)
-server.settimeout(10)
-server.listen(1)
-(root / "ready").touch()
-connection, _ = server.accept()
-request = json.loads(connection.makefile("rb").readline())
-(root / "seen.json").write_text(json.dumps(request))
-body = b'{"ok":true}'
-header = {"status":200,"content_type":"application/json","length":len(body)}
-connection.sendall(json.dumps(header).encode() + b"\n" + body)
-connection.close()
-server.close()
-"#
-            .replace("SOCKETS", crate::instance().unwrap().daemon_directory),
-        )
-        .arg(&runtime)
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while !runtime.join("ready").exists() {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    lock().unwrap().backend = Some(child);
-    stop_child(false).await.unwrap();
-    let seen: Value =
-        serde_json::from_slice(&std::fs::read(runtime.join("seen.json")).unwrap()).unwrap();
-    assert_eq!(seen, json!({"type":"shutdown"}));
-    assert!(lock().unwrap().backend.is_none());
-}
-#[allow(clippy::await_holding_lock)]
-#[tokio::test]
-async fn stopping_falls_back_to_sigterm_when_shutdown_fails() {
-    let _env = lock_env();
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().canonicalize().unwrap();
-    // SAFETY: serialised by `lock_env`.
-    unsafe {
-        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-        std::env::set_var("XDG_CONFIG_HOME", runtime.join("config"));
-    }
-    // No control socket: `shutdown` cannot be delivered.
-    let child = Command::new("sleep")
-        .arg("600")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    lock().unwrap().backend = Some(child);
-    stop_child(false).await.unwrap();
-    assert!(lock().unwrap().backend.is_none());
-}
 /// closing the app stops its own work only; Exit MyGS stops the host.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
@@ -941,7 +866,7 @@ async fn continue_here_starts_the_receiver_on_loopback_with_take_over() {
     // SAFETY: serialised by lock_env.
     unsafe { std::env::remove_var("MYGS_CLIENT_BINARY") };
     assert_eq!(reply.unwrap()["running"], "cup");
-    stop_child(true).await.unwrap();
+    stop_receiver().await.unwrap();
     // This device's key is fetched once per process: another test may have fetched it.
     let seen: Vec<Value> = seen
         .lock()
@@ -1063,7 +988,7 @@ async fn play_here_of_a_game_a_device_streams_starts_the_player_on_the_grant() {
     // SAFETY: serialised by lock_env.
     unsafe { std::env::remove_var("MYGS_CLIENT_BINARY") };
     let reply = reply.unwrap();
-    stop_child(true).await.unwrap();
+    stop_receiver().await.unwrap();
     assert_eq!(reply["phase"], "accepted", "{reply}");
     assert!(reply.get("generation").is_none());
     assert!(
@@ -1150,7 +1075,7 @@ async fn the_receiver_running_flag_follows_start_stop_and_exit() {
     }
     start_receiver(command, b"{}").await.unwrap();
     assert!(receiver_running());
-    stop_child(true).await.unwrap();
+    stop_receiver().await.unwrap();
     assert!(!receiver_running());
 
     let ends = dir.path().join("ends");
@@ -1166,5 +1091,5 @@ async fn the_receiver_running_flag_follows_start_stop_and_exit() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(!receiver_running());
-    stop_child(true).await.unwrap();
+    stop_receiver().await.unwrap();
 }

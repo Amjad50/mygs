@@ -6,6 +6,7 @@ pub mod pages;
 pub mod pose;
 mod sharp;
 
+use super::composite::Capture;
 use crate::i18n::tr;
 use crate::tokens;
 use iced::advanced::{
@@ -110,7 +111,7 @@ pub enum Effect<'a> {
     /// The entry of a list with this identity (`entry`).
     Entry(u64),
     SnapIcon,
-    Hint(&'static str),
+    Hint,
     SourceMark(&'static str),
     SearchWidth(f32),
     Category,
@@ -174,6 +175,8 @@ struct State {
     hover: Tween,
     press: Tween,
     down: bool,
+    /// Whether the pointer was on it, and held it, when it was last drawn.
+    touched: (bool, bool),
     pages: Option<Box<pages::Run>>,
     depth: Option<Box<depth::Run>>,
     journey: Option<Box<journey::Run>>,
@@ -386,6 +389,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 }
                 _ => {}
             }
+            if outside && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. })) {
+                // What the pointer left on the page hears of it with the next frame only.
+                shell.request_redraw();
+            }
             // A drag that began on the card ends wherever the pointer is let go.
             let ends = matches!(
                 event,
@@ -427,6 +434,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 }
             }
             Event::Window(iced::window::Event::RedrawRequested(now)) => {
+                s.touched = (over, over && s.down);
                 if matches!(self.effect, Effect::Frost(..)) {
                     FLYING.set(false);
                 }
@@ -458,7 +466,12 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                             glide.unwrap_or(peer)
                         };
                         if s.width.sample(*now, fill, duration, glide.is_some()) {
-                            shell.request_redraw()
+                            if glide.is_none() {
+                                shell.request_redraw()
+                            } else if layout.bounds().intersects(viewport) {
+                                let part = s.width.next_part(*now, layout.bounds().width);
+                                shell.request_redraw_at(*now + part)
+                            }
                         }
                     }
                     Effect::Indicator(i) => {
@@ -611,6 +624,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
             }
             _ => {}
         }
+        // The pointer sends no message of its own, and its light begins with a frame.
+        if s.touched != (over, over && s.down) {
+            shell.request_redraw();
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -629,24 +646,23 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 **pages = pages::Run::default();
             } else {
                 let b = layout.bounds();
-                pages.remember(
-                    route.section,
-                    b,
-                    s.focus.value,
-                    s.direction,
-                    super::composite::hardware(renderer),
-                    |r| {
-                        self.content.as_widget().draw(
-                            &tree.children[0],
-                            r,
-                            &tokens::theme(),
-                            &page_ink(),
-                            layout,
-                            cursor,
-                            &b,
-                        )
-                    },
-                );
+                let hardware = super::composite::hardware(renderer);
+                pages.remember(route.section, b, s.focus.value, s.direction, |last| {
+                    // The page under it has just recorded the same, unless it flies.
+                    depth::whole(b).or_else(|| {
+                        Capture::record_reusing(b, last, hardware, |r| {
+                            self.content.as_widget().draw(
+                                &tree.children[0],
+                                r,
+                                &tokens::theme(),
+                                &page_ink(),
+                                layout,
+                                cursor,
+                                &b,
+                            )
+                        })
+                    })
+                });
             }
         }
         if let (
@@ -822,7 +838,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                 }
                 delta = Vector::new(b.x.round() - b.x, b.y.round() - b.y);
             }
-            SnapIcon | Hint(_) => delta = Vector::new(b.x.round() - b.x, b.y.round() - b.y),
+            SnapIcon | Hint => delta = Vector::new(b.x.round() - b.x, b.y.round() - b.y),
             Page(_) => delta.x = u * b.width * s.direction,
             Sharp if self.lit && sharp::left_out() => return,
             Frost(page, keep) => {
@@ -1045,7 +1061,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
         if self.reduced
             && !matches!(
                 self.effect,
-                Switch(_) | Baseline(_) | SnapIcon | Hint(_) | SourceMark(_) | LaunchIcon(_)
+                Switch(_) | Baseline(_) | SnapIcon | Hint | SourceMark(_) | LaunchIcon(_)
             )
         {
             delta = Vector::ZERO;
@@ -1107,7 +1123,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
             if matches!(self.effect, Dialog) && t >= 1. {
                 draw_panel(renderer, b);
             }
-            if !matches!(self.effect, Dialog | Banner(_) | Hint(_)) || t > 0. {
+            if !matches!(self.effect, Dialog | Banner(_) | Hint) || t > 0. {
                 let draw = |r: &mut iced::Renderer| {
                     let outer = WINDOW.replace(in_window() || matches!(self.effect, Dialog));
                     self.content.as_widget().draw(
@@ -1121,7 +1137,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Motion<'_, M> {
                     );
                     WINDOW.set(outer);
                 };
-                if matches!(self.effect, Dialog | Banner(_) | Hint(_)) && t < 1. {
+                if matches!(self.effect, Dialog | Banner(_) | Hint) && t < 1. {
                     let draw = |r: &mut iced::Renderer| {
                         if matches!(self.effect, Dialog) {
                             draw_panel(r, b);

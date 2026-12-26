@@ -11,7 +11,7 @@ pub mod finishes;
 mod reorder_motion;
 use crate::i18n::{Language, tr, tr_with};
 use crate::state::game_page::store_game_id;
-use crate::state::launch::Failure;
+use crate::state::launch::sentence;
 use crate::state::play_record::ago;
 use crate::state::recomp_changes::Changes;
 use crate::state::titles::Game;
@@ -205,6 +205,7 @@ pub fn normalize_snapshot(raw: &Value) -> Snapshot {
 pub fn format_bytes(bytes: f64) -> String {
     size_label(bytes, false)
 }
+/// `fixed` keeps the one decimal of a whole number ("5.0 GB").
 pub fn size_label(bytes: f64, fixed: bool) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let (mut value, mut unit) = (bytes, 0);
@@ -212,15 +213,10 @@ pub fn size_label(bytes: f64, fixed: bool) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    let amount = if unit == 0 {
-        value.round()
-    } else {
-        (value * 10.0).round() / 10.0
-    };
-    if fixed && unit != 0 {
-        format!("{amount:.1} {}", UNITS[unit])
-    } else {
-        format!("{amount} {}", UNITS[unit])
+    match unit {
+        0 => format!("{} B", value.round()),
+        _ if fixed => format!("{value:.1} {}", UNITS[unit]),
+        _ => format!("{} {}", (value * 10.0).round() / 10.0, UNITS[unit]),
     }
 }
 
@@ -908,8 +904,12 @@ pub fn game_for_job<'a>(
     games: &'a [Game],
     store_id: &dyn Fn(&Game) -> Option<String>,
 ) -> Option<&'a Game> {
-    let (extension, id) = job_key(job)?;
-    games.iter().find(|game| {
+    games.iter().find(|game| names(job, game, store_id))
+}
+
+/// The job is about this game, or about another copy of the same store and id before it.
+pub fn names(job: &Job, game: &Game, store_id: &dyn Fn(&Game) -> Option<String>) -> bool {
+    job_key(job).is_some_and(|(extension, id)| {
         game.host_id == job.host()
             && if extension {
                 game.id == id
@@ -977,13 +977,16 @@ pub enum Then {
     Cleared,
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub then: Then,
-    pub op: &'static str,
-    pub payload: Value,
+/// What `jobs.list` asks of a host.
+pub fn question(host: &str) -> Value {
+    if host == "local" {
+        json!({})
+    } else {
+        json!({"hostId": host, "categories": JOB_CATEGORIES})
+    }
 }
+
+pub type Request = super::Request<Then>;
 
 /// A row's action (`RowAction`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1033,10 +1036,6 @@ pub struct Downloads {
     reading: HashSet<String>,
 }
 
-fn message(error: &Value) -> String {
-    Failure::from_error(error).message
-}
-
 impl Downloads {
     /// Every host's jobs.
     pub fn jobs(&self) -> Vec<Job> {
@@ -1062,6 +1061,12 @@ impl Downloads {
         active_job_count(&download_jobs(&self.local.jobs))
     }
 
+    /// Nothing here moves on by itself: no job, no read, and no set-up that waits.
+    pub fn quiet(&self) -> bool {
+        let mut jobs = self.local.jobs.iter().chain(&self.remote);
+        self.runtime.is_none() && self.reading.is_empty() && jobs.all(Job::finished)
+    }
+
     /// One read per host, skipping a host whose read is still out: this host's whole list,
     /// a paired host's list of every category. A host no longer listed leaves with its jobs.
     pub fn read(&mut self, hosts: &[String]) -> Vec<Request> {
@@ -1073,11 +1078,7 @@ impl Downloads {
             .map(|host| Request {
                 then: Then::Listed(host.clone()),
                 op: "jobs.list",
-                payload: if host == "local" {
-                    json!({})
-                } else {
-                    json!({"hostId": host, "categories": JOB_CATEGORIES})
-                },
+                payload: question(host),
             })
             .collect()
     }
@@ -1195,11 +1196,17 @@ impl Downloads {
         (jobs, bytes)
     }
 
+    /// This device's queue, in its order.
+    fn own_queue(&self) -> Vec<Job> {
+        let mut queued = self.groups().queued;
+        queued.retain(|job| job.host_id.is_none());
+        queued
+    }
+
     /// Whether LT and RT move the row `key`: it waits in this device's queue with others.
     pub fn moves(&self, key: &str) -> bool {
-        let queued = self.groups().queued;
-        let own = || queued.iter().filter(|job| job.host_id.is_none());
-        own().count() > 1 && own().any(|job| job.key() == key)
+        let queued = self.own_queue();
+        queued.len() > 1 && queued.iter().any(|job| job.key() == key)
     }
 
     /// The Clear question's Delete files: a row never goes with its files kept.
@@ -1232,12 +1239,7 @@ impl Downloads {
         if self.acting > 0 {
             return Vec::new();
         }
-        let queued: Vec<Job> = self
-            .groups()
-            .queued
-            .into_iter()
-            .filter(|job| job.host_id.is_none())
-            .collect();
+        let queued = self.own_queue();
         let Some(from) = queued.iter().position(|job| job.key() == key) else {
             return Vec::new();
         };
@@ -1287,7 +1289,7 @@ impl Downloads {
                         self.loaded = true;
                     }
                     (true, Err(error)) => {
-                        self.error = Some(message(&error));
+                        self.error = Some(sentence(&error));
                         self.loaded = true;
                     }
                     (false, Ok(reply)) => {
@@ -1308,7 +1310,7 @@ impl Downloads {
             Then::Acted | Then::Cleared => {
                 self.acting = self.acting.saturating_sub(1);
                 if let Err(error) = result {
-                    self.action_error.get_or_insert_with(|| message(&error));
+                    self.action_error.get_or_insert_with(|| sentence(&error));
                 }
                 if self.acting > 0 {
                     return Vec::new();

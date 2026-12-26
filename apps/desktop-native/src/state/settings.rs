@@ -127,6 +127,14 @@ pub fn binding(def: &Definition) -> Option<Binding> {
     }
 }
 
+/// The receiver profile's size as `WxH`, or `current`.
+pub fn resolution(receiver: &Value) -> String {
+    match (receiver["width"].as_u64(), receiver["height"].as_u64()) {
+        (Some(w), Some(h)) => format!("{w}x{h}"),
+        _ => "current".into(),
+    }
+}
+
 /// This device's own values by registry key (`deviceValues`), read through each binding.
 pub fn device_values(desktop: &Value, autostart: Option<bool>) -> Map<String, Value> {
     let receiver = &desktop["receiver"];
@@ -137,12 +145,7 @@ pub fn device_values(desktop: &Value, autostart: Option<bool>) -> Map<String, Va
             let value = match binding(def)? {
                 Binding::Desktop(field) => desktop[field.as_str()].clone(),
                 Binding::Receiver(field) => receiver[field.as_str()].clone(),
-                Binding::Resolution => {
-                    match (receiver["width"].as_u64(), receiver["height"].as_u64()) {
-                        (Some(w), Some(h)) => json!(format!("{w}x{h}")),
-                        _ => json!("current"),
-                    }
-                }
+                Binding::Resolution => json!(resolution(receiver)),
                 Binding::Bitrate => receiver["bitrateKbps"]
                     .as_i64()
                     .map_or(Value::Null, |kbps| json!(kbps / 1000)),
@@ -409,13 +412,7 @@ pub enum Then {
     Page(super::settings_pages::Then),
 }
 
-/// One bridge call the page makes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub op: &'static str,
-    pub payload: Value,
-    pub then: Then,
-}
+pub type Request = super::Request<Then>;
 
 /// Why a row could not change, as the row shows it (the cause goes to the log).
 pub fn save_failed() -> &'static str {

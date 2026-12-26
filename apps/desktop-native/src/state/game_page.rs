@@ -10,7 +10,7 @@ pub mod setup;
 mod status;
 use crate::i18n::{tr, tr_with};
 use crate::state::downloads::{self, Job};
-use crate::state::launch::{self, Answer, Failure, LaunchState, TakeOver};
+use crate::state::launch::{self, Answer, Failure, LaunchState, TakeOver, sentence};
 use crate::state::play_record;
 use crate::state::titles::Game;
 use serde_json::{Value, json};
@@ -71,13 +71,7 @@ pub enum Then {
     Ignore,
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub then: Then,
-    pub op: &'static str,
-    pub payload: Value,
-}
+pub type Request = super::Request<Then>;
 
 fn request(then: Then, op: &'static str, payload: Value) -> Request {
     Request { then, op, payload }
@@ -391,11 +385,6 @@ fn host_of(key: &str) -> &str {
     key.split_once(':').map_or(key, |(host, _)| host)
 }
 
-/// The cause's sentence of a failed call.
-fn sentence(error: &Value) -> String {
-    Failure::from_error(error).message
-}
-
 impl GamePage {
     /// The store entry whose games carry the game's source (`storeOf`).
     pub fn store_of(&self, game: &Game) -> Option<&Value> {
@@ -483,19 +472,18 @@ impl GamePage {
         let Some(store) = self.store_of(game) else {
             return Caps::default();
         };
-        let local = game.host_id == "local";
         let installed = game.installed();
         let declared = game.raw["install_capabilities"].as_array();
         let allows = |kind: &str| declared.is_none_or(|list| list.iter().any(|k| k == kind));
         // Repair and Move only where the store declares them (`installationCapabilities`).
-        let declares = |kind| local && installed && allows(kind) && supports(store, kind);
+        let declares = |kind| installed && allows(kind) && supports(store, kind);
         Caps {
-            download: local && !installed && allows("install"),
-            update: local && installed && allows("update"),
-            verify: local && installed && allows("verify"),
+            download: !installed && allows("install"),
+            update: installed && allows("update"),
+            verify: installed && allows("verify"),
             repair: declares("repair") && supports(store, "verify"),
             move_to: declares("move"),
-            uninstall: local && installed && allows("uninstall"),
+            uninstall: installed && allows("uninstall"),
         }
     }
 
@@ -510,7 +498,10 @@ impl GamePage {
     }
 
     /// A launch failure: a take-over question, else a choice on the strip, else the line.
-    fn launch_failed(&mut self, failure: Failure, title: &str, local: bool) {
+    fn launch_failed(&mut self, failure: Failure) {
+        let game = self.last.as_ref().map(|l| &l.game);
+        let title = game.map_or("", |g| &g.title);
+        let local = game.is_some_and(|g| g.host_id == "local");
         if let (Some(code), Some(details)) = (&failure.code, &failure.take_over)
             && launch::take_over_prompt(code, details, title, local).is_some()
         {
@@ -521,6 +512,10 @@ impl GamePage {
             });
             return;
         }
+        self.show_failure(failure);
+    }
+
+    fn show_failure(&mut self, failure: Failure) {
         match &mut self.launch {
             Some(launch) if launch.choice.is_none() => {
                 launch.choice = Some(launch::failure_choice(&failure.message));

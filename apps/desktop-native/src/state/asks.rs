@@ -285,13 +285,7 @@ pub enum Then {
     Launch(u64),
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub op: &'static str,
-    pub payload: Value,
-    pub then: Then,
-}
+pub type Request = super::Request<Then>;
 
 fn request(host: &str, op: &'static str, rest: &str, fields: Value, then: Then) -> Request {
     if host == "local" {
@@ -426,6 +420,11 @@ pub struct Asks {
 }
 
 impl Asks {
+    /// No host asks anything, and none has a notification of a question.
+    pub fn none(&self) -> bool {
+        self.open.is_empty() && self.notices.is_empty() && self.waiting.is_none()
+    }
+
     pub fn get(&self, id: &Id) -> Option<&Ask> {
         self.open.iter().find(|a| a.id == *id)
     }

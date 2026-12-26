@@ -18,6 +18,7 @@ mod grid;
 pub(crate) mod logo;
 pub use glide::{ShelfMotion, frame as glide_frame};
 pub mod header;
+mod keep;
 use crate::i18n::{tr, tr_with};
 use grid::{grid, placeholders, tile_view};
 mod shelf;
@@ -119,6 +120,13 @@ pub struct Covers {
     in_flight: usize,
 }
 
+impl Covers {
+    /// The last change of this host's library that was heard of, once everything was read.
+    pub fn settled(&self) -> Option<u64> {
+        self.changes.settled()
+    }
+}
+
 /// The focus key of a tile.
 pub fn tile_key(title: &Title) -> String {
     format!("tile:{}", title.key)
@@ -180,6 +188,12 @@ fn cause(error: &Value) -> String {
         .unwrap_or_else(|| error.to_string())
 }
 
+/// How far the open section's list is scrolled.
+fn scrolled(app: &App) -> (f32, f32) {
+    let key = app.route.section.focus_key();
+    app.shelf_scroll.get(&key).copied().unwrap_or_default()
+}
+
 /// Asks the covers of the shelf's tiles in shelf order, a few at a time. A picture the host
 /// list already carries (`icon` or `artwork` as a data URL) is used as it is.
 /// A missing cover falls back to the icon, drawn whole.
@@ -189,11 +203,7 @@ fn pump_covers(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     let visible = shelf(app);
-    let (x, y) = app
-        .shelf_scroll
-        .get(&app.route.section.focus_key())
-        .copied()
-        .unwrap_or_default();
+    let (x, y) = scrolled(app);
     let (cols, width, _) = grid_metrics(app);
     let start = if app.library.shelf_view {
         (x / (shelf::width(app) + tokens::SHELF_GAP)) as usize
@@ -814,11 +824,7 @@ fn slide(app: &mut App, key: &str, place: bool) -> Task<Message> {
     let Some(at) = titles.iter().position(|t| t.key == key) else {
         return Task::none();
     };
-    let (x, y) = app
-        .shelf_scroll
-        .get(&app.route.section.focus_key())
-        .copied()
-        .unwrap_or_default();
+    let (x, y) = scrolled(app);
     let offset = if app.library.shelf_view {
         AbsoluteOffset {
             x: at as f32 * (shelf::width(app) + tokens::SHELF_GAP),
@@ -863,13 +869,15 @@ fn slide(app: &mut App, key: &str, place: bool) -> Task<Message> {
 }
 
 pub fn scroll_frame(app: &mut App, offset: AbsoluteOffset) -> Task<Message> {
+    app.scroll_told = true;
     app.shelf_scroll
         .insert(app.route.section.focus_key(), (offset.x, offset.y));
     operation::scroll_to(SHELF_ID, offset)
 }
 
 /// Back on the shelf: the row is where it was before the page opened.
-pub fn restore_scroll(app: &App) -> Task<Message> {
+pub fn restore_scroll(app: &mut App) -> Task<Message> {
+    app.scroll_told = true;
     match app.shelf_scroll.get(&app.route.section.focus_key()) {
         Some(&(x, y)) => operation::scroll_to(SHELF_ID, AbsoluteOffset { x, y }),
         None => Task::none(),

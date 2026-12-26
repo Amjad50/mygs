@@ -203,24 +203,14 @@ impl Library {
         self.answered = true;
         let online = data["online"] == true;
         let revoked = data["revoked"] == true;
-        let listed = titles::normalize_games(data, host_id, online);
-        let mut next = listed.clone();
-        let before: Vec<Game> = self
-            .games
-            .iter()
-            .filter(|g| g.host_id == host_id)
-            .cloned()
-            .collect();
-        if !online && next.is_empty() && !before.is_empty() && !revoked {
-            next = before
-                .into_iter()
-                .map(|game| Game {
-                    online: false,
-                    ..game
-                })
-                .collect();
+        let mut next = titles::normalize_games(data, host_id, online);
+        let games = std::mem::take(&mut *self.games).into_iter();
+        let (mut before, others): (Vec<_>, Vec<_>) = games.partition(|g| g.host_id == host_id);
+        if !online && next.is_empty() && !revoked {
+            before.iter_mut().for_each(|game| game.online = false);
+            next = before;
         }
-        self.games.retain(|g| g.host_id != host_id);
+        *self.games = others;
         self.games.extend(next);
         let order = self.hosts();
         let at = |id: &str| order.iter().position(|h| h == id).unwrap_or(order.len());
@@ -236,13 +226,14 @@ impl Library {
         toggle(&mut self.revoked, revoked);
 
         let mut effects = Effects::default();
-        let keeps = listed.iter().any(|g| g.mark(Mark::Favorite).is_some());
+        let shown = self.games.iter().filter(|g| g.host_id == host_id);
+        let shown: Vec<_> = shown.collect();
+        let keeps = shown.iter().any(|g| g.mark(Mark::Favorite).is_some());
         if revoked || !online || !keeps {
             return effects;
         }
-        let shown: Vec<_> = listed.iter().collect();
         for pending in &self.pending {
-            if let Some(game) = listed.iter().find(|g| g.key() == pending.key) {
+            if let Some(game) = shown.iter().find(|g| g.key() == pending.key) {
                 effects.puts.push(MarkPut {
                     host_id: host_id.to_owned(),
                     game_id: game.id.clone(),
@@ -251,14 +242,13 @@ impl Library {
                 });
             }
         }
-        for mark in Mark::ALL {
-            let held: Vec<&str> = self
-                .pending
-                .iter()
-                .filter(|p| p.mark == mark)
-                .map(|p| p.key.as_str())
-                .collect();
+        let lists = Mark::ALL.map(|mark| {
+            let held = self.pending.iter().filter(|p| p.mark == mark);
+            let held: Vec<&str> = held.map(|p| p.key.as_str()).collect();
             let list = host_marks(self.list(mark), host_id, &shown, mark, &held);
+            (mark, list)
+        });
+        for (mark, list) in lists {
             if &list != self.list(mark) {
                 effects.saves.push(json!({mark.list(): list}));
                 *self.list_mut(mark) = list;
@@ -832,21 +822,6 @@ impl Library {
                 .push(json!({"marksPending": pending_json(&self.pending)}));
         }
         effects
-    }
-
-    /// Hidden titles this device knows of.
-    pub fn hidden_count(&self) -> usize {
-        if self.hidden.is_empty() {
-            return 0;
-        }
-        self.titles()
-            .iter()
-            .filter(|t| {
-                self.marked(t, Mark::Hidden)
-                    && (self.filters.extras
-                        || t.variants.iter().any(|&i| !self.games[i].demo_or_test()))
-            })
-            .count()
     }
 
     /// The focused tile in `shelf`: the remembered title while it is there, else the first.

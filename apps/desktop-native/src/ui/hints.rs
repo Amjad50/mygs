@@ -93,7 +93,7 @@ pub fn glyph<'a, M: 'a>(family: &str, control: Control, hidden: bool) -> Element
         .unwrap_or_else(|| svg::Handle::from_memory(glyph_bytes(family, control)));
     container(super::motion::animate(
         svg(handle).width(tokens::GLYPH_W).height(tokens::GLYPH_H),
-        super::motion::Effect::Hint(role),
+        super::motion::Effect::Hint,
         !hidden,
         false,
         Color::TRANSPARENT,

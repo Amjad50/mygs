@@ -30,7 +30,7 @@ pub fn line(step: &Value) -> String {
     match step["size"].as_f64().filter(|n| *n > 0.) {
         Some(size) => format!(
             "{label} · {}",
-            crate::state::game_panel::format_bytes(size).replace(".0 ", " ")
+            crate::state::downloads::size_label(size, true).replace(".0 ", " ")
         ),
         None => label.into(),
     }
@@ -108,7 +108,7 @@ impl Setup {
     }
     pub fn failed(&mut self, error: &Value) {
         self.cancel();
-        self.error = Some(Failure::from_error(error).message);
+        self.error = Some(crate::state::launch::sentence(error));
     }
     pub fn polled(&mut self, reply: &Value) {
         if reply["done"] == true {

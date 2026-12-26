@@ -2,6 +2,7 @@
 //! reply must never populate the next installation's controls.
 use super::*;
 use crate::i18n::{current, isolated, tr, tr_with};
+use crate::state::game_panel::fields::visible;
 
 /// The About line whose value is the source's own name, never a message key.
 pub const SOURCE_NAME: &str = "meta:source";
@@ -164,17 +165,8 @@ impl Detail {
             }
             let mut lines = vec![];
             for (j, item) in items(section.get("items")).iter().enumerate() {
-                if let Some(required) = item["visible_if"]["key"].as_str() {
-                    let current = self.page["sections"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .flat_map(|s| s["items"].as_array().into_iter().flatten())
-                        .find(|r| r["id"] == required)
-                        .map(editor::value);
-                    if current.as_ref() != Some(&item["visible_if"]["equals"]) {
-                        continue;
-                    }
+                if !visible(&self.page, item) {
+                    continue;
                 }
                 let k = format!("extension-field:{i}:{j}");
                 let label = text(&item["label"]);
@@ -330,7 +322,6 @@ impl Detail {
 impl Pages {
     /// Installs the offered update when the host said what it is; otherwise reads it first.
     fn start_update(&mut self) -> Option<Vec<Request>> {
-        self.armed = None;
         let d = self.detail.as_mut()?;
         let update = d.update()?.clone();
         if d.reading {
@@ -378,9 +369,6 @@ impl Pages {
         {
             blocks = d.blocks(e);
             for l in blocks.iter_mut().flat_map(|b| &mut b.lines) {
-                if self.armed.as_ref() == Some(&l.key) {
-                    l.value = tr("Press again to confirm").into();
-                }
                 if let Some(note) = self.notes.get(&l.key) {
                     l.value = note.clone();
                 }
@@ -390,13 +378,10 @@ impl Pages {
             }
             return blocks;
         }
-        for b in &mut blocks {
-            b.lines.retain(|l| !l.key.starts_with("ext:rm:"));
-            for l in &mut b.lines {
-                if let Some(id) = l.key.strip_prefix("ext:on:") {
-                    l.key = format!("extension:{id}");
-                    l.kind = Kind::Action;
-                }
+        for l in blocks.iter_mut().flat_map(|b| &mut b.lines) {
+            if let Some(id) = l.key.strip_prefix("ext:on:") {
+                l.key = format!("extension:{id}");
+                l.kind = Kind::Action;
             }
         }
         blocks
@@ -435,7 +420,13 @@ impl Pages {
                 payload["version"] = d.releases["update"].get("version")?.clone();
                 "extensions.skip_update"
             }
+            // Only while there is something to go back to, as its question before.
             "ext:rollback" => {
+                let blocks = self.visible_blocks("Extensions");
+                let mut lines = blocks.iter().flat_map(|b| &b.lines);
+                if !lines.any(|l| l.key == key && l.enabled) {
+                    return Some(vec![]);
+                }
                 then = Then::Acted(key.into(), "Extensions");
                 "extensions.rollback"
             }
@@ -449,11 +440,6 @@ impl Pages {
             }
             _ => return None,
         };
-        if op == "extensions.rollback" && self.armed.as_deref() != Some(key) {
-            self.armed = Some(key.into());
-            return Some(vec![]);
-        }
-        self.armed = None;
         Some(vec![request(op, payload, then)])
     }
 }
@@ -482,6 +468,24 @@ fn about_names_the_store_source_or_says_it_is_gone() {
 }
 
 #[test]
+fn a_row_shows_while_its_condition_or_the_opposite_holds() {
+    let detail = Detail {
+        page: json!({"sections": [{"id": "s", "items": [
+            {"id": "mode", "kind": "switch", "label": "Mode", "value": false},
+            {"id": "a", "kind": "text", "label": "On", "visible_if": {"key": "mode", "equals": true}},
+            {"id": "b", "kind": "text", "label": "Not on",
+             "visible_if": {"key": "mode", "equals": true, "not": true}}
+        ]}]}),
+        ..Default::default()
+    };
+    let blocks = detail.blocks(&json!({}));
+    let lines = blocks.iter().flat_map(|b| &b.lines);
+    let fields = lines.filter(|l| l.key.starts_with(editor::FIELD));
+    let labels: Vec<_> = fields.map(|l| l.label.as_str()).collect();
+    assert_eq!(labels, ["Mode", "Not on"]);
+}
+
+#[test]
 fn revisions_channels_and_late_detail_replies() {
     let mut p = Pages::default();
     let requests = p.press("Extensions", "extension:one");
@@ -504,6 +508,12 @@ fn revisions_channels_and_late_detail_replies() {
         Ok(json!({"channels":[{"id":"stable","name":"Stable"},{"id":"stable","name":"Stable"}]})),
     );
     assert_eq!(p.detail.as_ref().unwrap().channels().len(), 1);
+    let back = p.press("Extensions", "ext:rollback");
+    assert!(back.is_empty(), "there is nothing to go back to");
+    p.extensions = Some(vec![json!({"id": "two", "previous_version": "1.0"})]);
+    let back = p.press("Extensions", "ext:rollback");
+    assert_eq!(back[0].op, "extensions.rollback");
+    assert_eq!(back[0].payload["id"], "two");
     assert_eq!(
         p.press("Extensions", "channel:stable")[0].op,
         "extensions.set_channel"

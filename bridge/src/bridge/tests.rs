@@ -387,17 +387,6 @@ fn a_sign_out_carries_the_apps_own_game() {
     assert_eq!(request(false, true)["clientPlaying"], true);
     assert_eq!(request(false, false)["store"], "steam");
 }
-#[tokio::test]
-async fn owned_backend_control_rejects_a_different_socket_process() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("control.sock");
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let stream = tokio::net::UnixStream::connect(&socket).await.unwrap();
-    let (_peer, _) = listener.accept().await.unwrap();
-    assert!(ensure_owned_peer(&stream, std::process::id()).is_ok());
-    assert!(ensure_owned_peer(&stream, std::process::id() + 1).is_err());
-}
-
 #[test]
 fn store_operations_are_not_generic_control_kinds() {
     assert!(!allowed_control("downloads.preferences.save"));

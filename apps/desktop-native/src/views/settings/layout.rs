@@ -185,7 +185,7 @@ pub(super) fn layout(app: &App) -> Vec<(String, Rect, &'static str)> {
 
 /// The page's focus items. The Advanced page's Back button is for the pointer only.
 pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, GroupInfo>) {
-    for (order, (name, layout)) in [
+    for (order, (name, layout)) in (1..).zip([
         ("settings-search", Layout::Row),
         ("settings-home", Layout::List),
         ("settings-rail", Layout::List),
@@ -193,17 +193,8 @@ pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, Grou
         ("about-update", Layout::Grid),
         ("about-credits", Layout::Grid),
         ("about-footer", Layout::Grid),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        groups.insert(
-            name.into(),
-            GroupInfo {
-                layout,
-                order: order as i32 + 1,
-            },
-        );
+    ]) {
+        groups.insert(name.into(), GroupInfo { layout, order });
     }
     let current = rail_key(app);
     for (key, rect, group) in layout(app) {

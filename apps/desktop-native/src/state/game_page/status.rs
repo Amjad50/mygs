@@ -74,12 +74,7 @@ impl GamePage {
                 if self.may_be_asked(&failure, choice) || self.recover(&failure, choice) {
                     return;
                 }
-                match &mut self.launch {
-                    Some(launch) if launch.choice.is_none() => {
-                        launch.choice = Some(launch::failure_choice(&failure.message));
-                    }
-                    _ => self.notify(failure.message, true),
-                }
+                self.show_failure(failure);
             }
         }
     }
@@ -116,10 +111,10 @@ impl GamePage {
             if v["phase"] == "stopped"
                 && let Some(id) = v["endReason"].as_str()
                 && id != self.last_end
-                && let Some((text, tone)) = end_line(id)
+                && let Some((text, warning)) = end_line(id)
             {
                 self.last_end = id.into();
-                self.notify(text, tone != Tone::Neutral);
+                self.notify(text, warning);
             }
         } else if v["phase"] == "accepted"
             && self.launching()
@@ -138,42 +133,31 @@ impl GamePage {
         {
             self.last_receiver_error = error.to_owned();
             let failure = Failure::from_fields(error, &v["errorCode"], &v["errorTakeOver"]);
-            let (title, local) = self
-                .last
-                .as_ref()
-                .map(|l| (l.game.title.clone(), l.game.host_id == "local"))
-                .unwrap_or_default();
             if (self.launch.is_some() || self.last.is_some())
                 && !self.may_be_asked(&failure, &v["errorChoice"])
                 && !self.recover(&failure, &v["errorChoice"])
             {
-                self.launch_failed(failure, &title, local)
+                self.launch_failed(failure)
             }
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tone {
-    Neutral,
-    Warn,
-    Error,
-}
-fn end_line(id: &str) -> Option<(&'static str, Tone)> {
-    use self::Tone::*;
+/// Why a stream ended, and whether that is a warning.
+fn end_line(id: &str) -> Option<(&'static str, bool)> {
     Some(match id {
-        "game-ended" | "game-quit" => (tr("Game ended"), Neutral),
-        "closed-by-mygs" => (tr("Closed from MyGS"), Neutral),
-        "game-crashed" => (tr("The game crashed"), Error),
-        "game-killed" => (tr("The game was stopped outside MyGS"), Warn),
-        "game-exited-with-error" => (tr("The game quit with an error"), Warn),
-        "store-failed" => (tr("The store stopped the game"), Error),
-        "grace-expired" => (tr("Closed after no device returned"), Warn),
-        "game-not-started" => (tr("The game did not start"), Error),
-        "game-exited-launcher-left" => (tr("The game closed; its launcher stayed open"), Warn),
-        "host-stopping" => (tr("The host stopped"), Warn),
-        "device-revoked" => (tr("This device was removed from the host"), Error),
-        "stream-failed" => (tr("The stream failed"), Error),
+        "game-ended" | "game-quit" => (tr("Game ended"), false),
+        "closed-by-mygs" => (tr("Closed from MyGS"), false),
+        "game-crashed" => (tr("The game crashed"), true),
+        "game-killed" => (tr("The game was stopped outside MyGS"), true),
+        "game-exited-with-error" => (tr("The game quit with an error"), true),
+        "store-failed" => (tr("The store stopped the game"), true),
+        "grace-expired" => (tr("Closed after no device returned"), true),
+        "game-not-started" => (tr("The game did not start"), true),
+        "game-exited-launcher-left" => (tr("The game closed; its launcher stayed open"), true),
+        "host-stopping" => (tr("The host stopped"), true),
+        "device-revoked" => (tr("This device was removed from the host"), true),
+        "stream-failed" => (tr("The stream failed"), true),
         _ => return None,
     })
 }
@@ -183,12 +167,9 @@ mod tests {
     use super::*;
     #[test]
     fn only_typed_reasons_have_end_lines() {
-        assert_eq!(end_line("game-quit"), Some(("Game ended", Tone::Neutral)));
-        assert_eq!(
-            end_line("game-crashed"),
-            Some(("The game crashed", Tone::Error))
-        );
-        assert_eq!(end_line("game-killed").unwrap().1, Tone::Warn);
+        assert_eq!(end_line("game-quit"), Some(("Game ended", false)));
+        assert_eq!(end_line("game-crashed"), Some(("The game crashed", true)));
+        assert!(end_line("game-killed").unwrap().1);
         for unknown in ["later-reason", "toString", "", "connection-ended"] {
             assert_eq!(end_line(unknown), None)
         }

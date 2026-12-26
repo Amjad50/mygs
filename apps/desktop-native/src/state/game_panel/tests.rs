@@ -195,8 +195,6 @@ fn about_lists_only_what_is_known() {
             ("Host", "This host".into())
         ]
     );
-    assert_eq!(format_bytes(512.0), "512 B");
-    assert_eq!(format_bytes(1536.0), "1.5 KB");
 }
 
 #[test]

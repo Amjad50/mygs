@@ -75,6 +75,7 @@ fn sizes_speed_time_left_and_the_status_line() {
     assert_eq!(format_bytes(512.0), "512 B");
     assert_eq!(format_bytes(1536.0), "1.5 KB");
     assert_eq!(format_bytes(5.0 * GIB), "5 GB");
+    assert_eq!(size_label(5.0 * GIB, true), "5.0 GB");
     assert_eq!(format_speed(Some(12.4 * 1024.0 * 1024.0)), "12.4 MB/s");
     assert_eq!(format_speed(Some(0.0)), "");
     assert_eq!(format_speed(None), "");

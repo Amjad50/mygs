@@ -91,17 +91,15 @@ impl FoundSaves {
     }
     /// How many, how large and how new, an old copy being the thing to notice.
     fn words(&self) -> String {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        let now = now.map_or(self.newest, |now| now.as_secs_f64());
         let newest = crate::state::devices::ago_ms(
             crate::i18n::current(),
             self.newest * 1000.,
-            now * 1000.,
+            crate::state::banners::wall_ms(),
             true,
         );
         [
             crate::i18n::count(self.files, "1 file", "{n} files"),
-            crate::state::game_panel::format_bytes(self.bytes),
+            crate::state::downloads::size_label(self.bytes, true),
             tr_with("last changed {when}", &[("when", &newest)]),
         ]
         .join(" · ")

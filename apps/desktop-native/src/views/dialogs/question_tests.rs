@@ -75,6 +75,18 @@ pub(super) fn lists(app: &mut App, host: &str, want: Option<Want>, asks: Vec<Val
     reply(app, then, Ok(json!({ "asks": asks })));
 }
 
+/// `app` with one question of this host, shown as `shows`.
+fn asked(shows: &str, answers: Value) -> App {
+    let mut app = app();
+    lists(
+        &mut app,
+        "local",
+        None,
+        vec![served("q", None, shows, answers)],
+    );
+    app
+}
+
 fn id(host: &str, id: &str) -> Id {
     (host.into(), id.into())
 }
@@ -108,13 +120,7 @@ fn erase() -> Value {
 
 #[test]
 fn the_default_has_focus_and_danger_never_does() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "window", erase())],
-    );
+    let app = asked("window", erase());
     assert_eq!(title(&app), Some("Sample question"));
     assert_eq!(focused(&app), "dialog:answer1");
     let view = app.dialogs.open.as_ref().unwrap().view("xbox", false);
@@ -186,13 +192,7 @@ fn answered_elsewhere_closes_the_dialog_and_its_toast() {
 #[test]
 fn ask_answered_closes_without_an_error() {
     for code in ["ask-answered", "ask-unknown"] {
-        let mut app = app();
-        lists(
-            &mut app,
-            "local",
-            None,
-            vec![served("q", None, "window", yes_no())],
-        );
+        let mut app = asked("window", yes_no());
         press(&mut app, "dialog:answer1");
         assert!(app.dialogs.busy);
         answered(
@@ -211,13 +211,7 @@ fn ask_answered_closes_without_an_error() {
 
 #[test]
 fn a_changed_question_is_read_again_and_shown() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "window", yes_no())],
-    );
+    let mut app = asked("window", yes_no());
     press(&mut app, "dialog:answer1");
     answered(&mut app, "local", "q", Err(json!({"code": "ask-changed"})));
     assert!(app.dialogs.busy, "nothing answers it before it is read");
@@ -274,13 +268,7 @@ fn a_failed_action_says_so_and_the_question_can_be_answered_again() {
         ("action-failed", "That did not work. Choose again."),
         ("ask-changed", "This question changed. Choose again."),
     ] {
-        let mut app = app();
-        lists(
-            &mut app,
-            "local",
-            None,
-            vec![served("q", None, "window", yes_no())],
-        );
+        let mut app = asked("window", yes_no());
         let first = focused(&app).to_owned();
         let other = beside(&first);
         app.focus.focus(other);
@@ -340,13 +328,7 @@ fn an_answer_the_host_did_not_take_can_be_given_again_at_once() {
 
 #[test]
 fn a_lost_reply_says_so_without_working_and_waits_for_the_host() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "window", yes_no())],
-    );
+    let mut app = asked("window", yes_no());
     press(&mut app, "dialog:answer1");
     answered(&mut app, "local", "q", Err(json!({"message": "lost"})));
     assert!(!working(&app));
@@ -362,13 +344,7 @@ fn a_lost_reply_says_so_without_working_and_waits_for_the_host() {
 
 #[test]
 fn a_follow_up_replaces_the_question() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "window", yes_no())],
-    );
+    let mut app = asked("window", yes_no());
     press(&mut app, "dialog:answer0");
     let mut next = served("q", None, "window", erase());
     next["revision"] = json!(2);
@@ -439,13 +415,7 @@ fn a_toast_leaves_and_the_question_stays_and_neither_takes_focus() {
 
 #[test]
 fn a_toasts_first_button_is_the_safe_answer() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "toast", yes_no())],
-    );
+    let mut app = asked("toast", yes_no());
     let Some(crate::state::banners::Action::Ask(card)) = &app.banners.visible()[0].action else {
         panic!("a question");
     };
@@ -557,13 +527,7 @@ fn the_games_page_opens_its_question() {
 
 #[test]
 fn another_devices_question_never_opens_a_window() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "toast_open", erase())],
-    );
+    let mut app = asked("toast_open", erase());
     assert!(title(&app).is_none());
     assert_eq!(app.banners.visible().len(), 1);
     // Nor does one of another host, whatever it says, unless this app started it there.
@@ -1193,13 +1157,7 @@ fn only_the_device_that_pressed_play_plays_after_the_answer() {
 
 #[test]
 fn a_long_answer_shows_it_works_and_b_leaves_it() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "window", yes_no())],
-    );
+    let mut app = asked("window", yes_no());
     press(&mut app, "dialog:answer1");
     let labels = crate::accessibility::tests::labels(&app);
     assert!(labels.iter().any(|l| l == "Working…"), "{labels:?}");
@@ -1218,13 +1176,7 @@ fn a_long_answer_shows_it_works_and_b_leaves_it() {
 
 #[test]
 fn an_answer_that_was_lost_leaves_the_question_to_show_again() {
-    let mut app = app();
-    lists(
-        &mut app,
-        "local",
-        None,
-        vec![served("q", None, "window", yes_no())],
-    );
+    let mut app = asked("window", yes_no());
     press(&mut app, "dialog:answer1");
     answered(
         &mut app,

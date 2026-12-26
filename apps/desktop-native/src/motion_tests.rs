@@ -108,7 +108,8 @@ impl Case {
         let (pose, wait, end) = (self.pose, self.wait, self.wait + self.ms);
         let mut look = settled();
         let frames = |ms: f32, moving: bool| {
-            let asked = NEXT.take().map(|next| next == RedrawRequest::NextFrame);
+            // What moves slowly asks for the frame in which it has moved.
+            let asked = NEXT.take().map(|next| next != RedrawRequest::Wait);
             if asked.is_some_and(|asked| asked != moving) {
                 let line = format!(
                     "{}, {ms:.0} ms: moving {moving}, wrong next frame",
@@ -312,7 +313,7 @@ fn focus_hover_and_press() {
             => tints;
         "control on the accent lights up" 120. QUART LEVEL,
             draw(|on| focus(Shaped(8., true), on), dot::<300, 200, 2>) => |p| 0.302 * p;
-        "hint fades" 120. QUART BLEND, draw(|on| focus(Hint("a"), on), level::<200>) => |p| p;
+        "hint fades" 120. QUART BLEND, draw(|on| focus(Hint, on), level::<200>) => |p| p;
         "button hover" 120. QUART BLEND,
             hover(|_| shared(|v, cell| motion::control(v, false, false, true, cell)), level::<200>) => |p| p;
         "title bar hover" 120. QUART BLEND, hover(|_| {

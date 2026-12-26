@@ -1,6 +1,7 @@
 //! Add game form. A successful local.add commits the id before identity work,
 //! so retrying a failed match can never create a second local game.
 use crate::i18n::{later, tr, tr_with};
+use crate::state::text;
 use serde_json::{Value, json};
 const NOT_EXECUTABLE: &str = later("Not executable");
 pub const KINDS: [&str; 3] = ["cover", "background", "logo"];
@@ -92,9 +93,6 @@ pub struct Form {
 }
 /// How a game runs: its file, whether it is a Windows one, its folder and arguments.
 type Runs = (String, bool, String, Vec<String>);
-pub fn string(v: &Value) -> String {
-    v.as_str().unwrap_or_default().to_owned()
-}
 pub fn list(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
@@ -123,12 +121,12 @@ impl Form {
     pub fn found(&mut self, v: &Value) {
         self.results = list(&v["results"])
             .into_iter()
-            .filter(|c| !string(&c["id"]).is_empty() && !string(&c["source"]).is_empty())
+            .filter(|c| !text(&c["id"]).is_empty() && !text(&c["source"]).is_empty())
             .collect();
         let sources = list(&v["sources"]);
         self.unavailable = list(&v["unavailable"])
             .iter()
-            .filter(|entry| !string(&entry["source"]).is_empty())
+            .filter(|entry| !text(&entry["source"]).is_empty())
             .map(|entry| {
                 let name = sources
                     .iter()
@@ -168,7 +166,7 @@ impl Form {
             return;
         };
         self.inspect(record);
-        self.path = string(&record["executable"]);
+        self.path = text(&record["executable"]);
         self.record = self.runs();
     }
 
@@ -191,9 +189,9 @@ impl Form {
     pub fn inspect(&mut self, v: &Value) {
         self.inspection = v.clone();
         if self.mode == Mode::Add {
-            self.title = string(&v["title"]);
+            self.title = text(&v["title"]);
         }
-        self.cwd = string(&v["cwd"]);
+        self.cwd = text(&v["cwd"]);
         self.args = list(&v["args"])
             .iter()
             .filter_map(|a| a.as_str().map(str::to_owned))
@@ -247,7 +245,7 @@ impl Form {
     pub fn allowed(&self) -> bool {
         !self.busy
             && match self.step {
-                0 => self.note().is_none() && !string(&self.inspection["executable"]).is_empty(),
+                0 => self.note().is_none() && !text(&self.inspection["executable"]).is_empty(),
                 1 => !self.cwd.is_empty(),
                 2 => !self.title.trim().is_empty(),
                 _ => true,
@@ -273,7 +271,7 @@ impl Form {
             let previous = !self.art[i].is_empty();
             self.art[i] = list(&v[format!("{kind}s")])
                 .iter()
-                .map(|a| string(&a["art"]))
+                .map(|a| text(&a["art"]))
                 .filter(|s| !s.is_empty())
                 .collect();
             self.loaded[i] = match v["selected"].get(kind) {

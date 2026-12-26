@@ -9,7 +9,7 @@ use crate::Instance;
 use crate::cli::{Command, Role};
 use crate::lifecycle::Failure;
 use std::io::Write;
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -164,20 +164,8 @@ fn take_role(path: Option<&Path>, role: Role) -> std::io::Result<Option<OwnedFd>
     take_lock(path)
 }
 
-pub fn hold_role_lock(path: Option<&Path>, role: Role) -> std::io::Result<bool> {
-    let Some(fd) = take_role(path, role)? else {
-        return Ok(false);
-    };
-    let _ = fd.into_raw_fd();
-    Ok(true)
-}
-
-/// Wait up to `timeout` for the primary to release its lock. Returns true once the
-/// existing lock is acquirable (primary gone), false on timeout or unavailable lock.
-pub fn wait_for_primary_exit_at(path: Option<&Path>, timeout: Duration) -> bool {
-    wait_until(path, Instant::now() + timeout)
-}
-
+/// Waits until the primary has released its lock: true then, false at `deadline` or without a
+/// usable lock.
 fn wait_until(path: Option<&Path>, deadline: Instant) -> bool {
     let Some(Ok(fd)) = path.map(|path| open_lock_with_create(path, false)) else {
         return false;
@@ -383,16 +371,6 @@ pub fn quit_with(
         .exit_code()
 }
 
-/// The session advertises a tray watcher, so a tray icon is visible.
-pub fn tray_watcher() -> bool {
-    let has_owner = || -> zbus::Result<bool> {
-        let connection = zbus::blocking::Connection::session()?;
-        let proxy = zbus::blocking::fdo::DBusProxy::new(&connection)?;
-        Ok(proxy.name_has_owner("org.kde.StatusNotifierWatcher".try_into()?)?)
-    };
-    has_owner().unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,23 +495,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lock");
         let holder = held(&path);
-        assert!(!wait_for_primary_exit_at(Some(&path), Duration::ZERO));
+        assert!(!wait_until(Some(&path), Instant::now()));
         assert!(flock(holder, libc::LOCK_UN).unwrap());
-        assert!(wait_for_primary_exit_at(Some(&path), Duration::ZERO));
+        assert!(wait_until(Some(&path), Instant::now()));
     }
 
     #[test]
     fn missing_lock_file_cannot_confirm_shutdown() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing");
-        assert!(!wait_for_primary_exit_at(Some(&path), Duration::ZERO));
+        assert!(!wait_until(Some(&path), Instant::now()));
         assert!(!path.exists(), "waiting must not create a replacement lock");
     }
 
     #[test]
     fn missing_runtime_cannot_confirm_shutdown_or_start_unguarded() {
-        assert!(!wait_for_primary_exit_at(None, Duration::ZERO));
-        assert!(hold_role_lock(None, Role::App).is_err());
+        assert!(!wait_until(None, Instant::now()));
+        assert!(take_role(None, Role::App).is_err());
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         assert!(claim(None, &hybrid(), Role::App, tx).is_err());
     }
@@ -543,8 +521,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Opening a directory read/write deterministically fails even as root.
         let path = dir.path();
-        assert!(!wait_for_primary_exit_at(Some(path), Duration::ZERO));
-        assert!(hold_role_lock(Some(path), Role::App).is_err());
+        assert!(!wait_until(Some(path), Instant::now()));
+        assert!(take_role(Some(path), Role::App).is_err());
     }
 
     #[test]
@@ -557,8 +535,8 @@ mod tests {
         let path = dir.path().join("lock");
         std::fs::write(&path, "").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
-        assert!(!wait_for_primary_exit_at(Some(&path), Duration::ZERO));
-        assert!(hold_role_lock(Some(&path), Role::App).is_err());
+        assert!(!wait_until(Some(&path), Instant::now()));
+        assert!(take_role(Some(&path), Role::App).is_err());
     }
 
     #[test]
@@ -587,7 +565,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(open_lock_with_create(&link, true).is_err());
         assert!(!lock_held(&link), "a link never counts as a running app");
-        assert!(hold_role_lock(Some(&link), Role::App).is_err());
+        assert!(take_role(Some(&link), Role::App).is_err());
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         assert!(claim(Some(dir.path()), &instance, Role::App, tx).is_err());
         let code = quit_with(

@@ -211,9 +211,7 @@ pub(super) fn info_view<'a>(
     }
     let mut actions = row![].spacing(tokens::SPACE_2);
     for (key, label, icon, look, enabled) in info_actions(app, device) {
-        let press = enabled.then(|| press(key));
-        let button = ui::button::action(label, icon, look, lit(app, key), palette, press);
-        actions = actions.push(hot(button, key));
+        actions = actions.push(action_button(app, key, label, icon, look, enabled, palette));
     }
     let actions = container(actions).padding(iced::Padding::ZERO.top(tokens::SPACE_2));
     page.push(actions.into());

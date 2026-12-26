@@ -43,6 +43,15 @@ impl Tween {
         self.advance_with(now, to, duration, easing)
     }
 
+    /// How long a glide along this many pixels takes to move by a sixteenth of one: a frame
+    /// before that would look the same.
+    pub fn next_part(&self, now: Instant, length: f32) -> Duration {
+        const AHEAD: Duration = Duration::from_millis(100);
+        let then = self.animation.interpolate_with(|v| v, now + AHEAD);
+        let parts = (then - self.value).abs() * length * 16.;
+        AHEAD.div_f32(parts.max(1.))
+    }
+
     pub fn advance_with(
         &mut self,
         now: Instant,
