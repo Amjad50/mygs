@@ -40,8 +40,8 @@ use game_values::*;
 pub use host_ops::*;
 pub(crate) use management::*;
 pub use processes::*;
-pub(crate) use shortcut::quote;
 pub use shortcut::repoint_entries;
+pub(crate) use shortcut::{quote, write_entry};
 mod wake;
 use remote::*;
 pub use stores::*;
@@ -173,11 +173,6 @@ struct State {
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 static FEATURES: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
 static OPERATIONS: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-pub(crate) static EPIC_HELPER: OnceLock<PathBuf> = OnceLock::new();
-
-pub fn configure_epic_helper(path: PathBuf) {
-    let _ = EPIC_HELPER.set(path);
-}
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }

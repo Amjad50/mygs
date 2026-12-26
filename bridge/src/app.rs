@@ -291,8 +291,6 @@ fn autostart_with_config(
     config: &std::path::Path,
     resolve_exec: impl FnOnce() -> Result<PathBuf, String>,
 ) -> Result<Value, String> {
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     let path = if identity.app_id == "app.mygs.steam-standalone" {
         if !config.is_absolute() {
             return Err("Session configuration directory must be absolute".to_string());
@@ -307,14 +305,7 @@ fn autostart_with_config(
         if enabled {
             let exec = resolve_exec()?;
             let text = autostart_desktop_entry(&exec.to_string_lossy(), identity.title);
-            // Write atomically so a crash mid-write cannot leave a half entry.
-            let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-            temp.as_file()
-                .set_permissions(std::fs::Permissions::from_mode(0o644))
-                .map_err(|e| e.to_string())?;
-            temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-            temp.as_file().sync_all().map_err(|e| e.to_string())?;
-            temp.persist(&path).map_err(|e| e.to_string())?;
+            crate::bridge::write_entry(&path, &text).map_err(|e| e.to_string())?;
         } else if path.exists() {
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         }

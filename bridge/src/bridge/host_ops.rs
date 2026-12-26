@@ -224,50 +224,18 @@ pub(super) async fn hold_downloads_for_launch(checkpoint: bool) -> Result<Downlo
     }
     Ok(hold)
 }
-pub(super) static STEAM_HELPER: OnceLock<PathBuf> = OnceLock::new();
-pub fn configure_steam_helper(path: PathBuf) {
-    let _ = STEAM_HELPER.set(path);
-}
-pub(crate) fn steam_helper() -> Option<&'static PathBuf> {
-    STEAM_HELPER.get()
-}
-/// The helper in `libexec/` beside the app, else in the bundle's `resources` (Tauri only).
-pub(crate) fn helper_path(
-    app_dir: &Path,
-    resources: Option<&Path>,
-    libexec: &str,
-    bundled: &str,
-) -> Option<PathBuf> {
-    let local = app_dir.join("libexec").join(libexec);
-    if local.is_file() {
-        return Some(local);
-    }
-    resources
-        .map(|resources| resources.join(bundled))
-        .filter(|path| path.is_file())
-}
-/// Records the helpers for the host's start and for diagnostics. A helper not found passes
-/// nothing, and the host uses the one beside `myhost`.
-pub fn configure_helpers(app_dir: &Path, resources: Option<&Path>) {
-    let legendary = helper_path(app_dir, resources, "legendary", "epic/legendary");
-    let steam = helper_path(
-        app_dir,
-        resources,
-        "mygs-steam-helper",
-        "steam/mygs-steam-helper",
-    );
+pub(crate) static EPIC_HELPER: OnceLock<PathBuf> = OnceLock::new();
+pub(crate) static STEAM_HELPER: OnceLock<PathBuf> = OnceLock::new();
+/// Records the helpers in `libexec/` beside the app for the host's start and for diagnostics. A
+/// helper not found passes nothing, and the host uses the one beside `myhost`.
+pub fn configure_helpers(app_dir: &Path) {
     let libexec = app_dir.join("libexec");
-    crate::diagnostics::configure_runtime(
-        steam
-            .as_deref()
-            .unwrap_or(&libexec.join("mygs-steam-helper")),
-        legendary.as_deref().unwrap_or(&libexec.join("legendary")),
-    );
-    if let Some(path) = legendary {
-        configure_epic_helper(path);
-    }
-    if let Some(path) = steam {
-        configure_steam_helper(path);
+    let (steam, legendary) = (libexec.join("mygs-steam-helper"), libexec.join("legendary"));
+    crate::diagnostics::configure_runtime(&steam, &legendary);
+    for (helper, path) in [(&EPIC_HELPER, legendary), (&STEAM_HELPER, steam)] {
+        if path.is_file() {
+            let _ = helper.set(path);
+        }
     }
 }
 /// How long a forwarded store operation may take on the host.
@@ -508,42 +476,4 @@ pub(super) async fn storage_dispatch(op: &str, p: &Value) -> Result<Value> {
         request[field] = json!(text(p, field)?);
     }
     control_within(request, op, Duration::from_secs(30)).await
-}
-
-#[cfg(test)]
-mod helper_tests {
-    use super::helper_path;
-
-    #[test]
-    fn helpers_prefer_libexec_beside_the_app_then_the_bundle() {
-        let app = tempfile::tempdir().unwrap();
-        let resources = app.path().join("resources");
-        let environment = |bundle| {
-            let epic = helper_path(app.path(), bundle, "legendary", "epic/legendary");
-            let steam = helper_path(
-                app.path(),
-                bundle,
-                "mygs-steam-helper",
-                "steam/mygs-steam-helper",
-            );
-            crate::host_service::launch_env(app.path(), epic.as_deref(), steam.as_deref())
-        };
-        assert_eq!(environment(None), environment(Some(resources.as_path())));
-        let local = app.path().join("libexec");
-        for (tool, bundled) in [
-            ("legendary", "epic/legendary"),
-            ("mygs-steam-helper", "steam/mygs-steam-helper"),
-        ] {
-            let find = || helper_path(app.path(), Some(&resources), tool, bundled);
-            assert_eq!(find(), None);
-            let file = resources.join(bundled);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, "").unwrap();
-            assert_eq!(find(), Some(file));
-            std::fs::create_dir_all(&local).unwrap();
-            std::fs::write(local.join(tool), "").unwrap();
-            assert_eq!(find(), Some(local.join(tool)));
-        }
-        assert_eq!(environment(None), environment(Some(resources.as_path())));
-    }
 }

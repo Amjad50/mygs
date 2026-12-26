@@ -5,7 +5,6 @@ use anyhow::{Context, Result, bail, ensure};
 use mygs_library::layout::UNIT;
 use serde_json::json;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -155,7 +154,7 @@ pub async fn ensure_running() -> Result<HostOwner> {
         let env = launch_env(
             &home,
             crate::bridge::EPIC_HELPER.get().map(PathBuf::as_path),
-            crate::bridge::steam_helper().map(PathBuf::as_path),
+            crate::bridge::STEAM_HELPER.get().map(PathBuf::as_path),
         );
         Ok(Launch {
             host,
@@ -230,12 +229,7 @@ async fn ensure_running_with(
         let text = unit_text(&launch.host, &launch.env);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
             std::fs::create_dir_all(&systemd.unit_dir)?;
-            let mut file = tempfile::NamedTempFile::new_in(&systemd.unit_dir)?;
-            std::io::Write::write_all(&mut file, text.as_bytes())?;
-            file.as_file().sync_all()?;
-            file.as_file()
-                .set_permissions(std::fs::Permissions::from_mode(0o644))?;
-            file.persist(&path)?;
+            crate::bridge::write_entry(&path, &text)?;
             ensure!(
                 systemd.run(&["daemon-reload"]).await?,
                 "systemctl --user daemon-reload failed"
