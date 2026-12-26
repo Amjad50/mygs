@@ -169,6 +169,12 @@ pub(crate) fn run(requests: Vec<Request>) -> Task<Message> {
     }))
 }
 
+/// Asked again, a second later: a host that answers at once is not asked without a pause.
+fn run_again(requests: Vec<Request>) -> Task<Message> {
+    Task::perform(tokio::time::sleep(Duration::from_secs(1)), |()| ())
+        .then(move |()| run(requests.clone()))
+}
+
 fn run_panel(instance: u64, requests: Vec<(PanelThen, &'static str, Value)>) -> Task<Message> {
     Task::batch(requests.into_iter().map(|(then, op, payload)| {
         #[cfg(test)]

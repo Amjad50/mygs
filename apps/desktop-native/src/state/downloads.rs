@@ -561,7 +561,17 @@ pub struct Actions {
     pub clear: bool,
 }
 
+/// The kind of a job that was only asked for: the host has none to act on yet.
+pub const ASKED: &str = "asked";
+
 pub fn job_actions(job: &Job) -> Actions {
+    if job.kind == ASKED {
+        return Actions {
+            toggle: None,
+            cancel: false,
+            clear: false,
+        };
+    }
     let a = |toggle: Option<&'static str>, cancel, clear| Actions {
         toggle: toggle.filter(|action| job.allows(action)),
         cancel,

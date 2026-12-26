@@ -1110,3 +1110,31 @@ fn a_retry_ignores_the_launch_before_it_until_its_own_fails() {
     p.reply(Then::HostStatus, Ok(status(7, "New failure")));
     assert_eq!(failure(&p).as_deref(), Some("New failure"));
 }
+
+#[test]
+fn a_job_that_was_asked_for_shows_at_once_and_outlasts_a_store_that_is_not_ready() {
+    let mut page = GamePage::default();
+    page.reply(Then::Stores, Ok(stores()));
+    let g = game(
+        "local",
+        json!({"id": "steam:1145360", "source_id": 1145360, "installed": false}),
+    );
+    let first = page.download(&g, "This host");
+    assert!(page.asked.contains_key(&g.key()));
+    assert!(page.download(&g, "This host").is_empty(), "asked once");
+    // The host has waited; the store's support is still loading.
+    let refused = json!({"code": "store-support-required", "message": "Not there"});
+    let again = page.reply(first[0].then.clone(), Err(refused));
+    assert_eq!(again, first, "the same job");
+    assert!(page.notice.is_none() && page.asked.contains_key(&g.key()));
+    page.reply(again[0].then.clone(), Ok(json!({"id": "j1"})));
+    assert_eq!(page.notice, Some(("Hades: Download queued".into(), false)));
+    assert!(page.asked.contains_key(&g.key()), "until the job is listed");
+    page.listed_jobs(&HashSet::from([g.key()]));
+    assert!(page.asked.is_empty());
+    // A failure of its own ends it and is said.
+    let next = page.download(&g, "This host");
+    page.reply(next[0].then.clone(), Err(json!({"message": "No space"})));
+    assert!(page.asked.is_empty());
+    assert_eq!(page.notice, Some(("No space".into(), true)));
+}

@@ -150,6 +150,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 app.game.settled_jobs.insert(job);
             }
             let asked = matches!(then, Then::SetupAsked(_));
+            let waits = matches!(then, Then::Asked(_));
             let next = app.game.reply(then, result);
             if let Some(strip) = &app.game.launch
                 && app.route.selected.as_ref() == Some(&strip.game)
@@ -185,7 +186,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                     Message::Game(Msg::Reply(r.then.clone(), result))
                 })
             }));
-            let mut tasks = vec![saves, run(next), sync(app)];
+            let mut tasks = vec![
+                saves,
+                if waits { run_again(next) } else { run(next) },
+                sync(app),
+            ];
             if let Some(key) = summary_of
                 && let Some(record) = app.game.records.get(&key).and_then(|v| v.record.clone())
             {
