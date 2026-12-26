@@ -490,7 +490,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onDestroy(){typingPress.shutdown();xboxUsb?.stop();app.updates?.close();inputManager?.unregisterInputDeviceListener(this);wifiLock?.close();wifiLock=null;app.existingPlayer()?.close();app.model.close();app.existingArt()?.close();super.onDestroy()}
  override fun onTrimMemory(level:Int){super.onTrimMemory(level);app.existingArt()?.onTrimMemory(level)}
 
- private val shortcutKeys=ShortcutKeys()
+ private val shortcutKeys=ShortcutKeys(menuHolds=HOME_APP)
  private val shortcutHandler by lazy{Handler(mainLooper)}
  private val shortcutSelectHolds=Any()
  private fun cancelShortcutHold(){
@@ -502,6 +502,12 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   app.ui.keysLost()
   app.ui.cue(Cue.CONFIRM)
   app.nav.shortcutsOpen=true
+ }
+
+ /** The remote's own Settings key goes to the TV's maker, never to an app: a held Menu does its job from here. */
+ private fun openAndroidSettings(){
+  cancelShortcutHold()
+  app.ui.cue(if(runCatching{startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS))}.isSuccess)Cue.CONFIRM else Cue.ERROR)
  }
 
  private val questionHold=Runnable{if(app.nav.questionBack.held(questionReachable())){app.ui.cue(Cue.CONFIRM);app.nav.noticesOpen=true}}
@@ -557,6 +563,12 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
     },shortcutSelectHolds,started+SELECT_HOLD_MS)
     return true
    }
+   ShortcutAction.ARM_MENU->{
+    val started=e.downTime
+    shortcutHandler.postAtTime({if(shortcutKeys.menuHeld(started,!app.player.active)==ShortcutAction.ANDROID)openAndroidSettings()},shortcutSelectHolds,started+SELECT_HOLD_MS)
+    return true
+   }
+   ShortcutAction.ANDROID->{openAndroidSettings();return true}
    ShortcutAction.OPEN->{openShortcuts();return true}
    ShortcutAction.CLOSE->{app.ui.cue(Cue.BACK);app.nav.shortcutsOpen=false;return true}
    ShortcutAction.CONSUME->return true

@@ -42,6 +42,7 @@ internal fun shortcuts(home:Boolean,rtl:Boolean=false,controller:Boolean=true):L
   add(press("Toggle Shortcuts",REMOTE_MENU))
   add(hold("Open Shortcuts",SELECT))
   add(press("Open Settings",START))
+  if(home)add(hold("Open Android settings",REMOTE_MENU))
   add(press("Search outside Games",X))
   add(press("Toggle Notifications",SELECT))
  }))
