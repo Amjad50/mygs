@@ -2,7 +2,7 @@
 """The signed package repositories for dnf, apt and pacman, made from the files of one release.
 
   package_repos.py sign <release folder> --keys <GnuPG folder>          signs the RPM in place and
-                                                                        the Arch package beside it, before the release is published
+                                                                        the Arch package and the deb beside it, before the release is published
   package_repos.py index <release folder> <output folder> --keys <...>  writes the indexes and the public key
 
 Only the indexes are ours to host: the packages stay on the GitHub release, where links/worker.js in the website repository
@@ -77,9 +77,22 @@ def sign(dist, keys):
     rpm = one(dist, 'mygs-*.x86_64.rpm')
     container('mygs-repo-tools:fedora45', keys, [(dist, '/dist', 'rw')],
               f'rpmsign --define "_gpg_name {fingerprint(keys)}" --define "_openpgp_sign gpg" --addsign /dist/{rpm.name} >/dev/null\n')
-    package = one(dist, 'mygs-*-x86_64.pkg.tar.zst')
-    # pacman follows the package to the release and looks for its signature there.
-    gpg(keys, '--detach-sign', '--output', f'{package}.sig', str(package))
+    # pacman follows its package to the release and looks for the signature there. apt trusts the index alone, so the
+    # deb's signature is for the step that writes it.
+    for pattern in ('mygs-*-x86_64.pkg.tar.zst', 'mygs_*_amd64.deb'):
+        package = one(dist, pattern)
+        gpg(keys, '--detach-sign', '--output', f'{package}.sig', str(package))
+
+
+def signed_bytes(path, keys):
+    """The bytes of a file that carries a signature of the one signing key."""
+    data = path.read_bytes()
+    signature = Path(f'{path}.sig')
+    checked = signature.is_file() and subprocess.run(
+        ['gpg', '--homedir', str(keys), '--batch', '--status-fd', '1', '--verify', str(signature), '-'], input=data, capture_output=True)
+    if not checked or checked.returncode or f' {fingerprint(keys)}' not in checked.stdout.decode().partition('VALIDSIG')[2]:
+        raise SystemExit(f'{path.name} is not signed with this key')
+    return data
 
 
 def fedora(dist, out, keys):
@@ -97,11 +110,10 @@ cp -r /work/repo/repodata /out/
     (out / 'fedora/mygs.repo').write_text(REPO)
 
 
-def control(deb):
+def control(data, name_of_deb):
     """The control file of a deb, whose parts are an ar archive."""
-    data = deb.read_bytes()
     if not data.startswith(b'!<arch>\n'):
-        raise SystemExit(f'{deb.name} is not a deb')
+        raise SystemExit(f'{name_of_deb} is not a deb')
     at = 8
     while at < len(data):
         name, size = data[at:at + 16].decode().strip().rstrip('/'), int(data[at + 48:at + 58])
@@ -112,15 +124,16 @@ def control(deb):
                 with tarfile.open(fileobj=part) as tar:
                     return next(tar.extractfile(m).read().decode() for m in tar if m.name.lstrip('./') == 'control')
         at += 60 + size + size % 2
-    raise SystemExit(f'{deb.name} has no control file')
+    raise SystemExit(f'{name_of_deb} has no control file')
 
 
 def ubuntu(dist, out, keys):
     folder = out / 'ubuntu'
     folder.mkdir()
     deb = one(dist, 'mygs_*_amd64.deb')
-    packages = (f'{control(deb).strip()}\nFilename: ./{deb.name}\nSize: {deb.stat().st_size}\n'
-                f'SHA256: {hashlib.sha256(deb.read_bytes()).hexdigest()}\n\n').encode()
+    data = signed_bytes(deb, keys)
+    packages = (f'{control(data, deb.name).strip()}\nFilename: ./{deb.name}\nSize: {len(data)}\n'
+                f'SHA256: {hashlib.sha256(data).hexdigest()}\n\n').encode()
     files = {'Packages': packages, 'Packages.gz': gzip.compress(packages, mtime=0)}
     release = ('Origin: MyGS\nLabel: MyGS\nSuite: ./\nArchitectures: amd64\n'
                f'Date: {time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())}\nSHA256:\n')

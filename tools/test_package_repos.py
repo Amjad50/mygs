@@ -36,9 +36,25 @@ class PackageReposTest(unittest.TestCase):
         subprocess.run(['gpg', '--homedir', self.keys, '--batch', '--passphrase', '', '--quick-generate-key', name, 'ed25519', 'sign', 'never'],
                        check=True, capture_output=True)
 
+    def sign(self, file):
+        package_repos.gpg(self.keys, '--detach-sign', '--output', f'{file}.sig', str(file))
+
+    def test_a_deb_changed_after_signing_or_never_signed_gets_no_index(self):
+        file = self.dist / 'mygs_1.2.3-1_amd64.deb'
+        deb(file, 'Package: mygs\n')
+        with self.assertRaisesRegex(SystemExit, 'not signed'):
+            package_repos.ubuntu(self.dist, self.out, self.keys)
+        self.sign(file)
+        file.write_bytes(file.read_bytes() + b'more')
+        (self.out / 'ubuntu').rmdir()
+        with self.assertRaisesRegex(SystemExit, 'not signed'):
+            package_repos.ubuntu(self.dist, self.out, self.keys)
+        self.assertEqual(list((self.out / 'ubuntu').iterdir()), [])
+
     def test_the_apt_index_names_the_package_with_its_checksum_and_is_signed(self):
         file = self.dist / 'mygs_1.2.3-1_amd64.deb'
         deb(file, 'Package: mygs\nVersion: 1.2.3-1\nArchitecture: amd64\n')
+        self.sign(file)
         package_repos.ubuntu(self.dist, self.out, self.keys)
         packages = (self.out / 'ubuntu/Packages').read_bytes()
         self.assertEqual(packages.decode(), 'Package: mygs\nVersion: 1.2.3-1\nArchitecture: amd64\nFilename: ./mygs_1.2.3-1_amd64.deb\n'
@@ -60,7 +76,7 @@ class PackageReposTest(unittest.TestCase):
         path = self.dist / 'mygs_1.2.3-1_amd64.deb'
         path.write_bytes(b'not a package')
         with self.assertRaises(SystemExit):
-            package_repos.control(path)
+            package_repos.control(path.read_bytes(), path.name)
 
 
 if __name__ == '__main__':
