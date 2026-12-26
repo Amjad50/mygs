@@ -36,17 +36,18 @@ The size reporters in `mss/vulkan-layer` are MIT C code and contain Khronos Vulk
 
 | What | Licence | Where from |
 | --- | --- | --- |
-| Streamscope, the MyGS build of gamescope | BSD-2-Clause and the notices of its parts | Built from a pinned commit by `dependencies/gamescope-pts/build.py`. Libraries outside the base system (SDL2, libinput, libavif, libseat, libdecor, LuaJIT, pixman, lcms2 and others) travel with it, with their licence files |
-| Legendary (Epic Games) | GPL-3.0 | A pinned release, run as a program of its own; needs Python 3 |
-| gogdl 1.4.0 (GOG), nile 1.2.0 (Amazon Games) | GPL-3.0 | Pinned releases, run as programs of their own |
-| Steam helper | MIT, with `steam-user` and `steam-session` (MIT) | Compiled with Bun, whose notices travel with it |
-| Steam core service | MIT, with OpenSteamworks (MIT) | Built with the pinned .NET 10 SDK that `dependencies/dotnet/fetch.py` checks by hash |
+| Streamscope, the MyGS build of gamescope | BSD-2-Clause and the notices of its parts | Built from a pinned commit by `dependencies/gamescope-pts/build.py`. Libraries outside the base system (SDL2, libinput, libseat, libdecor, LuaJIT, pixman, lcms2 and others) travel with it, with their licence files |
+| Legendary (Epic Games) | GPL-3.0 | A pinned release, downloaded for Epic Games and run as a program of its own; needs Python 3 |
+| gogdl 1.4.0 (GOG), nile 1.2.0 (Amazon Games) | GPL-3.0 | Pinned releases, downloaded for their store and run as programs of their own |
+| Steam helper | MIT, with `steam-user` and `steam-session` (MIT) | Compiled with Bun, whose notices travel with it; downloaded for Steam |
+| Steam core service | MIT, with OpenSteamworks (MIT) | Built with the pinned .NET 10 SDK that `dependencies/dotnet/fetch.py` checks by hash; downloaded for Steam |
 | MyNav helper `mynav.exe` | MIT; its rule format and behaviour follow Xalia (MIT) | Built with the pinned LLVM-MinGW from `dependencies/llvm-mingw/fetch.py` |
 | Nunito Sans | SIL Open Font License 1.1 | `apps/desktop-native/assets/fonts/` |
 | Lucide icons | ISC, parts MIT | `apps/desktop-native/assets/icons/`, Android drawables |
 | Kenney Input Prompts | CC0-1.0 | Controller prompts |
 
-Each of the downloaded tools is checked against a pinned SHA-256, and a package carries its licence and where it came from.
+Each of the downloaded tools is checked against a pinned SHA-256. Its licence and where it came from are beside it: in the package,
+or for a store part in its release. The licences of the Rust libraries are in `licenses/third-party.tar.xz` of the package.
 
 ## Downloaded while MyGS runs
 
