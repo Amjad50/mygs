@@ -143,11 +143,7 @@ fn install<'a>(app: &'a App, item: &Value, p: Palette) -> Element<'a, Message> {
         _ if again => t("common.retry"),
         _ => t("extstore.install"),
     };
-    let look = if again {
-        ui::button::Look::Secondary
-    } else {
-        ui::button::Look::Primary
-    };
+    let look = ui::button::Look::main(!again);
     let icon = match work {
         Some(_) => Some("loader-circle"),
         None if installed => next.map(next::Step::icon),

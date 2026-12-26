@@ -226,11 +226,7 @@ pub(in super::super) fn place(
     }
     if let Some(label) = p.action(h, r) {
         *y += tokens::SPACE_5;
-        let look = if p.joined() == Some(h) {
-            Look::Secondary
-        } else {
-            Look::Primary
-        };
+        let look = Look::main(p.joined() != Some(h));
         let wide = ui::button::width(label, true, look);
         let rect = Rect::new(left, *y, wide, tokens::BUTTON_HEIGHT);
         out.push((JOIN.into(), rect, "session-actions"));

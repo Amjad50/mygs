@@ -81,6 +81,12 @@ pub enum Look {
     Danger,
     Text,
 }
+impl Look {
+    /// Of a main action, or of one beside it.
+    pub fn main(main: bool) -> Self {
+        if main { Self::Primary } else { Self::Secondary }
+    }
+}
 
 /// `Button`: primary (accent ground) or secondary, with an optional leading icon. Focus is
 /// grow, glow and tint.
@@ -92,12 +98,14 @@ pub fn plain<'a, M: Clone + 'static>(
     palette: Palette,
     on_press: M,
 ) -> Element<'a, M> {
-    let look = if primary {
-        Look::Primary
-    } else {
-        Look::Secondary
-    };
-    action(label, icon, look, lit, palette, Some(on_press))
+    action(
+        label,
+        icon,
+        Look::main(primary),
+        lit,
+        palette,
+        Some(on_press),
+    )
 }
 
 /// `Button` in any look; without a message it is disabled (dimmed, takes no clicks).
