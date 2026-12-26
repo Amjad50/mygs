@@ -8308,7 +8308,7 @@ async fn a_store_install_with_a_different_manifest_id_is_refused() {
     host.shutdown().await.unwrap();
 }
 
-// ---- Recomp reader (Task 9) ----
+// ---- Recomp reader ----
 
 fn recomp_location(f: &Fixture) -> PathBuf {
     let location = f.base.join("games");

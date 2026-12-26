@@ -20,7 +20,7 @@ fn cue_name(cue: crate::state::navigation::Cue) -> &'static str {
 
 impl App {
     /// The navigation's focusable items, in layout order.
-    // shortcut: boxes by the layout's tokens until the screens report their laid-out bounds (C5 groups).
+    // shortcut: boxes by the layout's tokens until the screens report their laid-out bounds.
     pub(crate) fn items(&self) -> (Vec<Item>, HashMap<String, GroupInfo>) {
         // A dialog, the game panel or the Variants sheet has the pad to itself.
         if let Some(layer) = window_view::items(self) {
@@ -137,7 +137,7 @@ impl App {
         game_view::confirm(self, key).or_else(|| library_view::confirm(self, key))
     }
 
-    /// Applies what the router decided. Cues are the sounds (Task C6 plays them).
+    /// Applies what the router decided. Cues are the sounds.
     pub(crate) fn apply(&mut self, outcome: Outcome) -> Task<Message> {
         // The route owns the search text (Back and `go` clear it); the shelf reads it.
         self.library.query.set(self.route.query.clone());

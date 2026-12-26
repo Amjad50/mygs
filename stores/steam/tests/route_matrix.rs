@@ -96,7 +96,7 @@ fn ss_ac_1_route_matrix() {
             Err(LaunchRequirement::IndependentEnvironment),
             prefix(),
         ),
-        // Migrated: Task 1 cleared environment_id, so the record names compatdata.
+        // Migrated: environment_id was cleared, so the record names compatdata.
         (
             "G",
             facts(&windows(true, None), Usable, Closed, SteamToolReady),

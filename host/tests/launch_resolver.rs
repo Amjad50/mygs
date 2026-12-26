@@ -1161,7 +1161,7 @@ async fn handshake_departure_stops_owned_runtime_before_stalled_closed_reply() -
 }
 
 /// A refused handshake ends the runtime through its close, not a drop: only a close releases
-/// the Steam owner marker the guard handed over, so a drop blocked every later game (B1).
+/// the Steam owner marker the guard handed over, so a drop blocked every later game.
 #[tokio::test]
 async fn refused_handshake_closes_the_runtime_it_was_handed() -> anyhow::Result<()> {
     use mss_transport::{ServerIdentity, bind_server, connect};

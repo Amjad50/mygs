@@ -143,7 +143,7 @@ async fn a_later_environment_restarts_the_adapter() {
     host.shutdown().await.unwrap();
 }
 
-/// Plan Task 5 (Ubisoft): the setup job runs its worker with the environment's compatibility
+/// The setup job runs its worker with the environment's compatibility
 /// command and may write into the environment; a plan that names a folder outside every root is
 /// refused before any worker starts.
 #[tokio::test(flavor = "multi_thread")]
@@ -256,7 +256,7 @@ async fn wait_setup_jobs(host: &Host, count: usize) -> Vec<Value> {
     }
 }
 
-/// Plan Task 6 (Ubisoft): installing a store extension that declares environments queues its
+/// Installing a store extension that declares environments queues its
 /// setup once, as MyGS's own job; one without environments queues none.
 #[tokio::test(flavor = "multi_thread")]
 async fn installing_an_extension_with_environments_queues_setup() {
@@ -276,7 +276,7 @@ async fn installing_an_extension_with_environments_queues_setup() {
     host.shutdown().await.unwrap();
 }
 
-/// Plan Task 6 (Ubisoft): a start refused with `client-required` answers the typed sentence and
+/// A start refused with `client-required` answers the typed sentence and
 /// queues setup; a second refusal while that setup is still active queues none.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_required_refusal_queues_setup() {
@@ -340,7 +340,7 @@ async fn a_client_required_refusal_queues_setup() {
     host.shutdown().await.unwrap();
 }
 
-/// Plan Task 6 (Ubisoft): setup is the owner's; a paired device cannot start it.
+/// Setup is the owner's; a paired device cannot start it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paired_device_cannot_start_setup() {
     let f = jobs_fixture();
@@ -973,7 +973,7 @@ async fn wait_for(what: &str, mut done: impl AsyncFnMut() -> bool) {
     }
 }
 
-/// Plan Task 7 (Ubisoft): the extension page's launch button opens the store's launcher as a
+/// The extension page's launch button opens the store's launcher as a
 /// session, through normal admission; it is no game, and the library reloads after it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_extension_page_launch_button_opens_a_session() {

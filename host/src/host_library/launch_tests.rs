@@ -235,7 +235,7 @@ fn store_game(id: &str, exe: &Path) -> Game {
     }
 }
 
-/// Plan Task 8: a `launch.plan` with `compat: proton` runs through the compatibility tool the
+/// A `launch.plan` with `compat: proton` runs through the compatibility tool the
 /// normal rules pick, in an environment MyGS made for the game and keeps for the next launch.
 #[test]
 fn a_proton_launch_plan_resolves_through_the_compatibility_tool() {
@@ -392,7 +392,7 @@ fn a_program_inside_the_environment_is_launchable() {
     assert_eq!(game.executable, launcher.canonicalize().unwrap());
 }
 
-/// Plan Task 5: a compat job gets the command before its program and the environment's
+/// A compat job gets the command before its program and the environment's
 /// variables; the program itself is not part of the prefix.
 #[test]
 fn the_compat_command_ends_before_the_program() {

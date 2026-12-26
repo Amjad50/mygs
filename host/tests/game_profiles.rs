@@ -1,5 +1,5 @@
-//! Mods, profiles, versions and inputs of protocol 3 games, served as host page sections (plan
-//! Task 6), through the reference adapter with temp profiles only.
+//! Mods, profiles, versions and inputs of protocol 3 games, served as host page sections,
+//! through the reference adapter with temp profiles only.
 use mygs_host::feature::TrustedClient;
 use mygs_host::host_library::{
     GameRequest, HostLibrary, InProcessLibrary, PageOf, PageWrite, RunState, Viewer,

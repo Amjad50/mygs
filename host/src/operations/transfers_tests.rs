@@ -2482,7 +2482,7 @@ async fn steam_and_epic_automatic_jobs_wait_while_gaming() {
     assert_eq!(record(&registry, &epic.id).phase, JobPhase::Running);
 }
 
-/// Plan Task 5 (Ubisoft): a job whose plan runs through a shared environment's compatibility
+/// A job whose plan runs through a shared environment's compatibility
 /// tool waits, queued, while a game holds the environment, runs once it is free, and gives the
 /// environment back however it ends.
 #[tokio::test]

@@ -31,7 +31,7 @@ class DescribedSettings(
     private val cache: DescribedCache,
     private val settings: ClientSettings,
     private val facts: () -> JSONObject,
-    /** A page's bundled description (Task 9 `assets/settings/<form>.json`), or null. */
+    /** A page's bundled description (`assets/settings/<form>.json`), or null. */
     private val bundled: (String) -> String?,
     private val submit: (() -> Unit) -> Unit,
     private val post: (() -> Unit) -> Unit,

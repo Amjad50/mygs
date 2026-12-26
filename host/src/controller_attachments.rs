@@ -1,6 +1,6 @@
 //! `Action::AttachControllers`: a trusted device brings its controllers to a running game
 //! on a connection of their own. Admission, the connection role and epochs live
-//! here; seating the controllers on host players is `controller_seats` (A2).
+//! here; seating the controllers on host players is `controller_seats`.
 //!
 //! An attached connection has the controllers role for the rest of its life: it may attach
 //! again (announce controllers, or retry after a lost reply) and leave, nothing else. The
