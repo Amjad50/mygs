@@ -4,6 +4,7 @@ use mygs_store_contract::codes;
 use std::path::Path;
 
 const SOURCES: &[&str] = &[
+    "src/content.rs",
     "src/error.rs",
     "src/evidence.rs",
     "src/install.rs",

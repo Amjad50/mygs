@@ -99,6 +99,26 @@ fn automatic_updates_default_off_and_never_preempt_user_work() {
 }
 
 #[test]
+fn background_work_waits_for_a_game_whatever_the_setting_says() {
+    let (_dir, queue) = fixture();
+    let settings = Settings {
+        pause_while_gaming: false,
+        ..Settings::default()
+    };
+    queue.save_settings(settings).unwrap();
+    user(&queue, "asked");
+    user(&queue, "own");
+    queue.only_while_idle(&key("own")).unwrap();
+    assert_eq!(state(&queue, "own"), JobStatus::Running);
+    queue.set_gaming(true).unwrap();
+    assert_eq!(state(&queue, "asked"), JobStatus::Running);
+    assert_eq!(state(&queue, "own"), JobStatus::Paused);
+    queue.acknowledge_stopped(&key("own")).unwrap();
+    queue.set_gaming(false).unwrap();
+    assert_eq!(state(&queue, "own"), JobStatus::Running);
+}
+
+#[test]
 fn preferences_and_manual_intent_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     {

@@ -67,12 +67,12 @@ which goes to a paired host's install route (`POST /mygs/v1/jobs/install {store,
 
 | Operation | Payload | Result |
 | --- | --- | --- |
-| store.list | {} | {stores:[{identity:{id,name,icon},capabilities:{supported,cloud},source}]}; `source` is the library source of the store's games |
+| store.list | {} | {stores:[{identity:{id,name,icon},capabilities:{supported,cloud},source,sync_failed?}]}; `source` is the library source of the store's games. `sync_failed` with no `synced_at` in the account: the first sync failed, which is not an empty library |
 | store.account | {store} | {state:signed_out\|connected\|expired\|offline\|unavailable,name?,avatar?,message?,synced_at?} |
-| store.sign-in | {store,input} | the next `SignInStep` (`notice` with `link?`, `choose`, `web_page`, `qr`, `password`, `code` with `prompt?`/`label?`, `waiting`, `done`); 120 s limit |
+| store.sign-in | {store,input} | the next `SignInStep` (`notice` with `link?`, `choose`, `web_page`, `qr`, `password`, `code` with `prompt?`/`label?`, `waiting`, `done`); 120 s limit. See below for its failures |
 | store.sign-out | {store} | {}; the app adds `clientPlaying` (starting or receiving a game), which a store that needs an idle host refuses; an open web sign-in window closes first |
-| store.library / store.sync | {store} | the store's games / {} |
-| store.install / update / verify / repair / uninstall / import | {store,game,location?,platform?,source?} | {id,kind,store,game,title,phase}; the host queue applies the store's own limit and refusals |
+| store.library / store.sync | {store} | the store's games / {}; a sync has a 300 s limit and does nothing before the store's component is there |
+| store.install / update / verify / repair / uninstall / import | {store,game,location?,platform?,source?} | {id,kind,store,game,title,phase}; the host queue applies the store's own limit and refusals. A plan that needs the store's component waits up to 20 s for it, then fails with `store-support-required` while the download goes on |
 | stores.available | {} | {stores:[{id,name,icon,added,content,step,progress,done_bytes,total_bytes,retry_at?,job,components}]}; `content` is none, ready, missing, downloading or failed. It and the progress speak of the component the sign-in needs; `components` has {name,content,needed_for:sign-in\|play} and the progress of each |
 | setup.step | {store,kind,reason?,job?} | one poll of a set-up step, see below |
 | page.get | {hostId,game or extension or store} | the viewer's page description. Store-wide pages are local owner only |
@@ -101,6 +101,18 @@ before the first byte; `choice` is {choice:`free_space`,bytes_needed}) or `clien
 (someone paused or cancelled it). While a step is polled the host posts no notice about its
 job. With `kind` `support` (Steam only) the same fields come first for Steam's programs, then
 {done,job,progress} of Valve's own files.
+
+A sign-in step that needs a component which is not there fails with `store-support-required` and
+changes nothing: run `setup.step` with `reason` `sign-in` and send the same step again. Steam
+needs it for the QR code and for sending a password (not for the notice or the password form),
+Amazon Games at the start, Epic Games only for a page's code, GOG never. Epic approved by QR
+code before its component is there ends with `done` and an `offline` account that has a name: it
+is signed in, and its first sync follows by itself.
+
+Other failures of a step: `signin-rejected` (the account, password or code), `connection-required`
+(the network; the same input can be sent again), `rate-limited` with the error's `retry_after`
+in seconds when the store says how long, `signin-expired`. After a failed Steam password the store takes
+`password` again without a new start.
 
 A `web_page` step's window may go only where its `navigation` says (the page's own HTTPS
 origins, any public HTTPS host when `public_https`, popups on `popup_domains`). The window

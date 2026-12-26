@@ -23,10 +23,14 @@ moves in [design](design.md).
   Session secrets are kept in the desktop's Secret Service.
 - MyGS uses each store's own services with your own account and respects what you own. It does not sell anything.
 - Steam games run with or without the Steam app open.
-- MyGS does not carry what each store needs to work: it downloads this support when you sign in: pressing the store starts it, under the first step. The
+- MyGS does not carry what each store needs to work: it downloads this support when you sign in. Pressing the store starts
+  the sign-in and the download together, and signing in waits only at the step that needs the support: Steam for its QR code
+  and to send a password, Amazon Games to open its page, Epic Games to finish on its page. GOG never waits. The
   download goes ahead of games, goes on after a lost connection or a restart, and shows how far it is. For stores you use,
   a new version is fetched in the background, never while you play, and after an update of MyGS before its restart if
-  there is time.
+  there is time. A game download that needs it waits for it.
+- What a Steam game needs to play without the Steam app comes by itself behind the first Steam game you download with
+  MyGS, never while you play, and is tried again later when it fails.
 - Games that the Steam app installed are listed and start through it without any of this.
 
 ## Downloads and storage

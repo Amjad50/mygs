@@ -315,8 +315,17 @@ impl Helper {
         Ok((c, id, rx))
     }
     pub async fn call(&self, operation: &str, payload: Value) -> Result<Value> {
+        self.call_within(operation, payload, Duration::from_secs(90))
+            .await
+    }
+    pub(crate) async fn call_within(
+        &self,
+        operation: &str,
+        payload: Value,
+        limit: Duration,
+    ) -> Result<Value> {
         let (c, id, rx) = self.start(operation, payload, None).await?;
-        match tokio::time::timeout(Duration::from_secs(90), rx).await {
+        match tokio::time::timeout(limit, rx).await {
             Ok(Ok(result)) => result,
             _ => {
                 c.pending.lock().unwrap().remove(&id);

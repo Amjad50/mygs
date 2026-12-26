@@ -575,10 +575,6 @@ async fn an_old_version_goes_after_the_new_one_is_in_use() {
         added.available().unwrap()["stores"][0]["content"],
         "missing"
     );
-    assert!(sign_in_waits(
-        &folder,
-        &added.stores.policy("gog").unwrap().content
-    ));
     added.remove_old();
     assert_eq!(names(&folder), [new.partial().as_str(), "gogdl", "gogdl-1"]);
 
@@ -757,10 +753,9 @@ async fn a_sign_in_joins_the_running_download_and_goes_ahead() {
     assert_eq!(phases(), [JobPhase::Running, JobPhase::Queued]);
     let folder = added.content.join("gog");
     let content = list("gog");
-    assert!(sign_in_waits(&folder, &content));
+    assert!(!content[0].ready(&folder));
     go.store(true, Ordering::SeqCst);
     until("the helper is there", || content[0].ready(&folder)).await;
-    assert!(!sign_in_waits(&folder, &content), "signing in can go on");
     let store = added.available().unwrap()["stores"][0].clone();
     let parts: Vec<_> = store["components"]
         .as_array()
@@ -917,6 +912,44 @@ async fn an_update_brings_its_components_before_the_restart() {
     assert!(newer_list(&dir.path().join("none")).is_err());
 }
 
+/// An older MyGS had the part for playing in its package: where the store's own files for
+/// playing are, it is fetched without being asked, once someone is signed in.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_already_plays_gets_the_part_for_playing_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    for plays in [false, true] {
+        let folder = dir.path().join(plays.to_string());
+        let stores = Arc::new(StoreRegistry::new());
+        let policy = super::super::store_registry::HostPolicy {
+            content: vec![
+                tool("gog", "gogdl", "2", b"tool"),
+                tool("gog", "core", "2", b"tool"),
+            ],
+            plays_here: Some(Arc::new(move || plays)),
+            ..super::super::store_registry::contract_store_policy("gog", None)
+        };
+        let store = mygs_store_gog::GogStore::new(
+            mygs_store_gog::GogConfig {
+                data_dir: folder.join("data/gog"),
+                gogdl: folder.join("none"),
+            },
+            Arc::new(super::super::store_registry::tests::Untouched),
+            Arc::new(super::super::store_registry::tests::Untouched),
+        );
+        stores.register_store(Box::new(store), policy);
+        let clock = Arc::new(SystemClock);
+        let jobs = Registry::open(folder.join("jobs"), Default::default(), clock).unwrap();
+        let added = Added::new(stores, Arc::new(jobs), &folder);
+        added.fetch_missing(0, None).await;
+        assert!(added.jobs.list().is_empty(), "nobody is signed in");
+        sign_in_to_gog(&folder);
+        added.fetch_missing(0, None).await;
+        let jobs = jobs_of(&added, "gog");
+        assert_eq!(jobs.len(), if plays { 2 } else { 1 });
+        assert!(jobs.iter().all(|job| job.payload["automatic"] == true));
+    }
+}
+
 /// The store hears of a component once, after its folder is in place. What it could not deal
 /// with, and what came while it did not listen, it hears of at the next host start.
 #[tokio::test(flavor = "multi_thread")]
@@ -1011,4 +1044,42 @@ async fn a_followed_download_posts_no_notice() {
         .setup_step("gog", Some(&job.id), Reason::SignIn)
         .unwrap();
     assert_eq!((notices(&job, &done), notices(&job, &failed)), (0, 0));
+}
+
+/// Every listed component from its real address: stopped on the way, it goes on from the bytes
+/// on disk and ends checked and in place.
+#[test]
+#[ignore = "network"]
+fn every_listed_component_arrives_from_its_server() {
+    let dir = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        for component in ["steam", "epic", "gog", "amazon"]
+            .into_iter()
+            .flat_map(content::components)
+        {
+            let folder = dir.path().join(&component.store).join(&component.name);
+            scope.spawn(move || {
+                let (progress, seen) = watch::channel(Progress::default());
+                let done = || seen.borrow().done.unwrap_or(0);
+                let half = component.size / 2;
+                let run = |stop: &dyn Fn() -> bool| {
+                    fetch_component(&component, &folder, &Curl, &progress, stop, &|| true)
+                };
+                let started = Instant::now();
+                let whole = run(&|| done() > half).unwrap();
+                let kept =
+                    std::fs::metadata(folder.join(component.partial())).map_or(0, |m| m.len());
+                assert!(whole || (kept > half && !component.ready(&folder)));
+                assert!(run(&|| false).unwrap());
+                assert!(component.ready(&folder));
+                println!(
+                    "{}: {} bytes kept of {}, whole after {:?}",
+                    component.name,
+                    kept,
+                    component.size,
+                    started.elapsed()
+                );
+            });
+        }
+    });
 }

@@ -325,7 +325,11 @@ impl EpicStore {
     }
 
     fn refuse_connected(&self) -> StoreResult<()> {
-        if self.account()?.state == AccountState::Connected {
+        // Offline: signed in before Legendary was here.
+        if matches!(
+            self.account()?.state,
+            AccountState::Connected | AccountState::Offline
+        ) {
             return Err(StoreError::new(
                 ErrorCategory::Conflict,
                 ALREADY_SIGNED_IN,
@@ -342,6 +346,15 @@ impl EpicStore {
             return Err(Self::busy());
         }
         Ok(())
+    }
+
+    /// Only finishing with a page's code runs Legendary; the QR code never does. The flow
+    /// stays, so the same code can be sent again.
+    fn needs_legendary(&self) -> StoreResult<()> {
+        self.service
+            .helper()
+            .map(drop)
+            .map_err(|_| mygs_store_contract::content::support_required())
     }
 
     /// Legendary signs in with the page's code.
@@ -1095,6 +1108,7 @@ impl Store for EpicStore {
                         "Paste the authorizationCode from Epic",
                     )
                 })?;
+                self.needs_legendary()?;
                 *flow = Flow::Login(self.start_login(code));
                 Ok(SignInStep::Waiting {
                     message: "Connecting Epic Games".into(),
@@ -1112,6 +1126,7 @@ impl Store for EpicStore {
                         "Epic sign in did not complete. Sign in again",
                     )
                 })?;
+                self.needs_legendary()?;
                 *flow = Flow::Login(self.start_login(code));
                 Ok(SignInStep::Waiting {
                     message: "Connecting Epic Games".into(),

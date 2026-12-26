@@ -104,7 +104,7 @@ async fn store_game(shared: &Arc<Shared>, game: &str) -> Option<(String, String)
     Some((store.as_str().to_owned(), id))
 }
 
-async fn busy(shared: &Arc<Shared>) -> bool {
+pub(super) async fn busy(shared: &Arc<Shared>) -> bool {
     let shared = shared.clone();
     blocking(move || super::control::host_busy(&shared)).await
 }

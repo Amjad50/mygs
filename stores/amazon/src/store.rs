@@ -398,6 +398,9 @@ impl AmazonStore {
                 "Sign out of Amazon Games first",
             ));
         }
+        if !process::is_executable(&inner.nile) {
+            return Err(content::support_required());
+        }
         // nile refuses a new sign-in over a session MyGS no longer keeps.
         inner.data.drop_session();
         let login = inner
