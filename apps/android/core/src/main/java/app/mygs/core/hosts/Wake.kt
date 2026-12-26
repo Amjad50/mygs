@@ -1,7 +1,5 @@
 package app.mygs.core.hosts
 
-import org.json.JSONArray
-import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -18,17 +16,6 @@ fun magicPacket(mac:String):ByteArray? {
  if(address.all{it==0.toByte()}||address[0].toInt() and 1!=0)return null
  return ByteArray(102){i->if(i<6)0xff.toByte() else address[(i-6)%6]}
 }
-
-internal fun wakeInterfaces(data:JSONArray?):List<WakeInterface>? = data?.let{list->
- (0 until minOf(list.length(),32)).mapNotNull{i->
-  val item=list.optJSONObject(i)?:return@mapNotNull null
-  val mac=item.optString("mac").lowercase()
-  if(magicPacket(mac)==null)return@mapNotNull null
-  WakeInterface(mac,item.opt("enabled") as? Boolean)
- }
-}
-
-internal fun List<WakeInterface>.toJson()=JSONArray(map{item->JSONObject().put("mac",item.mac).put("enabled",item.enabled)})
 
 /** The host's last known IPv4 address and its subnet broadcast, taken as a /24 (the prefix is
  * not stored): they reach a host across subnets, mesh Wi-Fi and VPN subnet routers. */

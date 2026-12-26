@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.mygs.receiver.MygsReceiverSession
 import app.mygs.receiver.Allowed
-import app.mygs.receiver.AndroidHaptics
 import app.mygs.receiver.Capabilities
 import app.mygs.receiver.ControllerType
 import app.mygs.receiver.HapticActuator
@@ -652,7 +651,7 @@ open class StreamPlayer(
  fun leave(message:String?=null){finish(phase,message)}
  private fun end(message:String?,tone:EndTone=EndTone.ERROR){finish(phase,message,tone=tone)}
  private fun finish(p:Phase,message:String?,continued:Boolean=false,question:LaunchQuestion?=null,tone:EndTone=if(message==null)EndTone.NEUTRAL else EndTone.ERROR,code:String?=null,close:((CloseWay?)->Unit)?=null){
-  val (title,game)=when(p){is Phase.Starting->p.title to p.game;is Phase.Asking->p.title to p.game;is Phase.LauncherNeeded->p.title to p.game;is Phase.Playing->p.title to p.game;is Phase.Ended->p.title to p.game;Phase.Idle->return}
+  val (title,game)=(p as? Phase.Ended)?.let{it.title to it.game}?:p.titleAndGame?:return
   // Stream Matrix reads this log line. Take the counters before the session closes.
   val summary=session?.takeIf{p is Phase.Playing}?.let{s->runCatching{streamSummary(s.telemetry(),s.streamStats()?.network,s.drops.totals())}.getOrNull()}
   summary?.let{android.util.Log.i("MygsPlayback","stream_summary $it")}
@@ -669,7 +668,7 @@ open class StreamPlayer(
   microphoneHost=false;microphone.stop()
   ui.removeCallbacks(inputTick);ui.removeCallbacks(closeTimeout);ui.removeCallbacks(reconnectTimeout);ui.removeCallbacks(formatTimeout);menu=false;typing=false;closing=false;restarting=false;generation=null;inputReset();resolution=null;resolutionQuestion=null;askedResolution=false
   display?.let{it.finishFormat();it.facts=null}
-  padSensors.close();input.clear();input.slots=null;slots?.clear();slots=null;arrivals.clear();padArrivalBlocked=false;input.allowed=Allowed();input.relativeMouseSupported=false;input.textSupported=false;input.inputV2Supported=false;watching=false;joined=false;watchSession=null;canType=false;haptics.stop();sessionId=null;wantStream=false;launchRequest=null;live=null;perf=null;hostStats=null;liveCodec=false;last=null;reconnecting=false;playingSince=0
+  padSensors.close();input.clear();input.slots=null;slots?.clear();slots=null;arrivals.clear();padArrivalBlocked=false;input.allowed=Allowed();input.relativeMouseSupported=false;input.textSupported=false;input.inputV2Supported=false;watching=false;joined=false;watchSession=null;canType=false;haptics.stop();sessionId=null;wantStream=false;launchRequest=null;live=null;perf=null;hostStats=null;liveCodec=false;padMouse=false;last=null;reconnecting=false;playingSince=0
   stopped()
   if(close!=null)return close(session?.let{s->session=null;retiring=s
    {received->try{runCatching{s.setSurface(null)};s.closeGame(received)}finally{if(retiring===s)retiring=null}}

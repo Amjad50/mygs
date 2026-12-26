@@ -1,5 +1,7 @@
 package app.mygs.phone.play
 
+import app.mygs.core.virtual.LAYOUT_MAX_CONTROLS
+import app.mygs.core.virtual.isSensor
 import android.hardware.SensorManager
 import android.view.MotionEvent
 import android.view.Surface
@@ -54,8 +56,6 @@ import app.mygs.receiver.InputCapture
 import app.mygs.receiver.PhoneMotion
 import app.mygs.receiver.VirtualPad
 
-private fun Control.isSensor()=this is Control.Gyro||this is Control.Accelerometer||this is Control.Vibration
-
 /** The sensors take no touch and draw nothing. */
 internal fun touchLayout(vc:VirtualController):VirtualController=vc.copy(controls=vc.controls.filterNot{it.isSensor()})
 
@@ -85,6 +85,16 @@ class CaptureOut(private val capture:InputCapture,private val target:VirtualPad,
  override fun scroll(dx:Int,dy:Int)=capture.virtualScroll(dx,dy)
  override fun clicks(bits:Int){clickBits=bits;capture.virtualMouseButtons(bits)}
  override fun tick()=onTick()
+}
+
+/** The fingers of [e], in pixels at [density], on the controls. Called under the lock of its output. */
+internal fun VirtualInput.touch(e:MotionEvent,density:Float){
+ when(e.actionMasked){
+  MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->{val i=e.actionIndex;down(e.getPointerId(i),e.getX(i)/density,e.getY(i)/density)}
+  MotionEvent.ACTION_MOVE->for(i in 0 until e.pointerCount)move(e.getPointerId(i),e.getX(i)/density,e.getY(i)/density)
+  MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP->up(e.getPointerId(e.actionIndex))
+  MotionEvent.ACTION_CANCEL->releaseAll()
+ }
 }
 
 /** What the on-screen controller drives: a stream's [PhonePlayer] or a join's [app.mygs.phone.devices.JoinPlayer]. */
@@ -161,7 +171,7 @@ fun BoxScope.OnScreenController(player:OnScreenPort){
  if(hidden&&!player.padMotion)return
  val view=LocalView.current
  val density=LocalDensity.current.density
- val measurer=rememberTextMeasurer()
+ val measurer=rememberTextMeasurer(LAYOUT_MAX_CONTROLS)
  val out=remember{CaptureOut(capture,player.pad,{player.extra},player::tick)}
  BoxWithConstraints(Modifier.matchParentSize()){
   val w=maxWidth.value;val h=maxHeight.value
@@ -197,17 +207,7 @@ fun BoxScope.OnScreenController(player:OnScreenPort){
    if(!live)return@pointerInteropFilter false
    // A finger's moves as they arrive, not once per frame, until it lifts.
    if(e.actionMasked==MotionEvent.ACTION_DOWN)view.requestUnbufferedDispatch(e)
-   synchronized(capture){
-    when(e.actionMasked){
-     MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->{
-      val i=e.actionIndex;val x=e.getX(i)/density;val y=e.getY(i)/density
-      input.down(e.getPointerId(i),x,y)
-     }
-     MotionEvent.ACTION_MOVE->for(i in 0 until e.pointerCount)input.move(e.getPointerId(i),e.getX(i)/density,e.getY(i)/density)
-     MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP->input.up(e.getPointerId(e.actionIndex))
-     MotionEvent.ACTION_CANCEL->input.releaseAll()
-    }
-   }
+   synchronized(capture){input.touch(e,density)}
    player.changed(e.actionMasked!=MotionEvent.ACTION_MOVE)
    true
   }){

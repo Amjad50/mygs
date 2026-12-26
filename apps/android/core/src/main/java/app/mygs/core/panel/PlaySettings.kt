@@ -445,9 +445,7 @@ private class RowBuilder(val c:PlayContext){
  fun picture():List<PlayRow> {
   val head=if(c.phone)listOfNotNull(followResolution()?:phoneResolution(),row("picture:fps"),row("picture:hdr").takeIf{c.support?.hdr!=false})
    else listOfNotNull(followResolution()?:tvResolution(),tvFrameRate(),tvHdr())
-  // Frame rate: the cap, then the rate presented now ([StreamPlayer.perf], sampled each second while playing).
-  val now=player.perf?.fps
-  return head.map{if(it.key=="picture:fps")PlayRow(it.spec.showingNow(now),it.applies,it.advanced,it.restartKey,it.liveKey,it.game,it.note) else it}+upscaling()+rows("streaming:frame_pacing","streaming:match_refresh","app:picture_fit")
+  return head+upscaling()+rows("streaming:frame_pacing","streaming:match_refresh","app:picture_fit")
  }
 
  // ---- Stream ----

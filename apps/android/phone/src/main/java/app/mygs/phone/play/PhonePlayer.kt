@@ -36,7 +36,7 @@ class PhonePlayer(private val router:HapticRouter,wanted:()->JSONObject,installI
  var ended:()->Unit={}
  init{lane=session.lane;input.keyboardTap={openKeyboard()}}
  /** Settings' vibration choices, read at each start. */
- fun haptics(settings:HapticSettings,strength:Float){router.settings=settings;router.strength=strength}
+ fun haptics(s:ClientSettings){router.settings=HapticSettings(mode=s.haptics);router.strength=ClientSettings.hapticGain(s.strength)}
  /** Test vibration in the panel: a short pulse where the game's rumble would play. */
  fun testVibration()=router.test()
  /** A press on an on-screen control that asks for a vibration tick. */

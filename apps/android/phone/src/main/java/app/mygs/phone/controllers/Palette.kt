@@ -1,5 +1,6 @@
 package app.mygs.phone.controllers
 
+import app.mygs.core.virtual.isSensor
 import app.mygs.core.settings.Choice
 import app.mygs.core.virtual.Activation
 import app.mygs.core.settings.SliderRange
@@ -121,7 +122,7 @@ fun controlAt(vc:VirtualController,x:Float,y:Float,w:Float,h:Float):Control?{
 fun removeControl(vc:VirtualController,id:String):VirtualController{
  val rest=vc.controls.filterNot{it.id==id}
  val g=vc.gyro
- val gyro=if(g.holdControl!=id)g else rest.firstOrNull{it !is Control.Gyro&&it !is Control.Accelerometer&&it !is Control.Vibration}
+ val gyro=if(g.holdControl!=id)g else rest.firstOrNull{!it.isSensor()}
   ?.let{g.copy(holdControl=it.id)}?:g.copy(active=Activation.ALWAYS,holdControl=null)
  return vc.copy(controls=rest,gyro=gyro)
 }

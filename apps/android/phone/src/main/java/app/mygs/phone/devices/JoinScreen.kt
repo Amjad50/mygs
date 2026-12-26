@@ -1,5 +1,6 @@
 package app.mygs.phone.devices
 
+import app.mygs.phone.screenKeys
 import android.view.InputDevice
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import app.mygs.ui.BasicText
 import androidx.compose.foundation.verticalScroll
-import android.os.SystemClock
 import app.mygs.phone.Closes
 import app.mygs.phone.Confirm
 import app.mygs.phone.joinBack
@@ -33,20 +33,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import app.mygs.core.join.JoinState
@@ -136,14 +128,7 @@ fun JoinedScreen(app:PhoneApp){
  }
  BackHandler{toggle()}
  val game=j.roster?.game?:"the game"
- Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)
-  .onPreviewKeyEvent{
-   when(it.key){
-    Key.DirectionUp,Key.DirectionDown,Key.DirectionLeft,Key.DirectionRight->{if(it.type==KeyEventType.KeyDown)app.lastMoveAt=SystemClock.uptimeMillis();false}
-    Key.ButtonB->{if(it.type==KeyEventType.KeyUp)toggle();true}
-    else->false
-   }
-  }){
+ Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout).screenKeys(app,::toggle)){
   if(j.showing)OnScreenController(j)
   else Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
    BasicText(if(s.state is JoinState.Connecting)"Joining $game" else "Playing with ${j.padName?:"a controller"}",style=Phone.ScreenTitle)

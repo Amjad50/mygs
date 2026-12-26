@@ -1,6 +1,5 @@
 package app.mygs.phone
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,8 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -62,7 +59,6 @@ import app.mygs.ui.MygsColors
 import app.mygs.ui.BasicText
 import app.mygs.ui.Cue
 import app.mygs.ui.R
-import app.mygs.ui.boxBlur
 import app.mygs.ui.dimOver
 import app.mygs.ui.tap
 import app.mygs.ui.tr
@@ -84,9 +80,6 @@ fun Modifier.wholeWindow():Modifier {
  }
 }
 
-/** The blurred picture is made this small and drawn up to the window: a blur has no detail to lose. */
-private const val SOFT_W=96
-private const val SOFT_R=4
 /** How dark the ground lies over it, so words read on any picture. */
 private const val SOFT_DIM=0.55f
 
@@ -94,16 +87,7 @@ private const val SOFT_DIM=0.55f
 @Composable
 fun rememberSoft(image:ImageBitmap?):ImageBitmap? {
  val soft by produceState<ImageBitmap?>(null,image){
-  value=image?.let{withContext(Dispatchers.Default){runCatching{
-   // A copy first: a picture in graphics memory has no pixels to read.
-   val plain=it.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888,false)
-   val h=(plain.height*SOFT_W/plain.width.coerceAtLeast(1)).coerceAtLeast(1)
-   val small=Bitmap.createScaledBitmap(plain,SOFT_W,h,true)
-   val px=IntArray(SOFT_W*h).also{p->small.getPixels(p,0,SOFT_W,0,0,SOFT_W,h)};val tmp=IntArray(px.size)
-   repeat(3){boxBlur(px,SOFT_W,h,SOFT_R,tmp)}
-   dimOver(px,MygsColors.Background.copy(alpha=SOFT_DIM).toArgb())
-   Bitmap.createBitmap(px,SOFT_W,h,Bitmap.Config.ARGB_8888).asImageBitmap()
-  }.getOrNull()}}
+  value=image?.let{withContext(Dispatchers.Default){runCatching{blurred(it){px->dimOver(px,MygsColors.Background.copy(alpha=SOFT_DIM).toArgb())}}.getOrNull()}}
  }
  return soft
 }

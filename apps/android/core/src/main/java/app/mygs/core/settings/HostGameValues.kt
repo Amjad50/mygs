@@ -151,7 +151,7 @@ class HostGameValues(
  private fun padOf(r:FeatureResponse?)=values(r)?.optString(VIRTUAL_PAD)?.takeIf{it in PAD_VALUES}
  /** What Automatic picks for each copy when the game's list decides, as its host says. */
  private val automatic=mutableStateMapOf<String,String>()
- private fun automaticOf(r:FeatureResponse?)=r?.json()?.optString("automatic_pad")?.takeIf{it in PAD_VALUES&&it!="auto"}
+ private fun automaticOf(r:FeatureResponse?)=r?.json()?.optString("automatic_pad")?.takeIf{it in PAD_VALUES&&it!="auto"||it=="switch_pro"}
  /** The kind Automatic picks for [copy] when its list decides, else null (Automatic follows the pad held). */
  fun automaticType(copy:Game):String? =automatic[padKey(copy)]
  /** [copy]'s Virtual controller, or null until its host answered ([readControllerType]). */

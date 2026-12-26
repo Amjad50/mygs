@@ -47,13 +47,22 @@ fun GamePageSection(
         PageSectionHeading(section)
         section.items.forEach { item ->
             key(item.id) {
-                val reason = lock ?: "Not while the game is running".takeIf {
-                    running && (item.isPairedPageValue() || item.raw.optBoolean("launch"))
-                }
-                PageItemRow(item.lockedForPage(reason), page,
-                    onValue = { data.edit(target, section.id, item.id, it) },
-                    onPress = { data.press(target, section.id, item.id, launch) })
+                PageSectionItem(section, item, page, target, data, lock, running, launch)
             }
         }
     }
+}
+
+/** One item of a game page's [section]: locked with its host's reason, or while the game runs when it would change that. */
+@Composable
+internal fun PageSectionItem(
+    section: PageSection, item: PageItem, page: Page, target: PageTarget, data: GamePanelData,
+    lock: String?, running: Boolean, launch: (String) -> Unit,
+) {
+    val reason = lock ?: "Not while the game is running".takeIf {
+        running && (item.isPairedPageValue() || item.raw.optBoolean("launch"))
+    }
+    PageItemRow(item.lockedForPage(reason), page,
+        onValue = { data.edit(target, section.id, item.id, it) },
+        onPress = { data.press(target, section.id, item.id, launch) })
 }

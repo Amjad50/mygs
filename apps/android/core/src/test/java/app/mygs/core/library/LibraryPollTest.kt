@@ -97,6 +97,37 @@ class LibraryPollTest {
   }finally{model.close()}
  }
 
+ @Test fun a_download_is_asked_again_while_the_stores_support_loads_and_only_its_end_is_told(){
+  val a=host(1);val asks=AtomicInteger();val told=java.util.concurrent.LinkedBlockingQueue<Boolean>()
+  val end=AtomicInteger(200)
+  val (model,_)=model(a){_,request->when(JSONObject(request).getString("path")){
+   "/mygs/v1/jobs/install"->if(asks.incrementAndGet()%2==1)reply(request,409,"""{"error":"store-support-required"}""") else reply(request,end.get(),"""{"error":"install-refused"}""")
+   "/mygs/v1/library"->reply(request,200,"""{"games":[]}""")
+   else->null
+  }}
+  val game=Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360")
+  try{
+   model.resume()
+   model.install(game){told.add(it)}
+   assertEquals("queued once the support is there",true,told.poll(5,TimeUnit.SECONDS));assertEquals(2,asks.get())
+   end.set(409)
+   model.install(game){told.add(it)}
+   assertEquals("another refusal is one",false,told.poll(5,TimeUnit.SECONDS));assertEquals(4,asks.get())
+   // Pressed again from a page opened anew: the first press asks no more and says nothing.
+   end.set(200)
+   model.install(game){told.add(false)}
+   assertTrue(waitFor(5000){asks.get()==5})
+   model.install(game){told.add(true)}
+   assertEquals(true,told.poll(5,TimeUnit.SECONDS));Thread.sleep(1200)
+   assertEquals(6,asks.get());assertNull(told.poll())
+   // Nothing is asked while a stream plays; after it, the download goes on.
+   model.install(game){told.add(it)}
+   assertTrue(waitFor(5000){asks.get()==7})
+   model.pause();Thread.sleep(1300);assertEquals(7,asks.get())
+   model.resume();assertEquals(true,told.poll(5,TimeUnit.SECONDS))
+  }finally{model.close()}
+ }
+
  @Test fun polling_can_start_while_its_first_answer_waits_to_be_shown(){
   val a=host(1)
   val store=listOf(a)

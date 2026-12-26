@@ -1,5 +1,8 @@
 package app.mygs.ui
 
+import app.mygs.core.stream.StreamPlayer
+import app.mygs.core.panel.showingNow
+import app.mygs.core.panel.PlayRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -87,3 +90,7 @@ fun MaintenanceRows(model:LibraryModel,asks:AskCenter,title:Title,game:Game,targ
   model.mark(title,hidden=!title.hidden){who->data.note="$who could not save it";cue(Cue.ERROR)}
  }
 }
+
+/** One row of the in-game panel; Frame rate says the rate presented now beside its name. It reads that itself, so each second redraws this row alone. */
+@Composable
+fun PlayRowControl(row:PlayRow,player:StreamPlayer)=SpecControl(if(row.key=="picture:fps")row.spec.showingNow(player.perf?.fps) else row.spec)

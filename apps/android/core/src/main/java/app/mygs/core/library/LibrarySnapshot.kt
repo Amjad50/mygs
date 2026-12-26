@@ -15,17 +15,11 @@ class LibrarySnapshot(private val old:File) {
  private val folder=File(old.parentFile,"library")
  /** What each file holds, as a hash: an answer that changes nothing writes nothing, and no body stays in memory for it. */
  private val written=HashMap<String,Int>()
- private var early:Map<String,KeptLibrary>?=null
- private var asked=false
  /** What an older build kept ([old]) and could not be moved to its host's own file: tried once a run. */
  private var left:Map<String,KeptLibrary>?=null
 
- /** Reads the files ahead of [read], on another thread; that one takes them. */
- @Synchronized fun preload(){if(!asked)early=load()}
  /** Each host's last `GET /mygs/v1/library` body and its ETag, by host id. */
- @Synchronized fun read():Map<String,KeptLibrary> {asked=true;return early?.also{early=null}?:load()}
-
- private fun load():Map<String,KeptLibrary> {
+ @Synchronized fun read():Map<String,KeptLibrary> {
   val left=replaceOld()
   return left+files().mapNotNull{f->kept(f)?.let{f.name to it}}.onEach{(id,k)->written[id]=k.hashCode()}
  }

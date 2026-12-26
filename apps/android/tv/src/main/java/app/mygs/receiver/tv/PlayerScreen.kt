@@ -1,5 +1,6 @@
 package app.mygs.receiver.tv
 
+import app.mygs.core.stream.titleAndGame
 import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView

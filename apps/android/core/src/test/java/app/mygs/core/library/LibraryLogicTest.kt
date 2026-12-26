@@ -118,6 +118,9 @@ class LibraryLogicTest {
   // Renamed: nothing else changes. New: nothing is kept.
   assertEquals(had.copy(host=den.copy(name="Study")),carried(had,den.copy(name="Study")))
   assertEquals(HostView(den),carried(null,den))
+  // The group's status has no word on Quiet mode: what the host said of itself stays, so nothing is drawn again.
+  val quiet=had.copy(host=den.copy(quiet=true));assertEquals(quiet,carried(quiet,den))
+  assertEquals(false,carried(quiet,den.copy(quiet=false)).host.quiet)
  }
 
  @Test fun a_mark_asks_the_hosts_that_can_answer_and_names_those_that_keep_it_from_holding(){

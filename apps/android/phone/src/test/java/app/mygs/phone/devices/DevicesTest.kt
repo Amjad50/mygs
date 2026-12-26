@@ -1,5 +1,6 @@
 package app.mygs.phone.devices
 
+import app.mygs.phone.dialogInside
 import app.mygs.core.group.NearbyRow
 import app.mygs.ui.group.NearbyItem
 import androidx.compose.ui.unit.dp

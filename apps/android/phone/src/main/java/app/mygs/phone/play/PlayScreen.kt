@@ -77,7 +77,7 @@ import app.mygs.ui.PlayingDisplayProbe
 import app.mygs.ui.LeftToRight
 import app.mygs.ui.ConnectionChip
 import app.mygs.ui.ReconnectingPill
-import app.mygs.ui.titleAndGame
+import app.mygs.core.stream.titleAndGame
 import app.mygs.ui.streamSurfaceEffects
 import app.mygs.ui.StreamCover
 import app.mygs.ui.rememberShownSteps
@@ -171,7 +171,7 @@ fun PlayScreen(app:PhoneApp){
   if(player.phase is Phase.Playing&&!player.session.pip){
    TextEntry(player,(player::motion).takeIf{captured})
    Overlay(app)
-   if(app.playSettings.statsOverlay)
+   if(app.playSettings.statsOverlay&&player.session.shown)
     StreamStatsOverlay(player,Modifier.align(Alignment.TopStart).padding(start=8.dp,top=48.dp))
   }
  }}

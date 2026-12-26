@@ -123,16 +123,6 @@ data class ShelfSnapshot(val titles:List<Title>,val views:List<HostView>,val fil
 
 data class ShelfResult(val input:ShelfSnapshot,val filters:Filters,val tiles:List<Shown>)
 
-/** The shelf [build] makes, worked out again only when [keys] change, keeping the tiles that did not change ([keepSame]). */
-@androidx.compose.runtime.Composable
-fun rememberShelf(vararg keys:Any?,build:()->List<Shown>):List<Shown> {
- val last=androidx.compose.runtime.remember{arrayOf(emptyList<Shown>())}
- return androidx.compose.runtime.remember(*keys){
-  android.os.Trace.beginSection("MygsLibrary.shelf")
-  try{keepSame(build(),last[0]).also{last[0]=it}}finally{android.os.Trace.endSection()}
- }
-}
-
 /** The stores and sources the hosts' games come from, in the order first seen. */
 fun sourcesOf(titles:List<Title>):List<String> = titles.flatMap{t->t.copies.map{it.source}}.distinct()
 

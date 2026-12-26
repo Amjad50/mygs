@@ -70,7 +70,6 @@ import app.mygs.core.emulator.extensionRow
 import app.mygs.core.emulator.extensionRowGone
 import app.mygs.core.panel.pageFeature
 import app.mygs.core.settings.RowGroup
-import app.mygs.core.settings.ClientSettings
 import app.mygs.core.settings.SettingInfo
 import app.mygs.core.settings.extensionRows
 import app.mygs.core.settings.extensionsQuiet
@@ -83,7 +82,6 @@ import app.mygs.phone.Phone
 import app.mygs.phone.PhoneApp
 import app.mygs.phone.EntryFocus
 import app.mygs.phone.tryFocus
-import app.mygs.receiver.HapticSettings
 import app.mygs.ui.MygsColors
 import app.mygs.ui.Cue
 import app.mygs.ui.InfoPane
@@ -151,11 +149,12 @@ fun SettingsScreen(app:PhoneApp)=SettingMenuHost(Modifier.fillMaxSize()){
  val served=cat.id.takeIf{cat!=Cat.EXTENSIONS&&cat!=Cat.ABOUT}
  // The language too: each has its own page.
  val upright=LocalUpright.current
+ LaunchedEffect(served,online,Strings.revision){served?.let(described::load)}
  // Upright the neighbours are read too: a swipe shows them as it moves.
- LaunchedEffect(served,online,Strings.revision,upright){if(!upright)served?.let(described::load) else Cat.entries.filter{it!=Cat.EXTENSIONS&&it!=Cat.ABOUT}.sortedBy{kotlin.math.abs(it.ordinal-cat.ordinal)}.forEach{described.load(it.id)}}
+ LaunchedEffect(online,Strings.revision,upright){if(upright)Cat.entries.filter{it!=Cat.EXTENSIONS&&it!=Cat.ABOUT&&it!=cat}.sortedBy{kotlin.math.abs(it.ordinal-cat.ordinal)}.forEach{described.load(it.id)}}
  fun servedPage(id:String)=withChrome(withoutLayout(described.groups(id).orEmpty()),s,{v->s.changeAutoBitrate(v);described.changed(id,"streaming.bitrate")},
   // The pulse plays with the choices as they are now, as a game would.
-  {app.player.haptics(HapticSettings(mode=s.haptics),ClientSettings.hapticGain(s.strength));app.player.testVibration()},if(BuildConfig.UPDATES)app.updates?.group()?.rows.orEmpty() else null)
+  {app.player.haptics(s);app.player.testVibration()},if(BuildConfig.UPDATES)app.updates?.group()?.rows.orEmpty() else null)
  /** The rows of [c]; its Advanced page in their place while [open] names it. */
  fun groupsOf(c:Cat,open:String?)=withAdvanced(when(c){
   Cat.APP->servedPage(c.id)+deviceReportRows{PlayingDisplayProbe.copyDeviceReport(activity);app.cue(Cue.CONFIRM)}

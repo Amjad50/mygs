@@ -1,5 +1,6 @@
 package app.mygs.receiver.tv
 
+import app.mygs.ui.PlayRowControl
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -186,7 +187,7 @@ private fun Sheet(app:TvApp,c:PlayContext,start:PlayTab,onTab:(PlayTab)->Unit){
       val pending=pendingRestart(c,tabs.values.flatten())
       if(place.advanced)Section("Advanced")
       place.rows(all).forEach{row->key(row.key){
-       SpecControl(row.spec)
+       PlayRowControl(row,player)
        row.status(c,pending)?.let{Txt(it,Tv.Hint,Modifier.padding(start=12.dp),maxLines=2)}
       }}
       if(!place.advanced){

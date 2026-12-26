@@ -23,24 +23,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
-import app.mygs.core.library.libraryFilters
-import app.mygs.core.art.ArtKind
 import app.mygs.ui.rememberArt
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import app.mygs.ui.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,12 +40,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -79,6 +68,7 @@ import app.mygs.phone.controllers.PadTestPage
 import app.mygs.phone.devices.DevicesScreen
 import app.mygs.phone.game.GameScreen
 import app.mygs.phone.library.LibraryScreen
+import app.mygs.phone.library.LibraryTiles
 import app.mygs.phone.questions.QuestionToast
 import app.mygs.phone.questions.QuestionWindows
 import app.mygs.phone.settings.SettingsScreen
@@ -93,20 +83,8 @@ import app.mygs.ui.LocalControls
 import app.mygs.ui.LocalPadMonitor
 import app.mygs.ui.Sounds
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.unit.IntSize
 import app.mygs.ui.Frost
-import app.mygs.ui.HOME_GROUND
 import app.mygs.ui.LocalFrost
-import app.mygs.ui.rememberHomeGradient
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import app.mygs.ui.LocalAskButton
 import app.mygs.core.group.GroupController
 import app.mygs.core.settings.GameStreamSettings
@@ -120,120 +98,8 @@ import app.mygs.core.updates.ClientUpdates
 import app.mygs.core.updates.updateTitle
 import app.mygs.phone.questions.QuestionReads
 import app.mygs.phone.downloads.DownloadsScreen
-import app.mygs.ui.rememberArtFrame
-import app.mygs.ui.FadingBackdrop
 import app.mygs.ui.PageMotion
 import app.mygs.ui.PadKeysInDialog
-
-sealed interface Route {
- data object Library:Route
- data class Game(val key:String):Route
- data object Downloads:Route
- data object Devices:Route
- data object Settings:Route
- data class Editor(val id:String):Route
- /** A controller attached to the phone, by input device id, on its live test page. */
- data class PadTest(val deviceId:Int,val name:String):Route
- data object Playing:Route
- /** Devices' Join: pick the controller, then play the game running on [hostId] as that controller. */
- data class Join(val hostId:String):Route
-}
-
-/** The top bar's tabs, in order; LB and RB move along them. */
-val TABS=listOf(Route.Settings,Route.Library,Route.Downloads,Route.Devices)
-
-/** The key focus goes to on entering a library layout: [wanted] while it is still shown, else the first. */
-fun focusKey(keys:List<String>,wanted:String):String? = wanted.takeIf{it in keys}?:keys.firstOrNull()
-
-/** The back stack: a tab at the bottom, the screens opened from it above. */
-class PhoneNav {
- var stack by mutableStateOf(listOf<Route>(Route.Library));private set
- val top get()=stack.last()
- /** Back on Library: the leave question is open. */
- var leaving by mutableStateOf(false)
- /** The Library's search text and Filter & sort, opened from the top bar; another tab clears them, a game page keeps them. */
- var searching by mutableStateOf(false)
- var query by mutableStateOf("")
- var filterOpen by mutableStateOf(false)
- /** The game page's open sheet: [VARIANTS], [PANEL] or [CONTROLLER]; Back closes it before the page. */
- var gameSheet by mutableStateOf<String?>(null)
- /** The title whose game page opened last: the Grid gives it focus again on return. */
- var lastOpened by mutableStateOf("")
- /** Devices: the member whose sheet is open, by id; Back closes it before the tab. */
- var hostSheet by mutableStateOf<String?>(null)
- /** Devices: Add device, or More (rename, leave), is open, from the top bar; Back closes them through [devicesBack]. */
- var addOpen by mutableStateOf(false)
- var devicesMore by mutableStateOf(false)
- /** Devices: the on-screen controller whose actions sheet is open, by id; Back closes it before the tab. */
- var controllerSheet by mutableStateOf<String?>(null)
- /** Devices: the New controller sheet is open. */
- var newOpen by mutableStateOf(false)
- /** Settings: the open category's id. */
- var settingsCat by mutableStateOf("app")
- /** Settings: a category is open; false is the list of them, on which the tab opens. Another tab brings the list back. */
- var settingsOpen by mutableStateOf(false)
- /** A setting's open list ([app.mygs.ui.SettingMenuHost]) closes with this: true puts focus back on its row. Back closes it first; another screen closes it without focus. */
- var menuClose:((Boolean)->Unit)?=null
- /** Settings, while shown: leaves an open emulator's page and returns true, or false when none is open. */
- var settingsBack:(()->Boolean)?=null
- /** Devices, while shown: closes an open join dialog or edit and returns true, or false when none is open. */
- var devicesBack:(()->Boolean)?=null
- /** The layout editor, while shown: closes what it has open or asks about unsaved changes and returns true, or false to leave. */
- var editorBack:(()->Boolean)?=null
- /** Right-side sheets open now ([RightSheet]): LB and RB leave the tab alone, and the screen behind does not take focus. */
- var sheets by androidx.compose.runtime.mutableIntStateOf(0)
- /** A top-bar tab holds a controller's focus: a page opened by moving along the tabs leaves it there. */
- var inTabs=false
- /** A tab replaces the stack; any other screen opens above the current one. */
- fun go(r:Route){
-  menuClose?.let{menuClose=null;it(false)}
-  leaving=false;gameSheet=null;hostSheet=null;controllerSheet=null;newOpen=false;addOpen=false;devicesMore=false
-  if(r in TABS&&r!=Route.Settings)settingsOpen=false
-  if(r in TABS&&r!=Route.Library){searching=false;query="";filterOpen=false;allDevices()}
-  if(r !in TABS)inTabs=false
-  if(r is Route.Game)lastOpened=r.key
-  stack=if(r in TABS)listOf(r) else stack+r
- }
- /** Ends a device's Browse games: the Library shows every device's again. True when one narrowed it. */
- private fun allDevices():Boolean=libraryFilters.host.isNotEmpty().also{if(it)libraryFilters=libraryFilters.copy(host="")}
- /** False on Library: nothing is left, so the leave question opens. Filter & sort, an open search, then a device's Browse games, close first. */
- fun back():Boolean {
-  if(leaving){leaving=false;return true}
-  // Cleared before it runs: the list's own unbinding comes a frame later, and the next Back must not land on it.
-  menuClose?.let{menuClose=null;it(true);return true}
-  if(editorBack?.invoke()==true)return true
-  if(devicesBack?.invoke()==true)return true
-  if(settingsBack?.invoke()==true)return true
-  if(top==Route.Settings&&settingsOpen){settingsOpen=false;return true}
-  if(hostSheet!=null){hostSheet=null;return true}
-  if(newOpen){newOpen=false;return true}
-  if(controllerSheet!=null){controllerSheet=null;return true}
-  if(filterOpen){filterOpen=false;return true}
-  if(gameSheet!=null){gameSheet=null;return true}
-  if(searching&&top==Route.Library){searching=false;query="";return true}
-  if(stack.size>1){stack=stack.dropLast(1);return true}
-  if(top==Route.Library&&allDevices())return true
-  if(top!=Route.Library){stack=listOf(Route.Library);return true}
-  leaving=true
-  return false
- }
- /** The stream ended: its game page takes the play screen's place; a screen opened above it (the layout editor) stays on top. */
- fun leftPlay(key:String){
-  val i=stack.indexOf(Route.Playing)
-  // Not on the play screen yet (a start that failed at once): the game page opens above, where its words show.
-  if(i<0){if(top!=Route.Game(key))stack=stack+Route.Game(key);return}
-  stack=if(stack.getOrNull(i-1)==Route.Game(key))stack.filterIndexed{j,_->j!=i} else stack.toMutableList().also{it[i]=Route.Game(key)}
- }
- /** The join ended: back to where Join was chosen. */
- fun leftJoin(){if(stack.size>1)stack=stack.filter{it !is Route.Join}}
- /** LB (-1) and RB (+1) on a tab; false when not on a tab, at the end, or while a sheet or a list is open. */
- fun shift(d:Int):Boolean {
-  if(stack.size>1||sheets>0||menuClose!=null)return false
-  val next=TABS.getOrNull(TABS.indexOf(top)+d)?:return false
-  go(next);return true
- }
- companion object { const val VARIANTS="variants";const val PANEL="panel";const val CONTROLLER="controller" }
-}
 
 /** Whether Play of [game] asks its host first: never a Resume, nor a Play that answers the host's own launch question. */
 internal fun asksFirst(game:Game,launchAction:String?)=game.asks&&launchAction==null&&!game.isPlaying
@@ -262,6 +128,7 @@ class PhoneApp(
  keepAsks:(List<String>)->Unit={},
  /** One line over the app for a moment: what an answer did. */
  private val say:(String)->Unit={},
+ val tiles:LibraryTiles=LibraryTiles(model),
 ){
  /** A stream or a joined controller runs: nothing is read or shown meanwhile. */
  val playing get()=player.active||joiner.active
@@ -397,7 +264,7 @@ private fun Screens(app:PhoneApp){
     else->false
    }
   }){
-   Backdrop(app,backdropOf(app,nav.top),nav.top==Route.Library||nav.top is Route.Game,page=nav.top is Route.Game,whole=LocalUpright.current&&nav.top is Route.Game)
+   Backdrop(app,nav.top)
    // The cutout's width on both sides, so the bar sits the same whichever way the phone is turned.
    val density=LocalDensity.current
    val cut=WindowInsets.displayCutout
@@ -440,90 +307,6 @@ private fun Screens(app:PhoneApp){
   if(nav.leaving)LeaveDialog(app)
 }
 
-/**
- * The game behind the launcher for [top]: a game page's own (the copy that plays first; a Variants pick keeps the
- * title's art), else the Library's chosen one ([PhoneApp.backdrop]).
- */
-fun backdropOf(app:PhoneApp,top:Route):Game? =
- (top as? Route.Game)?.let{r->app.model.titles.firstOrNull{it.key==r.key}?.best(app.model.playFirst,app.model::online)}?:app.backdrop
-
-/** Backgrounds are decoded at the host's backdrop width: a phone screen is wider, so a screen-wide decode only upscales that copy at four times the memory. */
-const val BACKDROP_PX=1280
-
-/**
- * [game]'s background under a scrim, decoded [BACKDROP_PX] wide, on the pages that show a game ([art]). In the Library the last
- * loaded picture stays until the next one has loaded, so a change cross-fades between pictures. A game's own page ([page])
- * never shows another game's: it starts with its own cover, blurred, and its background comes over that. The other pages, and
- * a game without a picture, have the launcher's calm colour fields. [whole]: a game's page upright,
- * where the cover fills the width.
- */
-@Composable
-private fun Backdrop(app:PhoneApp,game:Game?,art:Boolean,page:Boolean=false,whole:Boolean=false){
- Fields()
- // Settle first: moving fast past covers never decodes their backgrounds. A game that was opened is not passed by.
- LaunchedEffect(game,page){if(!page)kotlinx.coroutines.delay(Motion.PEER.toLong());app.backdropShown=game}
- val shown=if(page)game else app.backdropShown
- val id=shown?.let{"${it.hostId}/${it.id}"}
- // A late "no background" for a game no longer shown must not clear the newer one's picture.
- val now by rememberUpdatedState(shown);val g=shown
- val own=rememberArtFrame(app.art,shown,ArtKind.BACKGROUND,BACKDROP_PX,app.post){if(now==g)app.backdropImage=null}
- val cover=rememberPageCover(app,game.takeIf{page})
- val picture=if(!page)app.backdropImage else {
-  val waits=own.image==null&&own.pending&&app.backdropId!=id
-  val standIn=remember(waits,cover.image.takeIf{waits}){if(waits)cover.image?.let(::blurred) else null}
-  pagePicture(own.image,app.backdropImage,app.backdropId==id,own.pending){standIn}
- }
- LaunchedEffect(own.image,picture,id,page){if(page)app.backdropImage=picture else if(own.image!=null)app.backdropImage=own.image else return@LaunchedEffect;app.backdropId=id}
- // Dark at the top for the bar, at the bottom for the covers, and at the left for the words.
- val ground=MygsColors.Background;val upright=LocalUpright.current
- val side=remember{Brush.horizontalGradient(0f to MygsColors.Background.copy(alpha=SCRIM_SIDE),SIDE_END to Color.Transparent)}
- val shows=animateFloatAsState(if(art&&picture!=null)1f else 0f,Motion.drill(),label="art")
- val fills=whole&&cover.image==null&&!cover.waiting
- // Pictures and scrims in one draw node ([FadingBackdrop]): a change cross-fades with no offscreen layer. Another game's page starts anew: nothing of the last one fades out in it.
- Box(Modifier.graphicsLayer{alpha=shows.value;compositingStrategy=CompositingStrategy.ModulateAlpha}){androidx.compose.runtime.key(id.takeIf{page}){FadingBackdrop(picture,if(fills)1f else BACKDROP_ALPHA,Motion.drill(),MygsColors.Background){
-  if(fills)drawRect(Brush.verticalGradient(0f to ground.copy(alpha=0.25f),0.2f to Color.Transparent,0.4f to Color.Transparent,0.68f to ground.copy(alpha=0.75f),1f to ground.copy(alpha=0.95f)))
-  else {drawRect(Brush.verticalGradient(listOf(MygsColors.Background.copy(alpha=SCRIM_TOP),MygsColors.Background.copy(alpha=SCRIM_MID),MygsColors.Background.copy(alpha=SCRIM_BOTTOM))));if(!upright)drawRect(side)}
- }}}
- PageCoverLayer(cover.image.takeIf{whole},whole){app.pageWords}
-}
-/** The cover of a game's page upright; it fades away with the page. */
-@Composable
-private fun PageCoverLayer(cover:androidx.compose.ui.graphics.ImageBitmap?,whole:Boolean,words:()->Float){
- var last by remember{mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)}
- // Leaving, the page's cover stays for its way out; a page still waiting for its own has none.
- val drawn=cover?:last.takeIf{!whole}
- LaunchedEffect(drawn){last=drawn}
- val round=rememberCoverRound(drawn)
- val shows=animateFloatAsState(if(cover!=null)1f else 0f,Motion.drill(),label="cover")
- val ground=MygsColors.Background
- val top=androidx.compose.foundation.layout.WindowInsets.safeDrawing.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
- if(drawn!=null&&round!=null)androidx.compose.foundation.Canvas(Modifier.fillMaxSize().graphicsLayer{alpha=shows.value}){
-  drawRect(ground)
-  drawPageCover(drawn,round,top)
-  // Dark under the clock, and from the page's first words down.
-  drawRect(Brush.verticalGradient(listOf(ground.copy(alpha=0.3f),Color.Transparent),endY=110.dp.toPx()))
-  val h=size.height;val words=(words().takeIf{it>0f}?:(h-215.dp.toPx())).coerceIn(0f,h-1f);val start=words-120.dp.toPx()
-  drawRect(Brush.verticalGradient(0f to Color.Transparent,(words-start)/(h-start) to ground.copy(alpha=0.72f),1f to ground.copy(alpha=0.95f),startY=start,endY=h))
- }
-}
-/** The launcher's calm colour fields over their ground. */
-@Composable
-internal fun Fields(){
- val fields=rememberHomeGradient()
- Canvas(Modifier.fillMaxSize()){
-  drawRect(Color(HOME_GROUND))
-  fields?.let{drawImage(it,dstSize=IntSize(size.width.toInt(),size.height.toInt()),alpha=FIELDS_ALPHA)}
- }
-}
-/** The colour fields' strength over their ground: the launcher's behind its own rows. */
-private const val FIELDS_ALPHA=0.6f
-/** The background's strength; its scrims' top and bottom, at the left edge and where that one ends (a fraction of the width). */
-private const val BACKDROP_ALPHA=0.7f
-private const val SCRIM_TOP=0.6f
-private const val SCRIM_MID=0.35f
-private const val SCRIM_BOTTOM=0.9f
-private const val SCRIM_SIDE=0.85f
-private const val SIDE_END=0.6f
 /** A page change on the phone: a short cross-fade, no move. */
 private val PAGE_FADE=PageMotion(Motion.MICRO,Motion.MICRO)
 
@@ -544,32 +327,4 @@ private fun LeaveDialog(app:PhoneApp){
    }
   }
  }
-}
-
-/** What an answer in a question's window is: the one it opens on, another, one that loses something, or one that cannot be used yet. */
-enum class Answer{MAIN,PLAIN,DANGER,OFF}
-/**
- * An answer's fill and ink. With touch nothing is focused and the main one is filled; with a controller only the focused
- * one is, as in the launcher; the others have the [rest] fill, lighter than what they stand on. A dangerous one has red words, and a red fill only while focused.
- */
-internal fun answerLook(a:Answer,focused:Boolean,touch:Boolean,rest:Color=MygsColors.Raised):Pair<Color,Color> =when{
- a==Answer.OFF->rest to MygsColors.Muted
- a==Answer.DANGER->if(focused)MygsColors.DangerFill to MygsColors.Foreground else rest to MygsColors.Danger
- focused||touch&&a==Answer.MAIN->MygsColors.Accent to MygsColors.OnAccent
- else->rest to MygsColors.Foreground
-}
-
-@Composable
-fun AnswerButton(label:String,answer:Answer,modifier:Modifier,cue:Cue=Cue.CONFIRM,rest:Color=MygsColors.Raised,onClick:()->Unit){
- var focused by remember{mutableStateOf(false)}
- val (fill,ink)=answerLook(answer,focused,LocalInputModeManager.current.inputMode==InputMode.Touch,rest)
- Box(modifier.onFocusChanged{focused=it.isFocused}.phoneFocus(onClick,cue=cue,look=PhoneLook.FILL).clip(RoundedCornerShape(Phone.ControlRadius)).background(fill).heightIn(min=Phone.RowHeight).padding(horizontal=8.dp,vertical=4.dp),contentAlignment=Alignment.Center){
-  BasicText(label,style=Phone.Row.copy(color=ink,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center),maxLines=2)
- }
-}
-@Composable
-fun DialogButton(label:String,answer:Answer,modifier:Modifier,cue:Cue=Cue.CONFIRM,onClick:()->Unit)=AnswerButton(label,answer,modifier.width(112.dp),cue,onClick=onClick)
-/** The same button in the windows and cards the phone shares with the TV. */
-private val PHONE_ANSWER:@Composable (String,Modifier,Boolean,Boolean,Color,()->Unit)->Unit={label,modifier,main,danger,rest,press->
- AnswerButton(label,if(danger)Answer.DANGER else if(main)Answer.MAIN else Answer.PLAIN,modifier,rest=rest,onClick=press)
 }
