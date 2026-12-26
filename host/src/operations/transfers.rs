@@ -294,6 +294,11 @@ fn change_record(record: &mut JobRecord, now: u64, change: impl FnOnce(&mut JobR
     }
 }
 
+/// The store component the job fetches: a store can have several, each its own job.
+pub(crate) fn component_name(record: &JobRecord) -> Option<&str> {
+    record.payload[COMPONENT]["name"].as_str()
+}
+
 type JobKey<'a> = (&'a str, JobKind, Option<&'a str>, Option<&'a str>);
 
 fn job_key(record: &JobRecord) -> Option<JobKey<'_>> {
@@ -305,7 +310,7 @@ fn job_key(record: &JobRecord) -> Option<JobKey<'_>> {
     } else {
         (
             Some(record.game_id.as_deref().or(record.title.as_deref())?),
-            None,
+            component_name(record),
         )
     };
     Some((&record.store, record.kind, game, item))
@@ -327,7 +332,8 @@ fn superseded<'a>(
             continue;
         };
         match latest.get(&key) {
-            Some(kept) if (kept.updated, kept.order) >= (record.updated, record.order) => {
+            // By order, which a corrected clock does not turn back.
+            Some(kept) if kept.order >= record.order => {
                 older.push(record.id.clone());
             }
             Some(kept) => {
@@ -1014,6 +1020,10 @@ impl Registry {
     /// Queues again a store's jobs that failed with `code`, unless newer work for the same
     /// game took their place. Never an uninstall: the game may have been installed again since.
     pub fn requeue_failed(&self, store: &str, code: &str) {
+        self.requeue_failed_if(store, |r| r.last_error_code.as_deref() == Some(code));
+    }
+
+    pub(crate) fn requeue_failed_if(&self, store: &str, back: impl Fn(&JobRecord) -> bool) {
         {
             let mut state = jobs::lock(&self.0.state);
             let failed: Vec<JobRecord> = state
@@ -1023,7 +1033,7 @@ impl Registry {
                     r.store == store
                         && r.kind != JobKind::Uninstall
                         && r.phase == JobPhase::Failed
-                        && r.last_error_code.as_deref() == Some(code)
+                        && back(r)
                 })
                 .cloned()
                 .collect();
@@ -1171,10 +1181,15 @@ impl Registry {
             .get(id)
             .is_some_and(|at| at.elapsed() < WATCHED)
     }
-    /// Someone waits for an unfinished job: nothing else should start by itself now.
+    /// Someone waits for an unfinished job: nothing else should start by itself now. One that
+    /// only waits to try again, with nobody looking at it any more, holds nothing up.
     pub(crate) fn someone_waits(&self) -> bool {
         jobs::lock(&self.0.state).records.values().any(|record| {
-            waited(record) && !record.phase.finished() && record.phase != JobPhase::PausedByUser
+            waited(record)
+                && (record.phase == JobPhase::Running
+                    || !record.phase.finished()
+                        && record.phase != JobPhase::PausedByUser
+                        && self.is_watched(&record.id))
         })
     }
     /// Completes only after the worker returned. Without `keep_data` the
@@ -2314,7 +2329,11 @@ impl Shared {
                         let _ = self.events.send(JobEvent::Stalled(id.clone()));
                     }
                     let mut wait = retry_delay(&error, attempt, self.clock.jitter());
-                    if self.record(&id).is_some_and(|r| waited(&r)) {
+                    if self.record(&id).is_some_and(|r| waited(&r))
+                        && jobs::lock(&self.watched)
+                            .get(&id)
+                            .is_some_and(|at| at.elapsed() < WATCHED)
+                    {
                         wait = wait.min(WAITED_RETRY);
                     }
                     attempt = attempt.saturating_add(1);

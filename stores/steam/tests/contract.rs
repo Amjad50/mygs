@@ -76,6 +76,7 @@ for line in sys.stdin:
   fail('Steam failed token=private-token',open(path('fail-'+op)).read().strip());continue
  if op=='consent.status': reply({'version':'steam-auth-v1','acknowledged':has('consent-ok'),'account_bound':False,'notice':'Fixture notice'})
  elif op=='consent.accept':
+  if has('slow-consent'): time.sleep(1)
   if p.get('version')!='steam-auth-v1': fail('The Steam account notice has changed. Review it again','consent_required');continue
   open(path('consent-ok'),'w').write('1')
   if has('consent-changed'): os.unlink(path('consent-changed'))
@@ -917,6 +918,48 @@ fn a_cancel_during_the_start_of_an_attempt_ends_it() {
     });
     assert!(fixture.ops().contains("login.cancel"));
     assert!(store.sign_in_step(SignInInput::Continue).is_err());
+}
+
+/// The yes given before the helper was there is handed over first, which takes a moment. Who
+/// leaves in that moment sends no password, also when the next sign-in has begun already.
+#[test]
+fn a_password_goes_no_further_than_the_notice_after_the_person_left() {
+    for again in [false, true] {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let helper = fixture.dir.path().join("helper.py");
+        let away = fixture.dir.path().join("later.py");
+        fs::rename(&helper, &away).unwrap();
+        step(&store, SignInInput::Start);
+        for input in password_sign_in("owner").into_iter().take(2) {
+            step(&store, input);
+        }
+        fs::rename(&away, &helper).unwrap();
+        fixture.file("slow-consent", "1");
+        let store: &SteamStore = &store;
+        std::thread::scope(|scope| {
+            let sent = scope.spawn(|| {
+                store.sign_in_step(SignInInput::Password {
+                    username: "owner".into(),
+                    password: Secret::new("fixture-password"),
+                })
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !fixture.ops().contains("consent.accept") {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            store.sign_in_step(SignInInput::Cancel).unwrap();
+            if again {
+                step(store, SignInInput::Start);
+            }
+            assert_eq!(
+                sent.join().unwrap().unwrap_err().code,
+                "signin-out-of-order"
+            );
+        });
+        assert!(!fixture.ops().contains("login.start"));
+    }
 }
 
 #[test]

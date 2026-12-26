@@ -464,14 +464,24 @@ async fn install(shared: &Arc<Shared>, body: &Map<String, Value>) -> WireReply {
         platform: None,
         source: None,
     };
-    match super::store_ops::queue(shared.stores.registry(), registry, store, request, None).await {
+    let jobs = shared.stores.registry();
+    let wait = super::store_parts::PAIRED_PLAN_WAIT;
+    match super::store_ops::queue(jobs, registry, store, request, None, wait).await {
         // Paired devices never get host paths: the job id only.
         Ok(job) => WireReply::json(200, &json!({"id": job.id})),
         Err(error) => {
+            // The device asks again on this one: the download goes on meanwhile.
+            let waits = error
+                .downcast_ref::<mygs_store_contract::StoreError>()
+                .is_some_and(|error| error.code == codes::STORE_SUPPORT_REQUIRED);
             let reply = super::store_ops::reply(Err(error));
             refused(
                 409,
-                "install-refused",
+                if waits {
+                    codes::STORE_SUPPORT_REQUIRED
+                } else {
+                    "install-refused"
+                },
                 super::errors::reply_message(&reply).unwrap_or(""),
             )
         }

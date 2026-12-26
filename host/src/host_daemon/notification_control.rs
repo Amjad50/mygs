@@ -109,10 +109,11 @@ fn open(record: &JobRecord) -> Action {
     }
 }
 
-/// What a finished job offers. The support somebody wanted to sign in with leads back there.
-fn ready(record: &JobRecord) -> Action {
+/// What a finished job offers. The support somebody wanted to sign in with leads back there,
+/// unless they already have (`signed_in`).
+fn ready(record: &JobRecord, signed_in: bool) -> Action {
     use super::store_content::{REASON, Reason};
-    if sign_in_support(record) && record.payload[REASON] == Reason::SignIn.word() {
+    if !signed_in && sign_in_support(record) && record.payload[REASON] == Reason::SignIn.word() {
         return Action {
             kind: "sign_in".into(),
             target: record.store.clone().into(),
@@ -153,11 +154,12 @@ fn extension_notice(store: &Notifications, record: &JobRecord) {
 /// Turns a registry event into notifications. The subscriber forwards extension changes only at
 /// lifecycle edges. For id-only events, `lookup` finds the current record. A needs-owner notice is
 /// resolved when the job reports any other phase. A store's support that is `watched` posts
-/// nothing: the screen that waits for it says how it ends.
+/// nothing: the screen that waits for it says how it ends. `signed_in`: the store has an account.
 pub fn on_job_event(
     store: &Notifications,
     lookup: impl Fn(&str) -> Option<JobRecord>,
     watched: impl Fn(&str) -> bool,
+    signed_in: impl Fn(&str) -> bool,
     event: &JobEvent,
 ) {
     match event {
@@ -234,7 +236,7 @@ pub fn on_job_event(
                 Severity::Info,
                 &format!("{} is ready", name(&record)),
                 "",
-                Some(ready(&record)),
+                Some(ready(&record, signed_in(&record.store))),
             );
         }
         JobEvent::NeedsOwner(id) => {
@@ -366,10 +368,19 @@ pub fn spawn_job_notifications(
                 }
                 _ => None,
             };
+            let account = match &event {
+                JobEvent::Completed(id) => registry.get(id).filter(sign_in_support),
+                _ => None,
+            };
+            let signed_in = match (account, shared.stores.store_registry()) {
+                (Some(job), Ok(stores)) => super::store_ops::signed_in(stores, &job.store).await,
+                _ => false,
+            };
             on_job_event(
                 &shared.notifications,
                 |id| registry.get(id),
                 |id| registry.is_watched(id),
+                |_| signed_in,
                 &event,
             );
             // An uninstall's end removes the game's own environment, or asks about its saves.
@@ -468,6 +479,7 @@ mod tests {
         on_job_event(
             store,
             |id| jobs.iter().find(|r| r.id == id).cloned(),
+            |_| false,
             |_| false,
             &event,
         );
@@ -622,10 +634,11 @@ mod tests {
         let mut support = record("t2", JobKind::ToolInstall, JobPhase::Completed);
         support.game_id = None;
         support.payload = json!({"signIn": true, "reason": "sign-in"});
-        assert_eq!(ready(&support).kind, "sign_in");
-        assert_eq!(ready(&support).target, "steam");
+        assert_eq!(ready(&support, false).kind, "sign_in");
+        assert_eq!(ready(&support, false).target, "steam");
+        assert_eq!(ready(&support, true).kind, "open_job", "already done");
         support.payload["reason"] = json!("game-setup");
-        assert_eq!(ready(&support).kind, "open_job");
+        assert_eq!(ready(&support, false).kind, "open_job");
         for kind in [JobKind::CloudUpload, JobKind::Verify, JobKind::Uninstall] {
             let job = record("q", kind, JobPhase::Completed);
             feed(&s, &[job], JobEvent::Completed("q".into()));

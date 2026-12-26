@@ -152,7 +152,7 @@ async fn a_plan_waits_only_for_a_missing_component() {
     let again = async |code: &str| {
         let error = StoreError::new(ErrorCategory::Conflict, code, "no").into();
         let added = Added::in_registry(added.stores.clone(), added.jobs.clone());
-        plan_again(added, "gog", &error).await.unwrap()
+        plan_again(added, "gog", &error, PLAN_WAIT).await.unwrap()
     };
     assert!(!again(codes::BUSY).await);
     assert!(parts(&added).is_empty());
@@ -163,6 +163,26 @@ async fn a_plan_waits_only_for_a_missing_component() {
     assert!(waited);
     // It came just after the plan failed.
     assert!(again(codes::ENVIRONMENT_REQUIRED).await);
+}
+
+/// A game that starts with the store's program: a start from another device fetches it first,
+/// signed in or not. With it in place, and without a host behind the library, nothing waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_fetches_the_stores_program_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = added(dir.path());
+    before_launch(None, "gog").await.unwrap();
+    before_launch(Some(added.stores.clone()), "gog")
+        .await
+        .unwrap();
+    assert!(parts(&added).is_empty(), "no jobs to fetch it with");
+    added.stores.set_jobs(&added.jobs);
+    let (started, ()) = tokio::join!(before_launch(Some(added.stores.clone()), "gog"), async {
+        until("it is fetched", || parts(&added).len() == 1).await;
+        assert_eq!(parts(&added)[0].payload["signIn"], true);
+        arrive(&added, "gogdl");
+    });
+    started.unwrap();
 }
 
 /// What playing needs follows an accepted download in the background, where it pushes no
@@ -252,4 +272,55 @@ async fn an_arrival_starts_the_sync_of_a_signed_in_store() {
         .await
         .unwrap();
     assert_eq!(syncs.load(Ordering::SeqCst), 1);
+}
+
+/// The package update took the programs from the host that still ran. What it failed for that
+/// reason goes on, once; other failures stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_an_update_broke_go_on() {
+    struct Fails(&'static str);
+    impl Worker for Fails {
+        fn start(
+            &self,
+            _: &JobRecord,
+            _: watch::Sender<Progress>,
+            _: watch::Receiver<bool>,
+        ) -> WorkFuture {
+            let error = StoreError::new(ErrorCategory::Conflict, "environment-required", self.0);
+            Box::pin(async move { Err(error.into()) })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let added = added(dir.path());
+    arrive(&added, "gogdl");
+    let mut jobs = vec![];
+    for (game, why) in [
+        ("1", "GOG support is missing. Reinstall MyGS"),
+        ("2", "GOG said no"),
+    ] {
+        let kind = JobKind::Download;
+        added
+            .jobs
+            .register_worker("gog", kind, Arc::new(Fails(why)));
+        let game = Some(format!("gog:{game}"));
+        let job = added.jobs.submit(kind, "gog", game, None, None, json!({}));
+        let id = job.unwrap().id;
+        until("it fails", || {
+            added.jobs.get(&id).unwrap().phase == JobPhase::Failed
+        })
+        .await;
+        jobs.push(id);
+    }
+    let ran = Arc::new(AtomicUsize::new(0));
+    let worker = Arc::new(Counts(ran.clone()));
+    added.jobs.register_worker("gog", JobKind::Download, worker);
+    for _ in 0..2 {
+        go_on_after_update(&added.stores, &added.jobs);
+        until("the first goes on", || {
+            added.jobs.get(&jobs[0]).unwrap().phase == JobPhase::Completed
+        })
+        .await;
+    }
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+    assert_eq!(added.jobs.get(&jobs[1]).unwrap().phase, JobPhase::Failed);
 }

@@ -870,7 +870,8 @@ async fn config_survives_service_recreation_and_symlinks_are_rejected() {
         )
         .await
         .unwrap();
-    let restored = EpicService::for_root(dir.path().join("epic")).unwrap();
+    // Without a Legendary of MyGS for this machine the chosen one counts.
+    let restored = EpicService::new(dir.path().join("epic"), dir.path().join("none"));
     assert_eq!(
         restored.request("epic.status", json!({})).await.unwrap()["available"],
         true
