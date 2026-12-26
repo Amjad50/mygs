@@ -55,7 +55,7 @@ fn each_page_reads_its_list_and_others_read_nothing() {
 }
 
 #[test]
-fn locations_show_free_space_set_the_default_and_remove_on_a_second_press() {
+fn locations_show_free_space_and_all_but_the_last_can_be_removed() {
     let mut pages = Pages::default();
     pages.reply(Then::Loaded("Downloads"), Ok(locations()));
     let block = &pages.blocks("Downloads")[0];
@@ -73,16 +73,7 @@ fn locations_show_free_space_set_the_default_and_remove_on_a_second_press() {
     assert_eq!(block.lines[0].value, "/games");
     assert!(block.lines[1].value.ends_with(" free"));
     assert_eq!(block.lines[3].kind, Kind::Info);
-    // Download to moves to the next location.
-    let sent = pages.press("Downloads", "loc:to");
-    assert_eq!(ops(&sent), ["locations.set-default"]);
-    assert_eq!(sent[0].payload["path"], "/fast");
-    // A remove waits for the second press, then sends; the reply is the new list.
-    assert!(pages.press("Downloads", "loc:rm:/fast").is_empty());
-    assert_eq!(
-        pages.find("Downloads", "loc:rm:/fast").unwrap().value,
-        "Press again to remove"
-    );
+    // The reply is the new list.
     let sent = pages.press("Downloads", "loc:rm:/fast");
     assert_eq!(ops(&sent), ["locations.remove"]);
     let mut one = locations();
@@ -92,7 +83,6 @@ fn locations_show_free_space_set_the_default_and_remove_on_a_second_press() {
     let only = pages.find("Downloads", "loc:rm:/games").unwrap();
     assert!(!only.enabled, "the last location stays");
     assert!(pages.press("Downloads", "loc:rm:/games").is_empty());
-    assert!(pages.press("Downloads", "loc:to").is_empty());
 }
 
 #[test]
@@ -112,7 +102,6 @@ fn a_refused_change_marks_its_line_and_reads_the_list_again() {
     assert_eq!(lines[0].value, "10-1 · Installed by MyGS");
     assert_eq!(lines[1].kind, Kind::Info, "Steam's own tools stay");
     assert!(!lines.iter().any(|l| l.value.contains('/')), "no paths");
-    pages.press("Compatibility", "tool:rm:ge-10-1");
     let sent = pages.press("Compatibility", "tool:rm:ge-10-1");
     assert_eq!(sent[0].payload, json!({"id": "ge-10-1", "unpin": true}));
     let (cause, next) = pages.reply(then(&sent[0]), Err(json!({"message": "in use"})));
@@ -143,12 +132,12 @@ fn status() -> Value {
 }
 
 #[test]
-fn game_information_switches_orders_and_tests_sources() {
+fn game_information_switches_and_tests_sources() {
     let mut pages = Pages::default();
     pages.reply(Then::Loaded("Game information"), Ok(status()));
     let blocks = pages.blocks("Game information");
     let titles: Vec<&str> = blocks.iter().map(|b| b.title.as_str()).collect();
-    assert_eq!(titles, ["Sources", "IGDB", "Order"]);
+    assert_eq!(titles, ["Sources", "IGDB"]);
     assert_eq!(blocks[0].lines[0].kind, Kind::Switch(true));
     assert_eq!(blocks[0].lines[1].value, "info.needsKey");
     let sent = pages.press("Game information", "src:on:steam-store");
@@ -160,13 +149,6 @@ fn game_information_switches_orders_and_tests_sources() {
     assert!(
         pages.errors.contains_key("src:on:igdb"),
         "its key comes first"
-    );
-    let sent = pages.press("Game information", "src:up:igdb");
-    assert_eq!(sent[0].payload["order"], json!(["igdb", "steam-store"]));
-    assert_eq!(
-        pages.blocks("Game information")[0].lines[0].key,
-        "src:on:igdb",
-        "moved at once"
     );
     let sent = pages.press("Game information", "src:test:igdb");
     assert_eq!(then(&sent[0]), Then::Tested("igdb".into()));
@@ -181,8 +163,7 @@ fn game_information_switches_orders_and_tests_sources() {
             .help,
         "Wrong key"
     );
-    // Remove keys clears every stored key after the second press.
-    pages.press("Game information", "src:clear:igdb");
+    // Remove keys clears every stored key.
     let sent = pages.press("Game information", "src:clear:igdb");
     assert_eq!(ops(&sent), ["metadata.clear_key"]);
     assert_eq!(sent[0].payload["field"], "secret");
@@ -223,7 +204,7 @@ fn a_typed_key_is_sent_once_and_never_shown_or_logged() {
 }
 
 #[test]
-fn extensions_group_by_role_switch_check_scan_and_remove() {
+fn extensions_group_by_role_switch_check_and_scan() {
     let mut pages = Pages::default();
     pages.reply(
         Then::Loaded("Extensions"),
@@ -255,10 +236,7 @@ fn extensions_group_by_role_switch_check_scan_and_remove() {
     );
     let scan = pages.press("Extensions", "ext:scan");
     assert_eq!(scan[0].payload, json!({"type": "reload-library"}));
-    assert!(pages.press("Extensions", "ext:rm:ps5").is_empty());
-    let sent = pages.press("Extensions", "ext:rm:ps5");
-    assert_eq!(ops(&sent), ["extensions.remove"]);
-    let (_, next) = pages.reply(then(&sent[0]), Ok(json!({"ok": true})));
+    let (_, next) = pages.reply(then(&scan[0]), Ok(json!({"ok": true})));
     assert_eq!(ops(&next), ["extensions.list", "extensions.sources.list"]);
     pages.reply(Then::Loaded("Extensions"), Ok(json!({"extensions": []})));
     assert_eq!(pages.blocks("Extensions")[0].lines[0].label, "ext.none");
@@ -323,7 +301,6 @@ fn copies_of_removed_setups_show_only_when_there_are_some_and_one_goes_by_its_ow
     let unknown = pages.find("Downloads", "copy:rm:local-1/two").unwrap();
     assert_eq!((&*unknown.label, &*unknown.value), ("Unknown game", ""));
 
-    assert!(pages.press("Downloads", key).is_empty(), "asks first");
     let sent = pages.press("Downloads", key);
     assert_eq!(ops(&sent), ["locations.remove-copy"]);
     assert_eq!(

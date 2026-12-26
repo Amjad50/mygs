@@ -163,18 +163,14 @@ pub fn show_notification(icon: &str, note: &Value) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Show each pending notification with `show` unless the app is open; returns the ids that
-/// were shown. The first failure (no notification daemon) stops the batch: the rest stay
-/// pending in the host for the next try or the next app window.
-pub fn present_pending(
-    app_open: bool,
+/// Show each pending notification with `show`; returns the ids that were shown. The first
+/// failure (no notification daemon) stops the batch: the rest stay pending in the host for the
+/// next try or the next app window.
+fn present_pending(
     pending: &[Value],
     mut show: impl FnMut(&Value) -> std::io::Result<()>,
 ) -> Vec<String> {
     let mut shown = Vec::new();
-    if app_open {
-        return shown;
-    }
     for note in pending {
         let Some(id) = note["id"].as_str() else {
             continue;
@@ -209,7 +205,7 @@ pub async fn show_all(notes: Vec<Value>) -> Vec<String> {
     // notification batch. Dropping the receiver stops it after the current call.
     let (cancelled, owner) = tokio::sync::oneshot::channel::<()>();
     let shown = tokio::task::spawn_blocking(move || {
-        present_pending(false, &notes, |note| {
+        present_pending(&notes, |note| {
             if cancelled.is_closed() {
                 return Err(std::io::ErrorKind::Interrupted.into());
             }
@@ -274,17 +270,10 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_shown_while_the_app_is_open() {
-        let pending = [note("a", "A")];
-        let shown = present_pending(true, &pending, |_| panic!("shown with the app open"));
-        assert!(shown.is_empty());
-    }
-
-    #[test]
     fn pending_notifications_are_shown_once_and_reported() {
         let pending = [note("a", "A"), note("b", "B"), json!({"title": "no id"})];
         let mut titles = Vec::new();
-        let shown = present_pending(false, &pending, |n| {
+        let shown = present_pending(&pending, |n| {
             titles.push(n["title"].as_str().unwrap().to_owned());
             Ok(())
         });
@@ -296,7 +285,7 @@ mod tests {
     fn a_failed_notification_stays_pending_with_the_rest() {
         let pending = [note("a", "A"), note("b", "B"), note("c", "C")];
         let mut calls = 0;
-        let shown = present_pending(false, &pending, |_| {
+        let shown = present_pending(&pending, |_| {
             calls += 1;
             if calls == 2 {
                 Err(std::io::Error::other("no notification daemon"))

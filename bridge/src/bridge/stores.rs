@@ -80,10 +80,10 @@ pub(super) async fn store_dispatch(op: &str, p: &Value) -> Result<Value> {
     if matches!(op, "store.install" | "store.uninstall") && host(p) != "local" {
         return feature(&remote_jobs_request(op, p)?).await;
     }
-    ensure!(
-        host(p) == "local",
-        "Store accounts and downloads are managed on this device only"
-    );
+    local_only(
+        p,
+        "Store accounts and downloads are managed on this device only",
+    )?;
     match op {
         "store.web-sign-in.status" => web_sign_in()?.status(token(p, "id")?),
         "store.web-sign-in.cancel" => web_sign_in()?.cancel(token(p, "id")?).await,
@@ -115,16 +115,13 @@ pub(super) async fn store_dispatch(op: &str, p: &Value) -> Result<Value> {
 
 /// The built-in stores and their support downloads (`stores.available`): this device only.
 pub(super) async fn added_stores_dispatch(op: &str, p: &Value) -> Result<Value> {
-    ensure!(host(p) == "local", "Stores are managed on this device only");
+    local_only(p, "Stores are managed on this device only")?;
     forward(op, p).await
 }
 
 /// Opens a store's sign-in page in this app's window (`store.web-sign-in.start`).
 pub async fn start_web_sign_in(p: Value) -> Result<Value> {
-    ensure!(
-        host(&p) == "local",
-        "Store accounts are managed on this device only"
-    );
+    local_only(&p, "Store accounts are managed on this device only")?;
     let store = store_id(&p)?.to_owned();
     let name = p["name"].as_str().unwrap_or_default().to_owned();
     let method = p["method"]
@@ -212,10 +209,10 @@ fn open_official_client() -> Result<()> {
 /// pending Cloud progress, the runtime, native saves, environment preparation). Accounts,
 /// library and installs go through `store_dispatch`.
 pub(super) async fn steam_dispatch(op: &str, p: &Value) -> Result<Value> {
-    ensure!(
-        host(p) == "local",
-        "Steam accounts and downloads are managed on this device only"
-    );
+    local_only(
+        p,
+        "Steam accounts and downloads are managed on this device only",
+    )?;
     let operation = op.strip_prefix("steam.").context("Unknown Steam action")?;
     if operation.starts_with("native-saves.") {
         return crate::native_save_migration::dispatch(op, p).await;

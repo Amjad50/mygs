@@ -11,7 +11,7 @@ pub mod finishes;
 mod reorder_motion;
 use crate::i18n::{Language, tr, tr_with};
 use crate::state::game_page::store_game_id;
-use crate::state::launch::Failure;
+use crate::state::launch::sentence;
 use crate::state::play_record::ago;
 use crate::state::recomp_changes::Changes;
 use crate::state::titles::Game;
@@ -205,6 +205,7 @@ pub fn normalize_snapshot(raw: &Value) -> Snapshot {
 pub fn format_bytes(bytes: f64) -> String {
     size_label(bytes, false)
 }
+/// `fixed` keeps the one decimal of a whole number ("5.0 GB").
 pub fn size_label(bytes: f64, fixed: bool) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let (mut value, mut unit) = (bytes, 0);
@@ -212,15 +213,10 @@ pub fn size_label(bytes: f64, fixed: bool) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    let amount = if unit == 0 {
-        value.round()
-    } else {
-        (value * 10.0).round() / 10.0
-    };
-    if fixed && unit != 0 {
-        format!("{amount:.1} {}", UNITS[unit])
-    } else {
-        format!("{amount} {}", UNITS[unit])
+    match unit {
+        0 => format!("{} B", value.round()),
+        _ if fixed => format!("{value:.1} {}", UNITS[unit]),
+        _ => format!("{} {}", (value * 10.0).round() / 10.0, UNITS[unit]),
     }
 }
 
@@ -990,13 +986,7 @@ pub fn question(host: &str) -> Value {
     }
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub then: Then,
-    pub op: &'static str,
-    pub payload: Value,
-}
+pub type Request = super::Request<Then>;
 
 /// A row's action (`RowAction`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1044,10 +1034,6 @@ pub struct Downloads {
     /// The Clear question was answered; it closes when its replies are in.
     clearing_sent: bool,
     reading: HashSet<String>,
-}
-
-fn message(error: &Value) -> String {
-    Failure::from_error(error).message
 }
 
 impl Downloads {
@@ -1210,11 +1196,17 @@ impl Downloads {
         (jobs, bytes)
     }
 
+    /// This device's queue, in its order.
+    fn own_queue(&self) -> Vec<Job> {
+        let mut queued = self.groups().queued;
+        queued.retain(|job| job.host_id.is_none());
+        queued
+    }
+
     /// Whether LT and RT move the row `key`: it waits in this device's queue with others.
     pub fn moves(&self, key: &str) -> bool {
-        let queued = self.groups().queued;
-        let own = || queued.iter().filter(|job| job.host_id.is_none());
-        own().count() > 1 && own().any(|job| job.key() == key)
+        let queued = self.own_queue();
+        queued.len() > 1 && queued.iter().any(|job| job.key() == key)
     }
 
     /// The Clear question's Delete files: a row never goes with its files kept.
@@ -1247,12 +1239,7 @@ impl Downloads {
         if self.acting > 0 {
             return Vec::new();
         }
-        let queued: Vec<Job> = self
-            .groups()
-            .queued
-            .into_iter()
-            .filter(|job| job.host_id.is_none())
-            .collect();
+        let queued = self.own_queue();
         let Some(from) = queued.iter().position(|job| job.key() == key) else {
             return Vec::new();
         };
@@ -1302,7 +1289,7 @@ impl Downloads {
                         self.loaded = true;
                     }
                     (true, Err(error)) => {
-                        self.error = Some(message(&error));
+                        self.error = Some(sentence(&error));
                         self.loaded = true;
                     }
                     (false, Ok(reply)) => {
@@ -1323,7 +1310,7 @@ impl Downloads {
             Then::Acted | Then::Cleared => {
                 self.acting = self.acting.saturating_sub(1);
                 if let Err(error) = result {
-                    self.action_error.get_or_insert_with(|| message(&error));
+                    self.action_error.get_or_insert_with(|| sentence(&error));
                 }
                 if self.acting > 0 {
                     return Vec::new();

@@ -73,16 +73,7 @@ pub(super) async fn local_within(
     request: Value,
     limit: Duration,
 ) -> Result<FeatureResponse> {
-    local_within_owner(socket, request, limit, None).await
-}
-
-pub(super) async fn local_within_owner(
-    socket: &str,
-    request: Value,
-    limit: Duration,
-    expected_pid: Option<u32>,
-) -> Result<FeatureResponse> {
-    exchange(socket, request, limit, expected_pid)
+    exchange(socket, request, limit)
         .await
         .map(|(response, _)| response)
 }
@@ -92,7 +83,6 @@ async fn exchange(
     socket: &str,
     request: Value,
     limit: Duration,
-    expected_pid: Option<u32>,
 ) -> Result<(FeatureResponse, Option<i32>)> {
     tokio::time::timeout(limit, async {
         let path = runtime()?.join(socket);
@@ -102,9 +92,6 @@ async fn exchange(
             stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
             "socket peer mismatch"
         );
-        if let Some(pid) = expected_pid {
-            ensure_owned_peer(&stream, pid)?;
-        }
         let bytes = mss_transport::encode_control(&request)?;
         stream.write_all(&bytes).await?;
         stream.write_all(b"\n").await?;
@@ -117,20 +104,10 @@ async fn exchange(
 /// The process of the host that answers.
 pub(crate) async fn host_pid() -> Option<i32> {
     let status = json!({"type": "status"});
-    let (_, pid) = exchange("control.sock", status, Duration::from_secs(3), None)
+    let (_, pid) = exchange("control.sock", status, Duration::from_secs(3))
         .await
         .ok()?;
     pid
-}
-pub(super) fn ensure_owned_peer(stream: &tokio::net::UnixStream, pid: u32) -> Result<()> {
-    ensure!(
-        stream
-            .peer_cred()?
-            .pid()
-            .is_some_and(|peer| peer as u32 == pid),
-        "backend is not owned by this application"
-    );
-    Ok(())
 }
 pub(super) fn decode(response: FeatureResponse) -> Result<Value> {
     decode_as(response, false)
@@ -524,19 +501,6 @@ pub(super) fn control_limit(kind: &str) -> Duration {
             30
         },
     )
-}
-/// Match the socket peer PID to our Child, even if another daemon replaced its socket.
-pub(super) async fn owned_control(kind: &str, pid: u32, limit: Duration) -> Result<Value> {
-    decode(local_within_owner("control.sock", json!({"type":kind}), limit, Some(pid)).await?)
-}
-pub(super) fn owned_backend_pid() -> Result<u32> {
-    let mut state = lock()?;
-    let child = state
-        .backend
-        .as_mut()
-        .context("backend is not owned by this application")?;
-    ensure!(child.try_wait()?.is_none(), "owned backend has exited");
-    child.id().context("owned backend has no PID")
 }
 pub(crate) async fn control_within(
     mut payload: Value,

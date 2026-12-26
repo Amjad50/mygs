@@ -313,9 +313,7 @@ pub(super) fn reply(app: &mut App, epoch: u64, op: &str, r: Result<Value, Value>
 /// The question about the line `line` was answered with yes: it is closed, and its action runs.
 fn agreed(app: &mut App, category: &'static str, line: &str) -> Task<Message> {
     close(app);
-    let pages = &mut app.settings_page.pages;
-    pages.armed = Some(line.into());
-    run(pages.press(category, line))
+    run(app.settings_page.pages.press(category, line))
 }
 fn removable(app: &App, storage: &str) -> bool {
     let mut stored = app.settings_page.pages.compat.storage.iter();

@@ -34,7 +34,6 @@ mod overlay;
 mod palette;
 mod shell;
 mod sign_in_helper;
-#[allow(dead_code)]
 mod state;
 #[cfg(test)]
 mod test_support;
@@ -88,7 +87,7 @@ fn main() -> iced::Result {
         line("native", &format!("cannot locate executable: {error}"));
         std::process::exit(1)
     });
-    mygs_bridge::bridge::configure_helpers(exe.parent().unwrap_or(std::path::Path::new("/")), None);
+    mygs_bridge::bridge::configure_helpers(exe.parent().unwrap_or(std::path::Path::new("/")));
     if overlay {
         return overlay::run();
     }

@@ -2,6 +2,7 @@
 //! carries the revision of its own section. Only one action can run at once.
 use super::*;
 use crate::i18n::{tr, tr_with};
+use crate::state::game_panel::fields::visible;
 use crate::state::settings_pages::{Block, Kind as LineKind, Line};
 
 pub(super) const PREFIX: &str = "settings:page:store:";
@@ -28,22 +29,6 @@ fn key(store: &str, s: &Value, i: &Value) -> String {
         s["id"].as_str().unwrap_or_default(),
         i["id"].as_str().unwrap_or_default()
     )
-}
-fn visible(page: &Value, item: &Value) -> bool {
-    let Some(key) = item["visible_if"]["key"].as_str() else {
-        return true;
-    };
-    page["sections"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|s| s["items"].as_array().into_iter().flatten())
-        .find(|candidate| candidate["id"] == key)
-        .is_some_and(|candidate| field_value(candidate) == item["visible_if"]["equals"])
-}
-
-fn field_value(item: &Value) -> Value {
-    crate::state::settings_pages::editor::value(item)
 }
 
 fn items(section: &Value) -> impl Iterator<Item = &Value> {
@@ -404,17 +389,21 @@ fn store_sections_show_typed_fields_and_respect_visibility() {
             {"id":"toggle","kind":"toggle_list","label":"Mods","value":["a"],"entries":[{"id":"a","label":"A"}]},
             {"id":"facts","kind":"rows","rows":[{"label":"Version","value":"1"}]},
             {"id":"trophies","kind":"cards","cards":[]},
-            {"id":"secret","kind":"secret","label":"Key","visible_if":{"key":"mode","equals":true}}
+            {"id":"secret","kind":"secret","label":"Key","visible_if":{"key":"mode","equals":true}},
+            {"id":"plain","kind":"text","label":"Plain","visible_if":{"key":"mode","equals":true,"not":true}},
+            {"id":"off","kind":"text","label":"Off only","visible_if":{"key":"mode","equals":false,"not":true}}
         ]
     }]}));
     let lines = blocks(&app, "Compatibility")
         .into_iter()
         .flat_map(|b| b.lines)
         .collect::<Vec<_>>();
-    for label in ["Mode", "Range", "Mods", "Version"] {
+    for label in ["Mode", "Range", "Mods", "Version", "Plain"] {
         assert!(lines.iter().any(|line| line.label == label), "{label}");
     }
-    assert!(!lines.iter().any(|line| line.label == "Key"));
+    for label in ["Key", "Off only"] {
+        assert!(!lines.iter().any(|line| line.label == label), "{label}");
+    }
     let (store, section, range) = find(&app, "settings:page:store:demo:fields:range").unwrap();
     assert_eq!(range["kind"], "range");
     let (store, section) = (store.to_owned(), section.clone());

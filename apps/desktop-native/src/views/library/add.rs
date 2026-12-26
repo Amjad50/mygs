@@ -2,8 +2,9 @@
 //! be advanced by an earlier file picker or search.
 use super::*;
 use crate::i18n::tr;
-use crate::state::add_game::{Form, KINDS, Mode, failure, list, string};
+use crate::state::add_game::{Form, KINDS, Mode, failure, list};
 use crate::state::dialogs::{Choice, answers, choice};
+use crate::state::text as string;
 use crate::views::window::{ask, draw_discard};
 use iced::widget::{Space, column, text_editor};
 use ui::dialog::{CLOSE, Hold, Kind, Window};

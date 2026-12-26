@@ -43,11 +43,13 @@ fn applications() -> PathBuf {
         .join("applications")
 }
 
-fn write_entry(path: &Path, entry: &str) -> Result<()> {
+/// Writes a desktop entry or a unit in one step, readable by all.
+pub(crate) fn write_entry(path: &Path, entry: &str) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(path.parent().context("no folder")?)?;
     std::io::Write::write_all(&mut file, entry.as_bytes())?;
     file.as_file()
         .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
+    file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
 }

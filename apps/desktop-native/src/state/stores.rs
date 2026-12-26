@@ -6,7 +6,8 @@
 //! with the web app's payload; the screen runs the requests and hands the replies back.
 use crate::i18n::{self, tr, tr_with};
 use crate::state::devices::ago_ms;
-use crate::state::launch::Failure;
+use crate::state::launch::{Failure, sentence};
+use crate::state::text;
 use mygs_bridge::sign_in_helper::Failure as HelperFailure;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -41,7 +42,6 @@ impl Entry {
     fn from(value: &Value) -> Option<Self> {
         let identity = &value["identity"];
         let id = identity["id"].as_str().filter(|id| !id.is_empty())?;
-        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         Some(Self {
             id: id.to_owned(),
             name: identity["name"].as_str().unwrap_or(id).to_owned(),
@@ -90,13 +90,7 @@ pub enum Then {
     Action(String, String),
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub op: &'static str,
-    pub payload: Value,
-    pub then: Then,
-}
+pub type Request = super::Request<Then>;
 
 fn request(op: &'static str, payload: Value, then: Then) -> Request {
     Request { op, payload, then }
@@ -166,18 +160,19 @@ impl SignIn {
     }
 }
 
-fn terminal_web(state: &Value) -> bool {
-    !matches!(state.as_str(), Some("waiting" | "exchanging"))
+fn cancel_web(web: &Value) -> Request {
+    let id = json!({"id": web["id"]});
+    request("store.web-sign-in.cancel", id, Then::Ignore)
 }
 
-fn message(error: &Value) -> String {
-    Failure::from_error(error).message
+fn terminal_web(state: &Value) -> bool {
+    !matches!(state.as_str(), Some("waiting" | "exchanging"))
 }
 
 /// Why the store did not take a sign-in answer.
 fn refusal(error: &Value) -> String {
     if error["code"] != "rate-limited" {
-        return message(error);
+        return sentence(error);
     }
     match error["retry_after"].as_f64().filter(|s| *s > 0.) {
         Some(seconds) => {
@@ -532,11 +527,7 @@ impl Stores {
         };
         let mut requests = Vec::new();
         if let Some(web) = signin.web.take().filter(|w| !terminal_web(&w["state"])) {
-            requests.push(request(
-                "store.web-sign-in.cancel",
-                json!({"id": web["id"]}),
-                Then::Ignore,
-            ));
+            requests.push(cancel_web(&web));
         }
         signin.open_window = true;
         requests.extend(self.choose("web_page"));
@@ -578,11 +569,7 @@ impl Stores {
         };
         let mut requests = Vec::new();
         if let Some(web) = signin.web.filter(|w| !terminal_web(&w["state"])) {
-            requests.push(request(
-                "store.web-sign-in.cancel",
-                json!({"id": web["id"]}),
-                Then::Ignore,
-            ));
+            requests.push(cancel_web(&web));
         }
         requests.push(Self::cancel_on_store(&signin.store));
         requests
@@ -727,7 +714,7 @@ impl Stores {
             }
             (Then::List, Err(error)) => {
                 self.loading = false;
-                self.notice = message(&error);
+                self.notice = sentence(&error);
             }
             (Then::Account(id), Ok(account)) => {
                 self.unread.remove(&Read::Account(id.clone()));
@@ -739,10 +726,10 @@ impl Stores {
                     .insert(id, games.as_array().map_or(0, Vec::len));
             }
             (Then::Account(id), Err(error)) => {
-                self.unread.insert(Read::Account(id), message(&error));
+                self.unread.insert(Read::Account(id), sentence(&error));
             }
             (Then::Library(id), Err(error)) => {
-                self.unread.insert(Read::Library(id), message(&error));
+                self.unread.insert(Read::Library(id), sentence(&error));
             }
             (Then::Page(id), Ok(reply)) => {
                 if let Some(page) = page_of(&reply) {
@@ -795,11 +782,7 @@ impl Stores {
             (Then::WebStarted(revision), result) => {
                 if !self.current(revision) || self.sign_in.is_none() {
                     if let Ok(web) = result {
-                        out.requests.push(request(
-                            "store.web-sign-in.cancel",
-                            json!({"id": web["id"]}),
-                            Then::Ignore,
-                        ));
+                        out.requests.push(cancel_web(&web));
                     }
                     return out;
                 }
@@ -815,7 +798,7 @@ impl Stores {
                         signin.open_window = true;
                         out.requests.extend(self.choose("web_page"));
                     }
-                    Err(error) => signin.error = message(&error),
+                    Err(error) => signin.error = sentence(&error),
                 }
             }
             (Then::WebStatus(revision), result) => {
@@ -848,7 +831,7 @@ impl Stores {
                     }
                     Err(error) => {
                         signin.web = None;
-                        signin.error = message(&error);
+                        signin.error = sentence(&error);
                     }
                 }
             }
@@ -864,7 +847,7 @@ impl Stores {
                     Err(error) => {
                         if let Some(signin) = self.sign_in.as_mut() {
                             signin.web = None;
-                            signin.error = message(&error);
+                            signin.error = sentence(&error);
                         }
                     }
                 }
@@ -875,7 +858,7 @@ impl Stores {
                     Ok(_) if self.sync_failed.contains(&id) => self.set_error(&id, String::new()),
                     Ok(_) => {}
                     Err(cause) => {
-                        self.set_error(&id, message(&cause));
+                        self.set_error(&id, sentence(&cause));
                         self.sync_failed.insert(id.clone());
                     }
                 }
@@ -892,7 +875,7 @@ impl Stores {
                             tr_with("{name} account disconnected", &[("name", &self.name(&id))]);
                     }
                     Err(error) => {
-                        self.set_error(&id, message(&error));
+                        self.set_error(&id, sentence(&error));
                     }
                 }
             }
@@ -910,7 +893,7 @@ impl Stores {
                         .map(|m| m.chars().take(200).collect());
                 }
                 Err(error) if item == ALTERNATIVE => {
-                    self.set_error(&id, message(&error));
+                    self.set_error(&id, sentence(&error));
                 }
                 Err(_) => {}
             },
