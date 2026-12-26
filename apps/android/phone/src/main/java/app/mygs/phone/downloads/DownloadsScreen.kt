@@ -60,7 +60,7 @@ import app.mygs.phone.LocalUpright
 import app.mygs.phone.Phone
 import app.mygs.phone.PhoneApp
 import app.mygs.phone.Route
-import app.mygs.phone.devices.MygsDialog
+import app.mygs.phone.MygsDialog
 import app.mygs.phone.phoneFocus
 import app.mygs.ui.MygsColors
 import app.mygs.ui.ArtShape

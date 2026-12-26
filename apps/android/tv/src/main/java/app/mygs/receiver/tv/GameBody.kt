@@ -121,7 +121,8 @@ class GameBodyState internal constructor(
   if(!install.start())return
   app.model.install(game,launcher,install::asked){ok->
    // Success shows on the cover and the button; only a failure is told here.
-   if(!ok){note=installNote(false,hostName,code=app.model.installRefusal);install.failed();app.ui.cue(Cue.ERROR)}
+   // It can come minutes later, with another game in the Shelf's slot: no sound without its line.
+   if(!ok){note=installNote(false,hostName,code=app.model.installRefusal);install.failed();if(app.nav.shelfKey==title.key)app.ui.cue(Cue.ERROR)}
   }
  }
 

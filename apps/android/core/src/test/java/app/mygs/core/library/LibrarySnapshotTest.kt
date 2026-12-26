@@ -29,8 +29,6 @@ class LibrarySnapshotTest {
   LibrarySnapshot(file).apply{put("one",body("A"),"e1");put("two",body("B"),null)}
   val both=mapOf("one" to KeptLibrary(body("A"),"e1"),"two" to KeptLibrary(body("B"),null))
   assertEquals(both,LibrarySnapshot(file).read())
-  // Read ahead on another thread, then taken once.
-  LibrarySnapshot(file).run{preload();assertEquals(both,read());assertEquals(both,read())}
   // A host no longer paired leaves, and nothing half written stays.
   LibrarySnapshot(file).keep(setOf("two"))
   assertEquals(setOf("two"),LibrarySnapshot(file).read().keys)

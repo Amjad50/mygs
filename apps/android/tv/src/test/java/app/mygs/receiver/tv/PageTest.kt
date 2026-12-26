@@ -125,9 +125,9 @@ class PageTest {
     @Test
     fun lockedHiddenCardDoesNotExposeAnImageKey() {
         val card = JSONObject("""{"id":"secret","image":"1234567890abcdef","hidden":true,"unlocked":false}""")
-        assertNull(card.pageCardImage())
-        assertEquals("1234567890abcdef", card.put("unlocked", true).pageCardImage())
-        assertEquals("1234567890abcdef", card.put("unlocked", false).put("hidden", false).pageCardImage())
+        assertNull(card.visiblePageCardImage())
+        assertEquals("1234567890abcdef", card.put("unlocked", true).visiblePageCardImage())
+        assertEquals("1234567890abcdef", card.put("unlocked", false).put("hidden", false).visiblePageCardImage())
     }
 
     @Test
@@ -178,7 +178,7 @@ class PageTest {
         assertEquals("cards", trophies.kind)
         assertEquals(
             listOf("0068d2a62945f51a", "65aa51377df6a8f7", null),
-            trophies.raw.pageObjects("cards").map { it.pageCardImage() },
+            trophies.raw.pageObjects("cards").map { it.visiblePageCardImage() },
         )
         val buttons = page.sectionsFor("menu").single().items
         assertEquals(listOf("cheats.fetch", "launch.cheats"), buttons.map { it.id })

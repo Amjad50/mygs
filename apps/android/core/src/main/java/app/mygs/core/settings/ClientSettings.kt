@@ -115,7 +115,6 @@ class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=
  var streamAudio by mutableStateOf(prefs.getBoolean("stream_audio",RegistryDefaults.STREAM_AUDIO));private set
  /** Audio packet length in ms, "5" or "10". */
  var audioFrame by mutableStateOf(prefs.getString("audio_frame",null)?.takeIf{v->AUDIO_FRAMES.any{it.value==v}}?:RegistryDefaults.AUDIO_FRAME);private set
- /** Library layout, the TV's: "shelf" (default) or "grid". The phone has none: Grid upright, Shelf sideways. */
  /** MyGS Launcher's Home choices. */
  val launcher=LauncherSettings(prefs)
  // The phone's own choices; the TV never reads or writes them. A stored value this build does not know reads as the default.
@@ -202,7 +201,6 @@ class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=
  fun changeChroma(v:String){if(CHROMAS.none{it.value==v})return;chroma=v;prefs.edit().putString("chroma",v).apply()}
  fun changeStreamAudio(v:Boolean){streamAudio=v;prefs.edit().putBoolean("stream_audio",v).apply()}
  fun changeAudioFrame(v:String){if(AUDIO_FRAMES.none{it.value==v})return;audioFrame=v;prefs.edit().putString("audio_frame",v).apply()}
- /** An id this device does not offer is ignored. */
 
  fun changeOnScreen(v:OnScreen){onScreen=v;prefs.edit().putString("on_screen",v.name.lowercase()).apply()}
  fun changeHaptics(v:HapticMode){haptics=v;prefs.edit().putString("haptics",v.name.lowercase()).apply()}

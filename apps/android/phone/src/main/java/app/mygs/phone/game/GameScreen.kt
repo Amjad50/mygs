@@ -2,7 +2,6 @@ package app.mygs.phone.game
 
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import app.mygs.ui.tap
 import app.mygs.phone.wholeWindow
@@ -10,7 +9,6 @@ import app.mygs.phone.rememberSoft
 import app.mygs.phone.drawCover
 import app.mygs.phone.BackButton
 import app.mygs.phone.LocalUpright
-import app.mygs.ui.ArtShape
 import app.mygs.ui.tr
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -20,7 +18,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,17 +26,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import app.mygs.core.art.ArtKind
 import app.mygs.core.panel.PageTarget
-import app.mygs.core.panel.aboutSections
-import app.mygs.ui.rememberArt
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,11 +39,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import app.mygs.ui.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -67,12 +54,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
@@ -80,7 +64,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import app.mygs.core.library.*
 import app.mygs.core.stream.Phase
 import app.mygs.core.stream.endedNote
@@ -92,10 +75,6 @@ import app.mygs.phone.PhoneApp
 import app.mygs.phone.PhoneNav
 import app.mygs.phone.library.GameTitle
 import app.mygs.phone.EntryFocus
-import app.mygs.phone.DialogButton
-import app.mygs.phone.DialogFocus
-import app.mygs.phone.dialogKeys
-import app.mygs.phone.phoneFocus
 import app.mygs.ui.MygsColors
 import app.mygs.ui.ChoiceKind
 import app.mygs.ui.Cue
@@ -104,43 +83,12 @@ import app.mygs.ui.GamePageSection
 import app.mygs.ui.LocalPageAssets
 import app.mygs.ui.PageHeroButton
 import app.mygs.ui.R
-import app.mygs.ui.heartPath
 import app.mygs.ui.lockedForPage
 import app.mygs.ui.rememberPageAssets
-import app.mygs.phone.PhoneLook
-import app.mygs.core.library.LauncherNeeded
-import app.mygs.core.library.LAUNCHER_ADD
-import app.mygs.core.library.LAUNCHER_OWN_COPY
 import app.mygs.ui.TellOpened
 import app.mygs.phone.rememberPageCover
 import app.mygs.ui.Spinner
 import app.mygs.phone.questions.GameQuestion
-import app.mygs.core.virtual.VirtualController
-
-/** The host's missing-launcher question: [answer] gets add or own_copy, null for Not now. */
-@Composable
-internal fun LauncherDialog(app:PhoneApp,game:Game,q:LauncherNeeded,answer:(String?)->Unit){
- ChoiceSheet(app,game,q.question,"",listOf(
-  SheetChoice("↓","Install add-on","",ChoiceKind.PRIMARY){answer(LAUNCHER_ADD)},
- )+listOfNotNull(
-  if(q.ownCopy)SheetChoice("▶","Use the game's own copy","",ChoiceKind.PLAIN){answer(LAUNCHER_OWN_COPY)} else null,
-  SheetChoice("←","Not now","",ChoiceKind.PLAIN){answer(null)},
- )){answer(null)}
-}
-
-@Composable
-internal fun TakeOverDialog(app:PhoneApp,prompt:Phase.Asking,answer:(Boolean)->Unit,watch:()->Unit={}){
- val waiting=prompt.waiting
- val title=if(waiting)"${prompt.runningGame} is still running" else "${prompt.runningGame} is playing on ${prompt.device}"
- val from=if(waiting)"Close it to start ${prompt.game.name}" else "Moves from ${prompt.device} to this phone"
- ChoiceSheet(app,prompt.game,title,from,listOf(
-  if(waiting)SheetChoice("✕",prompt.confirmLabel,"${prompt.runningGame} closes. Unsaved progress may be lost.",ChoiceKind.DANGER){answer(true)}
-  else SheetChoice("⇄",prompt.confirmLabel,"Keeps playing where you are. ${prompt.device}'s stream stops.",ChoiceKind.PRIMARY){answer(true)},
- )+listOfNotNull(
-  if(prompt.canWatch)SheetChoice("◉",prompt.watchLabel,if(prompt.joinable)"${prompt.device} keeps playing. You join beside it." else "${prompt.device} keeps playing. No controls here.",ChoiceKind.PLAIN){watch()} else null,
-  SheetChoice("←","Not now","Nothing changes.",ChoiceKind.PLAIN){answer(false)},
- ),safe=waiting&&!Confirm.TAKE_OVER.onAction){answer(false)}
-}
 
 /**
  * The game page on a phone: the game's
@@ -183,7 +131,8 @@ fun GameScreen(app:PhoneApp,key:String){
    (app.player.phase as? Phase.Ended)?.let{model.refreshHost(it.game.hostId)}
   }
  }
- DisposableEffect(key){onDispose{panel.close();app.player.acknowledge()}}
+ val here=remember(key){booleanArrayOf(true)}
+ DisposableEffect(key){onDispose{here[0]=false;panel.close();app.player.acknowledge()}}
  // Read from the store, not kept: each visit and each choice reads it again, so a deleted or renamed controller does not stay.
  var picked by remember(key){mutableStateOf(0)}
  val controller=remember(key,picked,title.copies){defaultController(app,title,game.source)}
@@ -199,7 +148,8 @@ fun GameScreen(app:PhoneApp,key:String){
   if(!install.start())return
   model.install(copy,launcher,install::asked){ok->
    note=installNote(ok,model.host(copy.hostId)?.name,code=model.installRefusal)
-   if(!ok){install.failed();app.cue(Cue.ERROR)}
+   // It can come minutes later, after the page: no sound without its line.
+   if(!ok){install.failed();if(here[0])app.cue(Cue.ERROR)}
   }
  }
  fun launch(action: String) {
@@ -371,101 +321,6 @@ fun GameScreen(app:PhoneApp,key:String){
 
 /** How far the page moves, in window heights, until its picture is soft. */
 private const val SOFT_BY=0.3f
-/** What lies on the soft picture upright: it shows through. */
-private val GLASS=Color.White.copy(alpha=0.09f)
-
-/** More, upright: round, beside the heart. */
-@Composable
-private fun RoundMore(modifier:Modifier,onClick:()->Unit)=
- Box(modifier.size(Phone.RowHeight).semantics{contentDescription=tr("More")}.phoneFocus(onClick,radius=Phone.RowHeight/2,grow=0.08f).clip(CircleShape).background(MygsColors.Raised),Alignment.Center){
-  Image(painterResource(R.drawable.ic_ellipsis),null,Modifier.size(20.dp),colorFilter=ColorFilter.tint(MygsColors.Foreground))
- }
-
-/** A row upright that opens a page: what it is and how it stands now. */
-@Composable
-private fun PageLink(icon:Int,label:String,value:String,modifier:Modifier,onClick:()->Unit)=
- Row(modifier.fillMaxWidth().phoneFocus(onClick,grow=0.02f).clip(RoundedCornerShape(Phone.ControlRadius)).background(GLASS).height(48.dp).padding(horizontal=14.dp),
-  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-  Image(painterResource(icon),null,Modifier.size(18.dp),colorFilter=ColorFilter.tint(MygsColors.Foreground))
-  BasicText(label,Modifier.weight(1f),style=Phone.Row,maxLines=1)
-  BasicText(value,Modifier.widthIn(max=180.dp),style=Phone.Caption.copy(color=MygsColors.Foreground,fontWeight=FontWeight.SemiBold),maxLines=1,overflow=TextOverflow.Ellipsis)
-  Image(painterResource(R.drawable.ic_chevron_right),null,Modifier.size(14.dp),colorFilter=ColorFilter.tint(MygsColors.Muted))
- }
-
-@Composable
-private fun PageButton(label:String,modifier:Modifier,primary:Boolean=false,danger:Boolean=false,busy:Boolean=false,cue:Cue=Cue.CONFIRM,onClick:()->Unit){
- Box(modifier.phoneFocus(onClick,cue=cue,look=if(primary||danger)PhoneLook.GLOW else PhoneLook.FLAT).clip(RoundedCornerShape(Phone.ControlRadius)).background(if(danger)MygsColors.DangerFill else if(primary)MygsColors.Accent else MygsColors.Raised)
-  .height(Phone.RowHeight).widthIn(min=if(primary)128.dp else 88.dp).padding(horizontal=14.dp),Alignment.Center){
-  val ink=if(primary)MygsColors.OnAccent else MygsColors.Foreground
-  Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-   if(busy)Spinner(16.dp,ink)
-   BasicText(label,style=Phone.Row.copy(color=ink),maxLines=1,overflow=TextOverflow.Ellipsis)
-  }
- }
-}
-
-/** The favorite heart: an outline, filled and red when the title is a favorite (every copy, on its host). */
-@Composable
-private fun Heart(on:Boolean,onClick:()->Unit){
- Box(Modifier.size(Phone.RowHeight).semantics{contentDescription=tr(if(on)"Remove favorite" else "Add favorite")}
-  .phoneFocus(onClick,radius=Phone.RowHeight/2,grow=0.08f).clip(CircleShape).background(MygsColors.Raised),Alignment.Center){
-  Canvas(Modifier.size(20.dp)){
-   val heart=heartPath(size.width)
-   if(on)drawPath(heart,MygsColors.Favorite) else drawPath(heart,MygsColors.Foreground,style=Stroke(2f*size.width/24f,join=StrokeJoin.Round))
-  }
- }
-}
-
-/** The game's default virtual controller, the last of the buttons; a tap or A opens the list. */
-@Composable
-private fun ControllerButton(vc:VirtualController,modifier:Modifier,onClick:()->Unit){
- Row(modifier.phoneFocus(onClick).clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Raised).height(Phone.RowHeight)
-  .widthIn(max=240.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-  Image(painterResource(R.drawable.ic_gamepad_2),"Controller",Modifier.size(18.dp),colorFilter=ColorFilter.tint(MygsColors.Muted))
-  BasicText(vc.name,Modifier.weight(1f,fill=false),style=Phone.Row,maxLines=1,overflow=TextOverflow.Ellipsis)
-  Image(painterResource(R.drawable.ic_chevron_right),null,Modifier.size(14.dp),colorFilter=ColorFilter.tint(MygsColors.Muted))
- }
-}
-
-/**
- * About, below the first screen (the TV's and the desktop's facts): the cover beside the description and the facts
- * in their sections. One card, focusable, so a controller scrolls down to it.
- */
-@Composable
-private fun About(app:PhoneApp,title:Title,game:Game,host:String){
- val px=with(LocalDensity.current){120.dp.roundToPx()}
- val cover=rememberArt(app.art,game,ArtKind.COVER,px,app.post)
- val upright=LocalUpright.current
- val sections=aboutSections(game.source,game.facts,host,game.installed)
- Column(Modifier.fillMaxWidth().phoneFocus(null,radius=Phone.CardRadius,grow=0.01f).clip(RoundedCornerShape(Phone.CardRadius))
-  .background(if(upright)GLASS else MygsColors.Surface.copy(alpha=0.8f)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  BasicText("About",style=Phone.ScreenTitle)
-  Row(horizontalArrangement=Arrangement.spacedBy(20.dp)){
-   // Upright the words need the width, and the picture is the page.
-   if(!upright)Box(Modifier.size(120.dp,180.dp).clip(ArtShape).background(MygsColors.Raised)){
-    if(cover!=null)Image(cover,title.name,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low)
-   }
-   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)){
-    if(game.facts.description.isNotEmpty())BasicText(game.facts.description,style=Phone.Row.copy(lineHeight=Phone.Row.fontSize*1.45f),maxLines=12,overflow=TextOverflow.Ellipsis)
-    // The sections side by side: Game, Installation; upright one under the other.
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp),maxItemsInEachRow=if(upright)1 else 2){
-     sections.forEach{(name,lines)->
-      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-       BasicText(name,style=Phone.Caption.copy(color=MygsColors.Foreground,fontWeight=FontWeight.SemiBold))
-       lines.forEach{(label,value)->
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         BasicText(label,Modifier.width(96.dp),style=Phone.Caption,maxLines=1)
-         BasicText(value,style=Phone.Caption.copy(color=MygsColors.Foreground),maxLines=2,overflow=TextOverflow.Ellipsis)
-        }
-       }
-      }
-     }
-    }
-   }
-  }
- }
-}
-
 /** Every copy left the library: one line and the way back. */
 @Composable
 private fun Gone(app:PhoneApp){

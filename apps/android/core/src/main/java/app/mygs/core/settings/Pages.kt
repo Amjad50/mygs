@@ -67,7 +67,6 @@ fun screenSize(s:DecodeSupport?)=s?.takeIf{it.maxWidth>0&&it.maxHeight>0}?.let{i
 val NEXT_LAUNCH="Takes effect" to "Next launch"
 /** Decided each time this receiver starts or resumes a stream. */
 val NEXT_STREAM="Takes effect" to "Next play or resume"
-/** Settings' Controllers: false merges every pad into one player, true seats each in its own slot. */
 
 /** One action: copies this device's decoder report to the clipboard, for a bug report from hardware nobody else has. */
 fun deviceReportRows(copy:()->Unit)=RowGroup("device","This device",GroupIcon.Section("display"),listOf(
@@ -83,8 +82,6 @@ fun playingRows(s:ClientSettings)=RowGroup("playing","While playing",GroupIcon.S
 
 /** Controllers and Capture mouse: the TV's Controller category, the phone's Input. */
 fun captureMouseRow(s:ClientSettings)=RowSpec.Toggle("app:capture_mouse",SettingInfo("Capture mouse","Lock an attached mouse to the game for raw, unlimited motion. Off keeps the pointer free.",listOf("Default" to "On",NEXT_STREAM)),s.captureMouse,s::changeCaptureMouse)
-
-/** The TV's Controller category. */
 
 /** [rates] are the frame rates offered, [rate] the one in effect and [upTo] the most this receiver shows: the TV's by default. */
 fun pictureRows(s:ClientSettings,sup:DecodeSupport?,device:String,

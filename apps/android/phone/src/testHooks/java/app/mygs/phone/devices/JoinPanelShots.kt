@@ -1,5 +1,7 @@
 package app.mygs.phone.devices
 
+import app.mygs.phone.dialogInside
+import app.mygs.phone.DIALOG_BUTTON
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas

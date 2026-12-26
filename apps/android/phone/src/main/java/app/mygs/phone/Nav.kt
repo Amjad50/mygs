@@ -22,8 +22,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import app.mygs.ui.Cue
@@ -116,6 +114,15 @@ fun Modifier.sheetScroll(scroll:ScrollState):Modifier {
   if(e.type==KeyEventType.KeyDown&&!focusManager.moveFocus(dir))scope.launch{scroll.animateScrollTo(if(dir==FocusDirection.Up)0 else scroll.maxValue)}
   true
  }.verticalScroll(scroll)
+}
+
+/** The keys of a screen outside the launcher's edges: a direction cues its focus move, and B is [back], consumed whole so Android does not also send it as the system Back key. */
+fun Modifier.screenKeys(app:PhoneApp,back:()->Unit)=onPreviewKeyEvent{
+ when(it.key){
+  Key.DirectionUp,Key.DirectionDown,Key.DirectionLeft,Key.DirectionRight->{if(it.type==KeyEventType.KeyDown)app.lastMoveAt=SystemClock.uptimeMillis();false}
+  Key.ButtonB->{if(it.type==KeyEventType.KeyUp)back();true}
+  else->false
+ }
 }
 
 /**

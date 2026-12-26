@@ -64,6 +64,8 @@ fun Control.with(x: Float = this.x, y: Float = this.y, size: Float = this.size, 
  is Control.Vibration -> copy(x = x, y = y, size = size, opacity = opacity, tick = tick)
 }
 
+/** It takes no touch and draws nothing in a game. */
+fun Control.isSensor() = this is Control.Gyro || this is Control.Accelerometer || this is Control.Vibration
 private fun Control.isKeyboardOrMouse() = this is Control.Key || this is Control.StickKeys || this is Control.MouseArea || this is Control.Click || this is Control.Scroll
 
 enum class GyroMode { OFF, MOTION, STICK, MOUSE }

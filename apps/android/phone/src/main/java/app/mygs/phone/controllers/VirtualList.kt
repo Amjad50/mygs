@@ -1,16 +1,15 @@
 package app.mygs.phone.controllers
 
-import app.mygs.core.virtual.Control
+import app.mygs.core.virtual.isSensor
 import app.mygs.core.virtual.GyroMode
 import app.mygs.core.virtual.Kind
 import app.mygs.core.virtual.VirtualController
-import kotlin.math.roundToInt
 
 /** A virtual controller tile's tag. */
 fun kindTag(k:Kind)=when(k){Kind.XBOX->"Xbox";Kind.PS5->"PS5";Kind.KEYBOARD_MOUSE->"Keyboard"}
 
 /** Holds only the phone's sensors: a motion controller. */
-fun motionOnly(vc:VirtualController)=vc.controls.isNotEmpty()&&vc.controls.all{it is Control.Gyro||it is Control.Accelerometer||it is Control.Vibration}
+fun motionOnly(vc:VirtualController)=vc.controls.isNotEmpty()&&vc.controls.all{it.isSensor()}
 
 /**
  * A virtual controller tile's line: "Default" for a ready-made one, else the game it is the

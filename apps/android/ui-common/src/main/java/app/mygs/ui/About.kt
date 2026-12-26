@@ -46,7 +46,8 @@ fun LibraryModel.onlineHosts()=views.filter{it.status==HostStatus.ONLINE}.map{it
  * it kept it before and applies the sounds and update checks at once.
  */
 fun describedSettings(form:String,context:Context,model:LibraryModel,s:ClientSettings,support:()->DecodeSupport?,rates:List<Int>,sounds:Sounds,updates:()->ClientUpdates?,post:(()->Unit)->Unit):DescribedSettings{
- val bundle=runCatching{context.assets.open("settings/$form.json").bufferedReader().use{it.readText()}}.getOrNull()
+ // Only for a page no host has served yet.
+ val bundle by lazy{runCatching{context.assets.open("settings/$form.json").bufferedReader().use{it.readText()}}.getOrNull()}
  return DescribedSettings(form,model::pageFeature,model::onlineHosts,DescribedCache(context.getSharedPreferences("settings_pages",Context.MODE_PRIVATE)),s,
   {deviceFacts(support(),rates,s.lastCodec)},{id->bundledPage(bundle,id)},model::submit,post){key,_->
   when(key){

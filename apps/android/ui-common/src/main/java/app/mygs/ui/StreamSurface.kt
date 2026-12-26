@@ -18,8 +18,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.mygs.core.library.Game
-import app.mygs.core.library.Title
 import app.mygs.core.settings.ClientSettings
 import app.mygs.core.stream.Phase
 import app.mygs.core.stream.Quality
@@ -27,11 +25,6 @@ import app.mygs.core.stream.StreamPlayer
 import app.mygs.core.stream.notice
 import app.mygs.receiver.AudioEffects
 import app.mygs.receiver.PointerCapture
-
-/** The game being started, asked about or played, with its title; null before and after. */
-val Phase.titleAndGame:Pair<Title,Game>? get()=when(this){
- is Phase.Starting->title to game;is Phase.Asking->title to game;is Phase.LauncherNeeded->title to game;is Phase.Playing->title to game;else->null
-}
 
 /**
  * What the stream's surface ([view]) asks of the device while it shows. [settings] are the playing values, which the overlay edits,

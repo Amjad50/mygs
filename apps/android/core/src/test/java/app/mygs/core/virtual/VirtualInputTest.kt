@@ -162,6 +162,16 @@ class VirtualInputTest {
   now += 150_000_000L; vi.refresh(); assertEquals(0f, out.pad!!.rightStick[0], e)
  }
 
+ @Test fun an_input_tick_sends_nothing_while_nothing_can_have_changed() {
+  var now = 1_000_000_000L
+  val (vi, out) = input(Control.Button("a", 0.1f, 0.3f, send = Send.SOUTH), gyro = GyroSetting(GyroMode.STICK, 0.5f), now = { now })
+  repeat(5) { now += 20_000_000L; vi.refresh() }; assertEquals(0, out.pads)
+  vi.down(1, 80f, 108f); vi.motion(floatArrayOf(0f, 1f, 0f), FloatArray(3), now)
+  val sent = out.pads; repeat(4) { now += 20_000_000L; vi.refresh() }; assertEquals("a fresh sample stands", sent, out.pads)
+  repeat(5) { now += 20_000_000L; vi.refresh() }; assertEquals("a stale one goes once", sent + 1, out.pads)
+  assertEquals(0f, out.pad!!.rightStick[0], e); assertEquals("the finger stays", 1 shl PadBit.SOUTH, out.pad!!.buttons)
+ }
+
  @Test fun second_finger_on_a_held_stick_is_ignored() {
   val (vi, out) = input(Control.Stick("l", 0.2f, 0.7f, side = Side.LEFT))
   vi.down(1, 100f, 200f); vi.move(1, 118f, 200f)

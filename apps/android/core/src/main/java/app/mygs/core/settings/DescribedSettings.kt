@@ -40,11 +40,10 @@ class DescribedSettings(
     /** The host the open page came from, by name; null before any page was served. */
     var host by mutableStateOf<String?>(null)
         private set
-    /** The last reply by [key]. */
-    private val served = mutableStateMapOf<String, String>()
-    private val offline = HashMap<String, String>()
-    /** The reply parsed last by [key], with its page. */
-    private val parsed = HashMap<String, Pair<String, Page?>>()
+    /** The page of the last reply by [key]. */
+    private val served = mutableStateMapOf<String, Page>()
+    /** The cached or bundled one by [key], for a page no host has served since the app started; null when there is none. */
+    private val offline = HashMap<String, Page?>()
     /** Bumped when a value changes here, so the rows show it. */
     private var revision by mutableStateOf(0)
 
@@ -72,18 +71,9 @@ class DescribedSettings(
     /** [pending]'s value is still this device's: nothing outside the served rows changed it since. */
     private fun stands(pending: Pending) = value(pending.write.id) == pending.kept
 
-    /** The reply drawn for [page] in the app's language: served, else cached, else bundled. */
-    private fun drawn(page: String): String? = key(page).let { key ->
-        served[key] ?: offline[key] ?: (cache.load(key)?.takeIf { pageOf(it) != null } ?: bundled(page)?.let { JSONObject().put("page", JSONObject(it)).toString() })?.also { offline[key] = it }
-    }
-
-    /** [drawn]'s page, parsed once per reply text: [groups] runs on every redraw. */
-    internal fun drawnPage(page: String): Page? {
-        val reply = drawn(page) ?: return null
-        val key = key(page)
-        val last = parsed[key]?.takeIf { it.first == reply }
-            ?: (reply to runCatching { parsePage(JSONObject(reply).getJSONObject("page")) }.getOrNull()).also { parsed[key] = it }
-        return last.second
+    /** The page drawn for [page] in the app's language: served, else cached, else bundled. Each is parsed once: [groups] runs on every redraw. */
+    internal fun drawnPage(page: String): Page? = key(page).let { key ->
+        served[key] ?: offline.getOrPut(key) { cache.load(key)?.let(::pageOf) ?: bundled(page)?.let { runCatching { parsePage(JSONObject(it)) }.getOrNull() } }
     }
 
     /** Reads [page] from the first online host that serves it; with none, the cached or bundled page stays drawn. */
@@ -136,25 +126,21 @@ class DescribedSettings(
         submit {
             val without = mutableListOf<String>()
             val answer = hosts.firstNotNullOfOrNull { id ->
-                runCatching { call(id, if (write == null) "GET" else "PUT", path(page), body, null) }.getOrNull()?.takeIf(::answersPages)?.let { id to it }
+                runCatching { call(id, if (write == null) "GET" else "PUT", path(page), body, null) }.getOrNull()?.let { answer(id, it, write != null) }
                     .also { if (it == null) without += id }
             }
+            answer?.let { if (it.page != null) cache.save(key(page, locale), it.text) }
             post {
                 lane.busy = false
                 lane.without += without
-                answer?.let { (id, reply) ->
-                    if (reply.status == 200) serve(key(page, locale), reply.text)
-                    if (write != null) written(lane, id, write, describedReply(reply.status, reply.text))
+                answer?.run {
+                    this.page?.let { served[key(page, locale)] = it }
+                    host?.let { this@DescribedSettings.host = it }
+                    if (write != null && said != null) written(lane, from, write, said)
                 }
                 next(page)
             }
         }
-    }
-
-    private fun serve(key: String, reply: String) {
-        served[key] = reply
-        cache.save(key, reply)
-        JSONObject(reply).pageString("host")?.let { host = it }
     }
 
     private fun written(lane: Lane, from: String, sent: Pending, reply: DescribedReply) {
@@ -199,14 +185,21 @@ class DescribedSettings(
  */
 private val VALUE_CODES = setOf("owner-only", "page-stale", "item-unknown", "value-invalid")
 
-private fun answersPages(reply: PanelReply): Boolean {
-    val json = runCatching { JSONObject(reply.text) }.getOrNull() ?: return false
-    return if (reply.status == 200) pageOf(reply.text) != null else json.pageString("error") in VALUE_CODES
+/** What host [from] answered, read off the UI thread: the [page] and the host's name it served, and what it [said] of a write. */
+private class Answer(val from: String, val text: String, val page: Page?, val host: String?, val said: DescribedReply?)
+
+/** [reply] of host [from]; null when it is no host for the page. */
+private fun answer(from: String, reply: PanelReply, write: Boolean): Answer? {
+    val json = runCatching { JSONObject(reply.text) }.getOrNull() ?: return null
+    val page = if (reply.status == 200) pageOf(json) ?: return null else null
+    if (page == null && json.pageString("error") !in VALUE_CODES) return null
+    return Answer(from, reply.text, page, page?.let { json.pageString("host") }, if (write) describedReply(reply.status, reply.text) else null)
 }
 
+private fun pageOf(reply: String): Page? = runCatching { JSONObject(reply) }.getOrNull()?.let(::pageOf)
 /** The page of a served [reply]; null when it is broken (a missing or null section or item) or has no row to draw. */
-private fun pageOf(reply: String): Page? = runCatching {
-    val page = JSONObject(reply).getJSONObject("page")
+private fun pageOf(reply: JSONObject): Page? = runCatching {
+    val page = reply.getJSONObject("page")
     val sections = page.getJSONArray("sections")
     for (i in 0 until sections.length()) sections.getJSONObject(i).getJSONArray("items").let { for (j in 0 until it.length()) it.getJSONObject(j) }
     parsePage(page).takeIf { p -> p.sections.any { it.items.isNotEmpty() } }

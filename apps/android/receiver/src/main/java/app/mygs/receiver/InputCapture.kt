@@ -229,7 +229,7 @@ class InputCapture {
   */
  @Synchronized fun snapshot(lane:ControllerLane?=null):JSONObject {
   val seated=slots
-  val c=when(val s=source){
+  fun own()=when(val s=source){
    is Source.Virtual->s.pad.json()
    is Source.Physical->{
     val id=s.id?:if(seated==null)aim?.first?:pads.keys.singleOrNull() else null
@@ -242,7 +242,7 @@ class InputCapture {
   val click=mouseOptions(mouseButtons or virtualButtons or latchedMouse or carriedMouse or (if(touchMode==TouchMode.TRACKPAD&&relativeMouseSupported)trackpad.buttons(android.os.SystemClock.elapsedRealtime()) else 0),swapMouseButtons)
   carriedMouse=latchedMouse;latchedMouse=0
   val wheel=if(reverseScroll)-1 else 1
-  val v=JSONObject().put("controller",if(lane==null&&seated==null)c else padJson(null))
+  val v=JSONObject().put("controller",if(lane==null&&seated==null)own() else padJson(null))
    .put("keyboard_keys",JSONArray(if(a.keyboard)shownKeys else emptyList()))
    .put("mouse_delta",JSONArray(if(a.mouse)listOf(dx.coerceIn(-32767,32767),dy.coerceIn(-32767,32767)) else zero))
    .put("mouse_scroll",JSONArray(if(a.scroll)listOf(wheel*sx.coerceIn(-32767,32767),wheel*sy.coerceIn(-32767,32767)) else zero))
@@ -257,7 +257,7 @@ class InputCapture {
   if(inputV2Supported&&a.scroll){scrollTotal[0]+=wheel*hiX;scrollTotal[1]+=wheel*hiY;v.put("scroll_total",JSONArray(scrollTotal.toList()))}
   if(inputV2Supported&&a.mouse&&touchMode==TouchMode.TRACKPAD&&directTouch)pointer?.let{v.put("pointer",JSONArray(listOf(it[0],it[1])))}
   if(a.keyboard&&textSupported)textJson(android.os.SystemClock.uptimeMillis())?.let{v.put("text",it)}
-  if(lane!=null)v.put("controllers",lane.controllers(c))
+  if(lane!=null)v.put("controllers",if(lane.live)lane.controllers(own()) else JSONArray())
   seated?.let{p->
    val all=v.optJSONArray("controllers")?:JSONArray()
    val more=p.states{id->withBattery(padJson(id),id)}

@@ -64,7 +64,8 @@ class ClientUpdates(
  private val manager=activity.packageManager
  private val installer=manager.packageInstaller
  private val packageName=activity.packageName
- private val installed=runCatching{installedVersion()}.getOrNull()
+ /** Read when a host first answers: it hashes the app's signature. */
+ private val installed by lazy{runCatching{installedVersion()}.getOrNull()}
  private val installedName=runCatching{manager.getPackageInfo(packageName,0).versionName}.getOrNull()
  private val offers=mutableStateMapOf<String,HostOffer>()
  private val prefs=activity.getSharedPreferences("updates",Context.MODE_PRIVATE)

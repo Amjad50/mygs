@@ -49,7 +49,7 @@ class GuideHoldTest {
   assertTrue(player.contains("guide.due()==GuideHold.Action.TO_GAME"))
   assertTrue(player.contains("guideTap(e.deviceId,e.source)"))
   // The row only with a controller attached, through the restart prompt as Keyboard goes, and never from an unplugged controller.
-  assertTrue(java.io.File("src/main/java/app/mygs/receiver/tv/PlayOverlay.kt").readText().contains("guide=if(player.hasPad)player::guideButton else null,"))
+  assertTrue(java.io.File("src/main/java/app/mygs/receiver/tv/PlayOverlay.kt").readText().contains("guide=if(hasPad)player::guideButton else null,"))
   assertTrue(player.contains("fun guideButton()=closeThen{"))
   assertTrue(player.contains("val hasPad get()=lastPad!=null||input.driverPads.isNotEmpty()||joystick()!=null"))
   assertTrue(player.contains("if(lastPad?.deviceId==id)lastPad=null"))

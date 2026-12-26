@@ -93,7 +93,7 @@ class JoinPlayer(
   return true
  }
  /** Another controller mid-game, by hand; it plays as the same player. */
- fun swap(pick:Active,fallback:VirtualController){session?.swap(pick,fallback);sync()}
+ fun swap(pick:Active,fallback:VirtualController){session?.join(pick,fallback);sync()}
  fun leave(message:String?=null){session?.leave();finish(message)}
 
  private var started=true;private var focused=true;private var open=true

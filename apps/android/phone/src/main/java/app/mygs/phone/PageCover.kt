@@ -52,9 +52,10 @@ private fun small(image:ImageBitmap):Triple<IntArray,Int,Int>? =runCatching{
  Triple(IntArray(BLUR_W*h).also{b.getPixels(it,0,BLUR_W,0,0,BLUR_W,h)},BLUR_W,h)
 }.getOrNull()
 
-/** [image] blurred: what a game's page starts with until its background is here. */
-fun blurred(image:ImageBitmap):ImageBitmap? =small(image)?.let{(px,w,h)->
+/** [image] blurred, its pixels then changed by [over]: what a game's page starts with until its background is here, and what lies behind an upright one. */
+fun blurred(image:ImageBitmap,over:(IntArray)->Unit={}):ImageBitmap? =small(image)?.let{(px,w,h)->
  repeat(3){boxBlur(px,w,h,BLUR_R)}
+ over(px)
  Bitmap.createBitmap(px,w,h,Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 

@@ -91,6 +91,10 @@ sealed interface Phase {
   /** The typed code of the refusal that ended it, when the host sent one. */
   val code:String?=null):Phase
 }
+/** The game being started, asked about or played, with its title; null before and after. */
+val Phase.titleAndGame:Pair<Title,Game>? get()=when(this){
+ is Phase.Starting->title to game;is Phase.Asking->title to game;is Phase.LauncherNeeded->title to game;is Phase.Playing->title to game;else->null
+}
 /** A launch action that answers one refusal (a Cloud or route answer): Restart game must not send it again. */
 fun restartAction(action:String?)=action?.takeUnless{it.startsWith("cloud-")||it=="steam-client"||it.startsWith("standalone")}
 /** Why the stream of the title [key] ended, for its game page; null for another title or a quiet end. */

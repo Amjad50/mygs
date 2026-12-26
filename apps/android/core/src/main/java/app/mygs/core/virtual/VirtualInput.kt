@@ -105,8 +105,12 @@ class VirtualInput(private val vc: VirtualController, private val screen: SizeDp
   return false
  }
 
- /** Rebuilds the pad as it stands now: a motion sample that went stale stops counting without a new touch or sample. */
- fun refresh() = apply()
+ /** The input tick: a held auto-fire button flips, and a motion sample that went stale stops counting without a new touch or sample. With neither, nothing changes and nothing is sent. */
+ fun refresh() {
+  val stale = gyro != null && nowNs() - motionNs > GYRO_STALE_NS
+  if (stale) { gyro = null; accel = null }
+  if (stale || touches.values.any { it.c is Control.Button && it.c.autoFire }) apply()
+ }
 
  /** Lifts every finger: keys up, mouse buttons released, the pad neutral. */
  fun releaseAll() { touches.clear(); gyro = null; accel = null; motionNs = 0L; gyroRx = 0f; gyroRy = 0f; apply() }

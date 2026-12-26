@@ -64,19 +64,24 @@ internal fun SliderTrackRow(
     value: String,
     fraction: Float,
     marks: List<Float>,
-    modifier: Modifier = Modifier,
-    valueWidth: Modifier = Modifier.widthIn(min = 84.dp, max = 220.dp),
     onStep: (Boolean) -> Boolean,
 ) {
     val c = LocalControls.current
     val z = c.sizes
-    SettingRow(label, modifier.adjust { c.cue(if (onStep(it > 0)) Cue.NAVIGATE else Cue.ERROR) }) {
+    SettingRow(label, Modifier.adjust { c.cue(if (onStep(it > 0)) Cue.NAVIGATE else Cue.ERROR) }) {
         SliderTrack(fraction, marks, Modifier.width(132.dp))
         CText(
             value, z.row.copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End),
-            Modifier.padding(start = 12.dp).then(valueWidth),
+            Modifier.padding(start = 12.dp).widthIn(min = 84.dp, max = 220.dp),
         )
     }
+}
+
+/** B and Escape run [back] when let go, and reach nothing else; not while [on] is false. */
+internal fun Modifier.backKeys(on: Boolean = true, back: () -> Unit) = onPreviewKeyEvent {
+    val mine = on && (it.key == Key.ButtonB || it.key == Key.Escape)
+    if (mine && it.type == KeyEventType.KeyUp) back()
+    mine
 }
 
 internal data class SettingDraftField(
@@ -132,11 +137,7 @@ internal fun SettingDraftRow(
 
     Column(
         Modifier.onFocusChanged { if (open && !it.hasFocus && menu?.open == null) close(false) }
-            .onPreviewKeyEvent {
-                val back = it.key == Key.Escape || it.key == Key.ButtonB
-                if (open && back && it.type == KeyEventType.KeyUp) close(true)
-                open && back
-            }.focusGroup(),
+            .backKeys(open) { close(true) }.focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val step = if (!open && onStep != null) Modifier.adjust {
@@ -246,11 +247,7 @@ internal fun MultiChoiceRow(
         LaunchedEffect(Unit) { first.requestFocus() }
         Column(
             Modifier.widthIn(max = 480.dp).fillMaxWidth().clip(RoundedCornerShape(z.cardRadius))
-                .background(MygsColors.Surface).padding(16.dp).onPreviewKeyEvent {
-                    val back = it.key == Key.ButtonB || it.key == Key.Escape
-                    if (back && it.type == KeyEventType.KeyUp) close()
-                    back
-                },
+                .background(MygsColors.Surface).padding(16.dp).backKeys(back = ::close),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SettingSection(label)

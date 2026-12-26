@@ -16,7 +16,6 @@ import app.mygs.core.virtual.setGameDefault
 import app.mygs.phone.PhoneApp
 import app.mygs.phone.Route
 import app.mygs.receiver.HapticMode
-import app.mygs.receiver.HapticSettings
 import app.mygs.ui.Cue
 import kotlin.math.roundToInt
 
@@ -42,15 +41,15 @@ val GYRO_SENSITIVITY=SliderRange(25,300,25)
  * its strength are Settings' own, saved and played at once. The controller and its gyro belong to the playing
  * virtual controller: a pick also becomes this game's default, and a ready-made one is copied before it changes.
  */
-fun controlsRows(app:PhoneApp,openList:(String)->Unit):List<RowSpec> {
+fun controlsRows(app:PhoneApp,openControllers:()->Unit):List<RowSpec> {
  val s=app.settings;val player=app.player;val session=player.session
  val onScreen=RowSpec.Pick("controls:on_screen",SettingInfo("On-screen controller",""),ON_SCREEN,session.onScreen){session.onScreen(it)}
  val vc=session.virtual?:return listOf(onScreen)
- val live={player.haptics(HapticSettings(mode=s.haptics),ClientSettings.hapticGain(s.strength))}
+ val live={player.haptics(s)}
  val gyro=vc.gyro
  return listOfNotNull(
   onScreen,
-  RowSpec.Link(CONTROLLER_ROW,SettingInfo("Controller",""),vc.name,open={openList(CONTROLLER_ROW)}),
+  RowSpec.Link(CONTROLLER_ROW,SettingInfo("Controller",""),vc.name,open=openControllers),
   RowSpec.Link("controls:edit",SettingInfo("Edit layout",""),"",open={editLayout(app)}),
   if(session.hasGuide)RowSpec.Link(GUIDE_ROW,SettingInfo("Guide button",""),"",open=player::guideButton) else null,
   RowSpec.Pick("controls:haptics",SettingInfo("Vibration",""),ClientSettings.HAPTICS,s.haptics){s.changeHaptics(it);live()},

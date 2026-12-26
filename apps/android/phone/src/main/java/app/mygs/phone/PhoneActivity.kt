@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.Vibrator
+import java.util.concurrent.FutureTask
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import app.mygs.core.group.GroupController
@@ -31,6 +32,7 @@ import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import app.mygs.core.stream.DeviceStream
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
@@ -71,7 +73,7 @@ import app.mygs.ui.Sounds
 import app.mygs.core.start.StartLog
 import app.mygs.core.library.LibrarySnapshot
 import app.mygs.ui.MenuKeys
-import app.mygs.phone.library.libraryPage
+import app.mygs.phone.library.LibraryTiles
 import app.mygs.core.art.ArtKind
 import app.mygs.core.settings.HostGameValues
 import app.mygs.core.updates.ClientUpdates
@@ -112,8 +114,11 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
 
  override fun onCreate(savedInstanceState:Bundle?){
   StartLog.once("create")
-  // The first frame shows the kept libraries: their files are read while the window is set up.
-  val kept=LibrarySnapshot(java.io.File(filesDir,"library.json")).also{Thread(it::preload,"library-kept").start()}
+  // The first frame shows the kept libraries: they are read, joined and sorted beside this while the window is set up.
+  val post:(()->Unit)->Unit={block->runOnUiThread(block)}
+  val scope=lifecycleScope
+  val loading=FutureTask{load(post,scope)}
+  Thread(loading,"mygs-start").start()
   super.onCreate(savedInstanceState)
   MenuKeys.bit={app.player.input.menuBit(it)}
   volumeControlStream=AudioManager.STREAM_MUSIC
@@ -126,19 +131,13 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(Build.VERSION.SDK_INT>=29)window.isNavigationBarContrastEnforced=false
   @Suppress("DEPRECATION") run{window.navigationBarColor=android.graphics.Color.TRANSPARENT;window.statusBarColor=android.graphics.Color.TRANSPARENT}
   WindowInsetsControllerCompat(window,window.decorView).apply{hide(WindowInsetsCompat.Type.systemBars());systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE}
-  val settings=ClientSettings(this)
+  val start=loading.get();val settings=start.settings;val group=start.group;val model=start.model;val tiles=start.tiles
   val sounds=Sounds(this).apply{enabled=settings.sounds;volume=settings.volume/100f}
-  val post:(()->Unit)->Unit={block->runOnUiThread(block)}
-  val name=cleanDeviceName(getSharedPreferences("group",MODE_PRIVATE).getString("name",null)
-   ?:Settings.Global.getString(contentResolver,Settings.Global.DEVICE_NAME)?:Build.MODEL?:"Phone")
-  val group=GroupController(NativeGroup,filesDir.absolutePath,name,deviceKind(resources.configuration.smallestScreenWidthDp),ContextCompat.getMainExecutor(this),
-   saveName={getSharedPreferences("group",MODE_PRIVATE).edit().putString("name",it).apply()})
-  val model=LibraryModel({group.current()?.hosts().orEmpty()},multicast::during,post,kept,mergeScope=lifecycleScope,clientSettings=settings)
   StartLog.once("model","titles=${model.titles.size}")
   val art=ArtCache(this,model,ArtCache.phoneBytes(this))
   // The first page's kept covers, at the width the Library last drew them, are decoded while the rest of the start runs.
   val tilePx=prefs.getInt(TILE_PX,0)
-  val first=if(tilePx>0)libraryPage(model) else emptyList()
+  val first=if(tilePx>0)tiles.page("") else emptyList()
   art.preload(first,ArtKind.COVER,tilePx,post)
   window.decorView.viewTreeObserver.addOnPreDrawListener(object:android.view.ViewTreeObserver.OnPreDrawListener{
    override fun onPreDraw():Boolean {
@@ -159,7 +158,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   app=PhoneApp(model,group,settings,VirtualControllers(this),art,player,sounds,LocalPadMonitor(),post,exit={finish()},startPlay=::play,joiner=joiner,startJoin=::join,
    games=games,hostValues=hostValues,
    seenAsks=prefs.getString(SEEN_ASKS,null)?.lines().orEmpty(),keepAsks={prefs.edit().putString(SEEN_ASKS,it.joinToString("\n")).apply()},
-   say={Toast.makeText(this,tr(it),Toast.LENGTH_SHORT).show()})
+   say={Toast.makeText(this,tr(it),Toast.LENGTH_SHORT).show()},tiles=tiles)
   app.askMicrophone={askMicrophone()}
   // A finished job's one notice ("<game> uninstalled"); none during play, where banners are not shown.
   model.notify={_,_,text->if(!player.active&&!joiner.active)Toast.makeText(this,tr(text),Toast.LENGTH_SHORT).show()}
@@ -187,6 +186,19 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(savedInstanceState==null)openLink(intent)
   Shortcuts.sign(this)
   askNotificationsOnce()
+ }
+
+ /** What the first frame is drawn from. */
+ private class Start(val settings:ClientSettings,val group:GroupController,val model:LibraryModel,val tiles:LibraryTiles)
+ /** Touches no window, so it runs beside the activity's own set-up. */
+ private fun load(post:(()->Unit)->Unit,scope:CoroutineScope):Start {
+  val settings=ClientSettings(this)
+  val names=getSharedPreferences("group",MODE_PRIVATE)
+  val name=cleanDeviceName(names.getString("name",null)?:Settings.Global.getString(contentResolver,Settings.Global.DEVICE_NAME)?:Build.MODEL?:"Phone")
+  val group=GroupController(NativeGroup,filesDir.absolutePath,name,deviceKind(resources.configuration.smallestScreenWidthDp),ContextCompat.getMainExecutor(this),
+   saveName={names.edit().putString("name",it).apply()})
+  val model=LibraryModel({group.current()?.hosts().orEmpty()},multicast::during,post,LibrarySnapshot(java.io.File(filesDir,"library.json")),mergeScope=scope,clientSettings=settings)
+  return Start(settings,group,model,LibraryTiles(model).also{it.shown("")})
  }
 
  /** The running-game notification (Return, Close) needs it: asked once, when the app first opens, never over a starting stream. */
@@ -240,7 +252,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
    val display=forced?:PlayingDisplayProbe.playingDisplay(this@PhoneActivity,g,phone=true)?:return@launch app.cue(Cue.ERROR)
    if(app.updates?.beforePlay()==false)return@launch app.cue(Cue.ERROR)
    app.playSettings=g
-   app.player.haptics(HapticSettings(mode=s.haptics),ClientSettings.hapticGain(s.strength))
+   app.player.haptics(s)
    padSettings(app.player.input,g)
    app.player.microphoneAllowed={app.playSettings.microphone&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED}
    val choice=ControllerChoice(s.onScreen,defaultController(app,title,game.source))
@@ -327,7 +339,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   app.art.preload(listOf(game),ArtKind.COVER,PAGE_COVER_PX,app.post)
   if(game.hasLogo)app.art.preload(listOf(game),ArtKind.TITLE,ArtKind.TITLE_WIDTH,app.post)
   val first=if(app.libraryUpright==true)app.libraryGrid.firstVisibleItemIndex else app.libraryRow.firstVisibleItemIndex
-  if(app.tilePx>0)app.art.preload(libraryPage(app.model,first),ArtKind.COVER,app.tilePx,app.post)
+  if(app.tilePx>0)app.art.preload(app.tiles.page(app.query,first),ArtKind.COVER,app.tilePx,app.post)
  }
  private fun leaveGameMode(){
   if(!gameModeActive)return

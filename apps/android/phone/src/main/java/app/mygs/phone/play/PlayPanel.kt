@@ -67,7 +67,7 @@ import app.mygs.core.panel.RestartWords
 import app.mygs.ui.icon
 import app.mygs.ui.linkOf
 import app.mygs.core.panel.pendingRestart
-import app.mygs.core.panel.playRows
+import app.mygs.core.panel.playTabs
 import app.mygs.core.panel.restartLater
 import app.mygs.core.panel.pageRows
 import app.mygs.core.panel.readPlayPage
@@ -108,6 +108,7 @@ import app.mygs.ui.SettingMenu
 import app.mygs.ui.SettingMenuHost
 import app.mygs.ui.SettingRow
 import app.mygs.ui.SettingSection
+import app.mygs.ui.PlayRowControl
 import app.mygs.ui.SpecControl
 import app.mygs.ui.clipboardText
 import app.mygs.ui.levelColor
@@ -320,8 +321,9 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PlayTab>,ed
   }?.let{hostPage=it.copy(standard=it.standard.filterKeys{k->k.startsWith("display.")})}
  }
  val c=PlayContext(player,s,sup,app.playSettings,phone=true,hz=hz,page=hostPage,keyboard={player.openKeyboard()},paste={clipboardText(activity)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(playing),layout=app.hostValues.layoutChoice(playing))
- val all=playRows(tab,c)
- val pending=pendingRestart(c)
+ val tabs=playTabs(c)
+ val all=tabs.getValue(tab)
+ val pending=pendingRestart(c,tabs.values.flatten())
  var prompt by rememberRestartLines(c)
 
  Box(Modifier.fillMaxSize().tap(Cue.BACK){player.closeMenu()}.onPreviewKeyEvent{e->
@@ -355,7 +357,7 @@ private fun PlayPanel(app:PhoneApp,phone:PerfItem?,page:MutableState<PlayTab>,ed
        SpecControl(r,if(r.key==CONTROLLER_ROW)Modifier.focusRequester(controllerRow) else Modifier)
       }}
       pageRows(all,advanced).forEach{row->key(row.key){
-       SpecControl(row.spec)
+       PlayRowControl(row,player)
        row.status(c,pending)?.let{BasicText(it,style=Phone.Hint,modifier=Modifier.padding(start=12.dp),maxLines=2)}
       }}
       if(!advanced){

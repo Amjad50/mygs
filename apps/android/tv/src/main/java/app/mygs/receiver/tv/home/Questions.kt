@@ -1,5 +1,6 @@
 package app.mygs.receiver.tv
 
+import app.mygs.ui.group.joinAsk
 import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -42,9 +43,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.mygs.core.asks.AskToast
 import app.mygs.core.asks.HostAsk
-import app.mygs.core.asks.JoinAsk
-import app.mygs.core.group.GroupStatus
-import app.mygs.core.group.Screen
 import app.mygs.core.library.GameJob
 import app.mygs.core.library.LAUNCHER_ADD
 import app.mygs.core.library.LAUNCHER_OWN_COPY
@@ -62,11 +60,8 @@ import app.mygs.ui.SettingMenuHost
 import app.mygs.ui.askButtons
 import app.mygs.ui.askFrom
 import app.mygs.ui.askTitle
-import app.mygs.ui.group.approverTitle
-import app.mygs.ui.group.invitedTitle
 import app.mygs.ui.joinButtons
 import kotlinx.coroutines.delay
-import app.mygs.core.library.Game
 
 // A host's questions on the TV: the toast, the window and the join request's numbers. What shows and when
 // is [app.mygs.core.asks.AskCenter]'s; the list is [NoticeLayer]'s.
@@ -95,16 +90,8 @@ internal fun holdOpensList(toast:Boolean,overlay:Boolean)=toast&&!overlay
 /** Select opens it on the top pages, and wherever a toast is up. */
 internal fun selectOpensList(home:Boolean,toast:Boolean,overlay:Boolean)=!overlay&&(home||toast)
 
-/** The request the group's screen shows, as the toast and the list name it. */
-internal fun joinAsk(screen:Screen,status:GroupStatus?):JoinAsk? =when(screen){
- is Screen.Approving->JoinAsk(screen.request,approverTitle(screen.name,status?.group?.name),status?.group?.let{"${it.name} group"}.orEmpty())
- is Screen.Invited->JoinAsk(screen.request,invitedTitle(screen),screen.from)
- else->null
-}
 /** The copy of a game that [a] is about, for Play again. */
 internal fun copyOf(titles:List<Title>,a:HostAsk)=titles.firstNotNullOfOrNull{t->t.copies.firstOrNull{it.hostId==a.hostId&&it.id==a.ask.game}?.let{t to it}}
-/** Whether Play of [game] asks its host first: never a Resume, nor a Play that answers the host's own launch question. */
-internal fun asksFirst(game:Game,launchAction:String?)=game.asks&&launchAction==null&&!game.isPlaying
 /** A Play that waited for its question, or that an answer asks for: dropped when another game began to stream meanwhile. */
 internal fun unlessPlaying(playing:()->Boolean,play:()->Unit){if(!playing())play()}
 /** The Devices page draws a join request itself: no toast, and no numbers over it. */

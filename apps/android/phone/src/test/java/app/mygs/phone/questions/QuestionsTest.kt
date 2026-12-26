@@ -1,5 +1,7 @@
 package app.mygs.phone.questions
 
+import app.mygs.core.asks.asksFirst
+import app.mygs.ui.group.joinAsk
 import android.view.KeyEvent
 import app.mygs.core.asks.JoinAsk
 import app.mygs.core.group.GroupStatus
@@ -11,7 +13,6 @@ import app.mygs.phone.entersThenActs
 import org.junit.Assert.*
 import org.junit.Test
 import app.mygs.core.library.Game
-import app.mygs.phone.asksFirst
 
 class QuestionsTest {
  private fun status(group:String?)=GroupStatus(Me("me","Pixel","phone"),group?.let{GroupView("g",it,emptyList())},emptyList(),null,1,false)

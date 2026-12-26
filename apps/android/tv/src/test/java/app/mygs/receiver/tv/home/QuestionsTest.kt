@@ -1,5 +1,7 @@
 package app.mygs.receiver.tv
 
+import app.mygs.core.asks.asksFirst
+import app.mygs.ui.group.joinAsk
 import app.mygs.core.asks.AskCenter
 import app.mygs.core.asks.AskToast
 import app.mygs.core.asks.JoinAsk

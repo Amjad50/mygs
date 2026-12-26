@@ -1,5 +1,7 @@
 package app.mygs.ui.group
 
+import app.mygs.core.group.GroupStatus
+import app.mygs.core.asks.JoinAsk
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -63,6 +65,12 @@ fun approverTitle(name:String,group:String?)=if(group==null)"$name wants to pair
 
 /** The invited device's title and line. */
 fun invitedTitle(s:Screen.Invited)="Join the ${s.group} group?"
+/** The request the group's screen shows, as the toast and the list name it. */
+fun joinAsk(screen:Screen,status:GroupStatus?):JoinAsk? =when(screen){
+ is Screen.Approving->JoinAsk(screen.request,approverTitle(screen.name,status?.group?.name),status?.group?.let{"${it.name} group"}.orEmpty())
+ is Screen.Invited->JoinAsk(screen.request,invitedTitle(screen),screen.from)
+ else->null
+}
 fun invitedLine(s:Screen.Invited)="From ${s.from}"
 
 const val REJECT="Reject"

@@ -1,5 +1,6 @@
 package app.mygs.receiver.tv
 
+import app.mygs.ui.PlayRowControl
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -27,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,7 +110,9 @@ fun PlayOverlay(app:TvApp){
  }
  val ctx=LocalContext.current
  // The shared rows (core/panel/PlaySettings.kt) and what decides them.
- val c=PlayContext(player,app.ui.settings,app.support,app.playSettings,page=page,guide=if(player.hasPad)player::guideButton else null,keyboard={player.openKeyboard()},paste={clipboardText(ctx)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(game),layout=app.hostValues.layoutChoice(game))
+ // A controller can come while the overlay is open; nothing else tells of it. Its row goes only at the next opening: it may have the focus.
+ val hasPad by produceState(player.hasPad,open){value=player.hasPad;while(open){if(player.hasPad)value=true;delay(1000)}}
+ val c=PlayContext(player,app.ui.settings,app.support,app.playSettings,page=page,guide=if(hasPad)player::guideButton else null,keyboard={player.openKeyboard()},paste={clipboardText(ctx)?.let(player::pasteAsTyping)},microphone={if(it)app.askMicrophone()},pad=app.hostValues.padChoice(game),layout=app.hostValues.layoutChoice(game))
  var prompt by rememberRestartLines(c)
  var last by remember{mutableStateOf(PlayTab.PICTURE)}
  AnimatedVisibility(open,enter=fadeIn(Motion.micro()),exit=fadeOut(Motion.micro())){
@@ -186,7 +191,7 @@ private fun Sheet(app:TvApp,c:PlayContext,start:PlayTab,onTab:(PlayTab)->Unit){
       val pending=pendingRestart(c,tabs.values.flatten())
       if(place.advanced)Section("Advanced")
       place.rows(all).forEach{row->key(row.key){
-       SpecControl(row.spec)
+       PlayRowControl(row,player)
        row.status(c,pending)?.let{Txt(it,Tv.Hint,Modifier.padding(start=12.dp),maxLines=2)}
       }}
       if(!place.advanced){

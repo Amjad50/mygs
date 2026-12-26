@@ -43,8 +43,8 @@ import app.mygs.phone.RightSheet
 import app.mygs.phone.Route
 import app.mygs.phone.SheetRow
 import app.mygs.phone.SheetTitle
-import app.mygs.phone.devices.MygsDialog
-import app.mygs.phone.devices.Field
+import app.mygs.phone.MygsDialog
+import app.mygs.phone.Field
 import app.mygs.ui.MygsColors
 import app.mygs.ui.Cue
 import app.mygs.ui.KeyboardMouseArt
@@ -63,13 +63,16 @@ import kotlin.math.roundToInt
 /** A battery at or under this share is shown in the warning colour, as on the PC. */
 private const val LOW=0.2f
 
+/** One of the phone's own controllers as it is now; an equal one draws nothing again. */
+private data class OwnPad(val id:Int,val name:String,val family:String,val level:Float?,val charging:Boolean)
 /** The phone's own controllers, read off the input devices. */
-private fun localCards(nav:PhoneNav):List<ShelfCard> = localPads().map{p->
+private fun ownPads():List<OwnPad> = localPads().map{p->
  val battery=if(Build.VERSION.SDK_INT>=31)InputDevice.getDevice(p.deviceId)?.batteryState?.takeIf{it.isPresent} else null
- val level=battery?.capacity?.takeIf{!it.isNaN()}
- val family=localPadFamily(p.deviceId)
- ShelfCard("p${p.deviceId}",p.name,"This device",level?.let{"${(it*100).roundToInt()}%"},level!=null&&level<=LOW,battery?.status==android.hardware.BatteryState.STATUS_CHARGING,
-  open={nav.go(Route.PadTest(p.deviceId,p.name))}){PadArt(family,it,labels=false)}
+ OwnPad(p.deviceId,p.name,localPadFamily(p.deviceId),battery?.capacity?.takeIf{!it.isNaN()},battery?.status==android.hardware.BatteryState.STATUS_CHARGING)
+}
+private fun ownCards(nav:PhoneNav,pads:List<OwnPad>):List<ShelfCard> = pads.map{p->
+ ShelfCard("p${p.id}",p.name,"This device",p.level?.let{"${(it*100).roundToInt()}%"},p.level!=null&&p.level<=LOW,p.charging,
+  open={nav.go(Route.PadTest(p.id,p.name))}){PadArt(p.family,it,labels=false)}
 }
 
 /** The controllers of the other devices: read only here. */
@@ -81,9 +84,10 @@ private fun hostCards(app:PhoneApp,pads:Map<String,List<HostPad>>):List<ShelfCar
 /** What the Devices page shows and does about controllers: every one attached to a device of the group, then the on-screen ones, ready-made first, and New. */
 class ControllersPart(private val app:PhoneApp){
  private val nav=app.nav
- private var local by mutableStateOf(localCards(nav))
+ private var local by mutableStateOf(ownPads())
  private var remote by mutableStateOf(mapOf<String,List<HostPad>>())
- private var version by mutableStateOf(0)
+ /** The on-screen ones, read again after each change made here ([changed]). */
+ private var virtuals by mutableStateOf(app.virtuals.all())
  private val ready=defaults().map{it.id}.toSet()
  private var renaming by mutableStateOf<VirtualController?>(null)
  private var deleting by mutableStateOf<VirtualController?>(null)
@@ -91,7 +95,7 @@ class ControllersPart(private val app:PhoneApp){
 
  /** Reads the attached controllers again, here and on every online host. */
  fun refresh(){
-  local=localCards(nav)
+  local=ownPads()
   val online=app.model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id}
   remote=remote.filterKeys{it in online}
   online.forEach{id->app.model.submit{
@@ -99,14 +103,13 @@ class ControllersPart(private val app:PhoneApp){
    app.post{remote=if(list.isEmpty())remote-id else remote+(id to list)}
   }}
  }
- private fun changed(){version++}
+ private fun changed(){virtuals=app.virtuals.all()}
 
  /** The rows by name: sideways one, upright the on-screen ones have their own. */
  @Composable
  fun shelves(upright:Boolean):List<Pair<String,List<ShelfCard>>>{
-  val virtuals=remember(version){app.virtuals.all()}
-  val games=remember(version,app.model.titles){gamesByController(app.virtuals,app.model.titles)}
-  val attached=local+remember(remote){hostCards(app,remote)}
+  val games=remember(virtuals,app.model.titles){gamesByController(app.virtuals,app.model.titles)}
+  val attached=remember(local){ownCards(nav,local)}+remember(remote){hostCards(app,remote)}
   val screen=if(upright)"" else "On screen · "
   val own=virtuals.map{vc->
    ShelfCard("v${vc.id}",vc.name,"$screen${virtualLine(vc,vc.id in ready,games[vc.id].orEmpty())}",menu=true,open={nav.controllerSheet=vc.id}){m->
@@ -128,7 +131,6 @@ class ControllersPart(private val app:PhoneApp){
  /** The sheets and dialogs of the on-screen controllers, over the page. */
  @Composable
  fun Sheets(){
-  val virtuals=remember(version){app.virtuals.all()}
   virtuals.firstOrNull{it.id==nav.controllerSheet}?.let{vc->
    ActionsSheet(app,vc,vc.id in ready,edit={edit(vc)},
     duplicate={nav.controllerSheet=null;if(app.virtuals.duplicate(vc.id)!=null)changed()},
@@ -136,17 +138,17 @@ class ControllersPart(private val app:PhoneApp){
   }
   if(nav.newOpen)NewSheet(app){t->creating=t}
   renaming?.let{vc->
-   NameDialog(app,"Rename",vc.name,"Save",{renaming=null}){name->
+   NameDialog("Rename",vc.name,"Save",{renaming=null}){name->
     app.virtuals.save(vc.copy(name=name)).also{if(it){changed();nav.controllerSheet=null}}
    }
   }
   creating?.let{t->
-   NameDialog(app,"New ${t.label}",t.label,"Create",{creating=null}){name->
+   NameDialog("New ${t.label}",t.label,"Create",{creating=null}){name->
     val vc=newController(t,name)
     app.virtuals.save(vc).also{if(it){nav.newOpen=false;changed();nav.go(Route.Editor(vc.id))}}
    }
   }
-  deleting?.let{vc->DeleteDialog(app,vc,{deleting=null}){app.virtuals.delete(vc.id).also{if(it){nav.controllerSheet=null;changed()}}}}
+  deleting?.let{vc->DeleteDialog(vc,{deleting=null}){app.virtuals.delete(vc.id).also{if(it){nav.controllerSheet=null;changed()}}}}
  }
 }
 
@@ -184,7 +186,7 @@ private fun NewSheet(app:PhoneApp,pick:(Template)->Unit){
 
 /** A name for a virtual controller ([controllerName]); [save] returns false when it could not be saved. */
 @Composable
-private fun NameDialog(app:PhoneApp,title:String,initial:String,confirm:String,close:()->Unit,save:(String)->Boolean){
+private fun NameDialog(title:String,initial:String,confirm:String,close:()->Unit,save:(String)->Boolean){
  var text by remember{mutableStateOf(initial)}
  var failed by remember{mutableStateOf(false)}
  val name=controllerName(text)
@@ -202,7 +204,7 @@ private fun NameDialog(app:PhoneApp,title:String,initial:String,confirm:String,c
 
 /** Delete asks first; Cancel has the first focus so a stray press keeps the controller ([Confirm.DELETE_CONTROLLER]). [delete] returns false when nothing could be deleted. */
 @Composable
-private fun DeleteDialog(app:PhoneApp,vc:VirtualController,close:()->Unit,delete:()->Boolean){
+private fun DeleteDialog(vc:VirtualController,close:()->Unit,delete:()->Boolean){
  val cancel=remember{FocusRequester()};val action=remember{FocusRequester()}
  var failed by remember{mutableStateOf(false)}
  DialogFocus(if(Confirm.DELETE_CONTROLLER.onAction)action else cancel)
