@@ -70,7 +70,7 @@ impl<'a> ClientUpdateRoute<'a> {
         }
         let mut parts = path.strip_prefix(CLIENT_UPDATE_PREFIX)?.split('/');
         let package = parts.next()?;
-        if !matches!(package, "app.mygs.tv" | "app.mygs.phone") {
+        if !matches!(package, "app.mygamestation.tv" | "app.mygamestation.phone") {
             return None;
         }
         let operation = parts.next()?;
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn updates_are_served_for_both_app_ids() {
         let digest = "a".repeat(64);
-        for package in ["app.mygs.tv", "app.mygs.phone"] {
+        for package in ["app.mygamestation.tv", "app.mygamestation.phone"] {
             let path = format!("{CLIENT_UPDATE_PREFIX}{package}/info/{digest}/1");
             assert!(ClientUpdateRoute::parse("GET", &path).is_some(), "{path}");
         }

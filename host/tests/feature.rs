@@ -417,7 +417,7 @@ async fn paired_page_feature_round_trip_preserves_etag_identity_and_binary_icons
         let apk = b"fake Android package";
         let digest = mygs_library::sha256_hex(std::str::from_utf8(apk)?);
         let signer = "c".repeat(64);
-        let base = "/mygs/v1/client-updates/app.mygs.tv";
+        let base = "/mygs/v1/client-updates/app.mygamestation.tv";
         let info = format!("{base}/info/{signer}/59");
         let updates = mygs_library::layout::data(&f.inputs.data_home).join("client-updates");
         put(&updates, &format!("{digest}.apk"), apk);
@@ -425,7 +425,7 @@ async fn paired_page_feature_round_trip_preserves_etag_identity_and_binary_icons
             &updates,
             &format!("{digest}.json"),
             &serde_json::to_vec(&json!({
-                "package": "app.mygs.tv", "versionCode": 60, "versionName": "0.29.0",
+                "package": "app.mygamestation.tv", "versionCode": 60, "versionName": "0.29.0",
                 "signerSha256": signer, "sha256": digest, "size": apk.len()
             }))?,
         );
