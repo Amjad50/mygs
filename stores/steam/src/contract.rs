@@ -2144,6 +2144,9 @@ impl Store for SteamStore {
                 ))
             };
         };
+        if mygs_library::flatpak::steam_games_off() {
+            return Ok(()); // It will not start, so its core and saves are left alone.
+        }
         let owned = self.owned(game)?;
         // Not now: the host asks again later. `Ok` is kept for a game that was warmed or
         // that has nothing to warm on the route it would take.

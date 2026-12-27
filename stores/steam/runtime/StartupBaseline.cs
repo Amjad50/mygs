@@ -11,7 +11,8 @@ internal static class StartupBaseline
         string Home, string ContentPath, string? CompatDataPath, IReadOnlyDictionary<string, string> LocalRoots,
         IReadOnlyList<CloudLocalRule> LocalRules, string LocalVersion, string RemoteVersion, IReadOnlyList<Entry> Files);
 
-    public static void Verify(string manifestPath, string manifestSha256, CloudBinding expectedBinding, string expectedRemoteVersion)
+    public static void Verify(string manifestPath, string manifestSha256, CloudBinding expectedBinding, string expectedRemoteVersion,
+        NativeReferencePlan? reference = null)
     {
         // Names the failed check in the host log; a fixed word, never a path, id or file name.
         string check = "arguments";
@@ -52,6 +53,8 @@ internal static class StartupBaseline
                     || rule.Pattern.Any(char.IsControl)) Fail();
                 CloudPaths.CheckNoLinks(rule.Root);
             }
+            check = "rules_not_shown";
+            reference?.RequireShown(manifest.LocalRules);
             check = "files";
             if (manifest.Files.Any(file => file.Side is not ("local" or "remote"))) Fail();
             CloudFileSet Side(string side, string version) => new(version, manifest.Files.Where(file => file.Side == side)

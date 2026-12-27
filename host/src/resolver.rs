@@ -1398,8 +1398,8 @@ pub async fn prepare_steam_launch_with_budget(
     context: Option<&launch_resolver::RuntimeContext>,
 ) -> Result<Option<mygs_store_steam::standalone::cloud::CloudSession>> {
     use crate::steam_cloud::Next;
-    // Before saves or the prefix are touched: the view that protects them needs namespaces.
-    if mygs_library::flatpak::inside() {
+    // Before saves or the prefix are touched.
+    if mygs_library::flatpak::steam_games_off() {
         return Err(launch_resolver::refusal(
             mygs_store_contract::codes::PACKAGE_UNSUPPORTED,
         ));
@@ -1588,6 +1588,25 @@ async fn prepare_steam_once(
             || backend == mygs_store_steam::policy::Backend::Hybrid,
         "Update the MyGS receiver before standalone Steam play"
     );
+    let mapping = mygs_store_steam::core_reference::ReferenceMapping::for_launch(
+        content.clone(),
+        prefix.clone(),
+        launch.game.env.contains_key("MYGS_ENVIRONMENT_ID"),
+        &launch.game.executable,
+        &launch.game.args,
+    );
+    let flatpak = mygs_library::flatpak::inside();
+    let flatpak_protects =
+        |offline| mygs_store_steam::standalone::flatpak_protects(&app, &mapping, offline);
+    let unsupported = || launch_resolver::refusal(mygs_store_contract::codes::PACKAGE_UNSUPPORTED);
+    // Before saves or the prefix are touched.
+    if flatpak {
+        let protected = backend == mygs_store_steam::policy::Backend::Standalone
+            && matches!(budget, PreparationBudget::Managed);
+        if !protected || !flatpak_protects(false)? {
+            return Err(unsupported());
+        }
+    }
     // The try was cut mid-request: its core may still write until it is ended.
     let mut cut = false;
     let prepare = async {
@@ -1689,13 +1708,7 @@ async fn prepare_steam_once(
         let reference = if action != mygs_store_steam::standalone::cloud::CloudAction::Local
             && !matches!(budget, PreparationBudget::Legacy)
         {
-            let mut mapping = mygs_store_steam::core_reference::ReferenceMapping::for_launch(
-                content.clone(),
-                prefix.clone(),
-                launch.game.env.contains_key("MYGS_ENVIRONMENT_ID"),
-                &launch.game.executable,
-                &launch.game.args,
-            );
+            let mut mapping = mapping.clone();
             if let Some(setup) = launch.session.applied.get(STEAM_INSTALL_SCRIPTS) {
                 let setup: mygs_store_steam::install_script::Setup =
                     serde_json::from_value(setup.clone())
@@ -1720,6 +1733,13 @@ async fn prepare_steam_once(
             reference.as_ref(),
         )
         .await?;
+        // Before anything is noted about saves. A core in MyGS's own sandbox cannot be reached from
+        // the game's, and the first sign-in may have brought the game's Cloud rules.
+        let core = mygs_library::flatpak::STEAM_CORE;
+        let offline = client.runtime.as_ref().is_some_and(|r| r.is_offline());
+        if flatpak && (!client.environment.contains_key(core) || !flatpak_protects(offline)?) {
+            return Err(unsupported());
+        }
         client
             .installation
             .as_ref()

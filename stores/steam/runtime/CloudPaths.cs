@@ -255,6 +255,9 @@ internal static class CloudPaths
         ("My Documents", "Documents", ["./Documents", "Documents"]),
     ];
 
+    public static bool IsLegacyUserAlias(string user, string path, string target) => LegacyUserAliases
+        .Any(alias => path == Path.Combine(user, alias.Legacy) && alias.Targets.Contains(target));
+
     public static string NormalizeProtonSelfAlias(string path, string? prefix)
     {
         if (prefix == null) return path;

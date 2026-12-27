@@ -14,10 +14,22 @@ internal static class CloudTests
         {
             await ReferenceTests.VerifyPlanChild(args[1], args[2], args[3], args[4], args[5]); return;
         }
+        if (args.Length == 6 && args[0] == "--verify-isolated")
+        {
+            IsolatedViewTests.VerifyChild(args[1], args[2], args[3], args[4], args[5]); return;
+        }
         int passed = CoreSignInTests.Run()+ServiceOwnershipTests.Run()+NativeSessionTests.Run();
         async Task Check(string name, Func<Task> test) { await test(); Console.WriteLine($"PASS {name}"); passed++; }
         void Equal(object? expected, object? actual) { if (!Equals(expected, actual)) throw new Exception($"Expected {expected}, got {actual}"); }
 
+        await Check("a core that was shown no saves refuses to list or move any", () =>
+        {
+            foreach (string operation in new[] { "cloud.archive", "cloud.compare", "cloud.sync", "cloud.resolve" })
+                Equal(true, ProtocolSafety.NeedsSaves(operation));
+            foreach (string operation in new[] { "status", "login", "cloud.capability", "cloud.status", "app.running", "quit" })
+                Equal(false, ProtocolSafety.NeedsSaves(operation));
+            return Task.CompletedTask;
+        });
         await Check("downloads Steam switched back on are switched off again; only ones that stay on refuse", () =>
         {
             bool on = true; int disabled = 0;
@@ -519,6 +531,7 @@ internal static class CloudTests
         passed += await ArchiveTests.Run();
         passed += AttachmentTests.Run();
         passed += ReferenceTests.Run();
+        passed += IsolatedViewTests.Run();
         passed += StartupBaselineTests.Run();
         passed += await CloudDownloadDecoderTests.Run();
         passed += await CloudDownloadTransportTests.Run();

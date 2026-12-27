@@ -1,6 +1,6 @@
 use super::channel::{Fault, Message, Peer, pair, receive, send};
 use super::holder::Held;
-use super::portal::{folders, holder_command, limited, named, needed};
+use super::portal::{folders, holder_command, limited, named, needed, own_data};
 use super::*;
 use crate::stream_controller_devices::Nodes;
 use std::os::fd::{AsFd, OwnedFd};
@@ -241,15 +241,155 @@ fn players_come_and_go_while_a_container_starts() {
 #[test]
 fn no_game_sees_our_processes_and_a_shared_one_is_strict() {
     // Proton's container asks to share process ids both ways.
-    assert_eq!(limited(Player::Stream, 128), 4 | 16 | 32);
-    assert_eq!(limited(Player::Shared, 128), 4 | 16 | 32);
+    assert_eq!(limited(Player::Stream, false, 128), 4 | 16 | 32);
+    assert_eq!(limited(Player::Shared, false, 128), 4 | 16 | 32);
     assert_eq!(
-        limited(Player::Here, 128),
+        limited(Player::Here, false, 128),
         16 | 32,
         "every device, still its own processes"
     );
-    let wishes = limited(Player::Stream, 1 | 256) & (1 | 256);
+    let wishes = limited(Player::Stream, false, 1 | 256) & (1 | 256);
     assert_eq!(wishes, 1 | 256, "its own wishes stay");
+}
+
+#[test]
+fn a_steam_game_shares_processes_with_its_core_and_is_always_strict() {
+    for player in [Player::Stream, Player::Shared, Player::Here] {
+        assert_eq!(limited(player, true, 32), 4 | 16 | 128, "{player:?}");
+    }
+}
+
+use mygs_library::flatpak::{SteamLink, SteamView};
+
+/// A prefix as the core's sandbox has it: empty folders in memory above a shown save folder.
+fn core_view(root: &Path) -> (SteamView, std::path::PathBuf) {
+    let user = root.join("prefix/drive_c/users/steamuser");
+    let save = user.join("Documents/Save");
+    std::fs::create_dir_all(&save).unwrap();
+    std::fs::write(save.join("old.sav"), "old").unwrap();
+    let view = SteamView {
+        writable: vec![save],
+        folders: vec![root.join("prefix/drive_c/windows")],
+        links: vec![SteamLink {
+            path: user.join("My Documents"),
+            target: "Documents".into(),
+        }],
+        ..Default::default()
+    };
+    (view, user)
+}
+
+#[test]
+fn nothing_can_be_written_beside_the_save_folders_and_a_change_is_seen() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let (view, user) = core_view(root.path());
+    let save = view.writable[0].clone();
+    // In the sandbox the save folder is a mount of its own, all else is memory.
+    let own = |path: &Path| path.is_dir() && path.starts_with(root.path()) && path != save;
+    let rights = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode();
+    let before = rights(&save);
+    let memory = steam::Memory::make(&view, own).unwrap();
+    assert_eq!(
+        rights(&save),
+        before,
+        "the player's own folder is left alone"
+    );
+    std::fs::write(user.join("My Documents/Save/new.sav"), "new").unwrap();
+    assert!(memory.unchanged(), "a new save is no change of the view");
+    let ways = [
+        "",
+        "prefix",
+        "prefix/drive_c",
+        "prefix/drive_c/windows",
+        "prefix/drive_c/users/steamuser/Documents",
+    ];
+    for way in ways.map(|way| root.path().join(way)) {
+        let mode = std::fs::metadata(&way).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o500, "{}", way.display());
+    }
+    let open =
+        |path: &Path| std::fs::set_permissions(path, PermissionsExt::from_mode(0o700)).unwrap();
+    // The core may give itself the right again, as it runs as the same user.
+    open(&user);
+    std::fs::write(user.join("stray"), "lost").unwrap();
+    assert!(!memory.unchanged(), "a new file");
+    std::fs::remove_file(user.join("stray")).unwrap();
+    assert!(memory.unchanged());
+    std::fs::remove_file(user.join("My Documents")).unwrap();
+    std::os::unix::fs::symlink("elsewhere", user.join("My Documents")).unwrap();
+    assert!(!memory.unchanged(), "a link that leads elsewhere");
+    for way in ways {
+        open(&root.path().join(way));
+    }
+}
+
+#[test]
+fn a_core_never_starts_without_a_folder_it_was_to_see() {
+    let root = tempfile::tempdir().unwrap();
+    let (view, _) = core_view(root.path());
+    // Flatpak left the save folder out: what is there is only the sandbox's memory.
+    let memory = |path: &Path| path.is_dir() && path.starts_with(root.path());
+    assert!(steam::Memory::make(&view, memory).is_err());
+    std::fs::remove_dir_all(&view.writable[0]).unwrap();
+    assert!(steam::Memory::make(&view, memory).is_err());
+}
+
+#[test]
+fn a_view_that_cannot_be_shown_whole_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let (view, user) = core_view(root.path());
+    steam::check(&view).unwrap();
+    let with = |change: &dyn Fn(&mut SteamView)| {
+        let mut view = view.clone();
+        change(&mut view);
+        steam::check(&view).is_err()
+    };
+    assert!(
+        with(&|v| v.read_only.push(root.path().join("prefix"))),
+        "a save folder in a read-only one"
+    );
+    assert!(with(&|v| v.read_only.push(v.writable[0].join("deeper"))));
+    assert!(with(&|v| v.read_only.push(v.writable[0].clone())), "twice");
+    assert!(with(&|v| v.writable.push("relative".into())));
+    assert!(with(&|v| v.writable.push(user.join("../../other"))));
+    assert!(with(&|v| v.writable.push("/".into())));
+    assert!(with(&|v| v.writable.push(root.path().join("absent"))));
+    assert!(
+        with(&|v| v.links[0].path = v.writable[0].join("link")),
+        "it would be made on the disk"
+    );
+    let many = |count: usize| {
+        move |v: &mut SteamView| {
+            v.read_only = (0..count).map(|n| format!("/g/{n}").into()).collect()
+        }
+    };
+    assert!(
+        !with(&many(11)) && with(&many(12)),
+        "what one message carries"
+    );
+}
+
+#[test]
+fn only_a_helper_of_ours_joins_the_core() {
+    let own = std::fs::read_to_string("/proc/self/status").unwrap();
+    assert!(steam::beside_us(&own));
+    assert!(!steam::beside_us(
+        "Name:\tgame\nNSpid:\t57\t5\nNSpgid:\t57\t5\n"
+    ));
+    assert!(!steam::beside_us("Name:\tgone\n"), "nothing known is no");
+}
+
+#[test]
+fn the_core_watches_the_starter_instead_of_us() {
+    let args = ["--home", "/h", "--parent-pid", "77", "--parent-start", "99"]
+        .map(std::ffi::OsString::from);
+    let expected = ["--home", "/h", "--parent-pid", "2", "--parent-start", "5"];
+    assert_eq!(steam::with_parent(&args, 2, 5), expected);
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    assert!(steam::start_time(&stat).unwrap() > 0);
+    let line = "2 (a) b) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 4242 20";
+    assert_eq!(steam::start_time(line), Some(4242));
 }
 
 #[test]
@@ -292,6 +432,14 @@ fn a_game_gets_the_folders_the_flatpak_may_use() {
         ]
     );
     assert!(folders("", Path::new("/home/u")).is_empty());
+}
+
+#[test]
+fn our_data_is_where_flatpak_says_and_not_a_games_home() {
+    let info = "[Application]\nname=app.x\n\n[Instance]\ninstance-id=1\ninstance-path=/home/u/.var/app/app.x\napp-path=/a\n";
+    assert_eq!(own_data(info), Some("/home/u/.var/app/app.x".into()));
+    assert_eq!(own_data("[Instance]\ninstance-path=\n"), None);
+    assert_eq!(own_data("[Application]\n"), None);
 }
 
 #[test]
@@ -477,4 +625,66 @@ pub(crate) fn nodes_are_checked_and_given(real: &Path, number: u64) {
     nodes.expose("input/event20", number).unwrap();
     let (held, _socket) = holder.join().unwrap();
     assert_eq!(held, ["hidraw9", "input/event20"]);
+}
+
+#[test]
+fn a_program_kept_apart_looks_into_no_other_and_still_moves_files() {
+    use std::os::unix::process::CommandExt;
+    let folder = tempfile::tempdir().unwrap();
+    let mut other = std::process::Command::new("sleep")
+        .arg("20")
+        .spawn()
+        .unwrap();
+    let script = "ls /proc/$1/root/ >/dev/null 2>&1 && echo in; sleep 9 & ls /proc/$!/root/ >/dev/null && echo own; kill $!; \
+                  mkdir a b && echo x >a/f && mv a/f b/f && ln b/f a/g && cat a/g";
+    let run = |apart: bool| {
+        let _ = std::fs::remove_dir_all(folder.path().join("a"));
+        let _ = std::fs::remove_dir_all(folder.path().join("b"));
+        let mut shell = std::process::Command::new("sh");
+        shell
+            .args(["-c", script, "sh", &other.id().to_string()])
+            .current_dir(folder.path());
+        if apart {
+            unsafe { shell.pre_exec(steam::apart) };
+        }
+        let output = shell.output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run(false), "in\nown\nx\n");
+    assert_eq!(run(true), "own\nx\n");
+    other.kill().unwrap();
+    other.wait().unwrap();
+}
+
+/// A controller is a link to a descriptor of the holder. The game may open it only if the holder
+/// is in its domain.
+#[test]
+fn a_game_kept_apart_opens_what_its_holder_holds_and_nothing_of_others() {
+    use std::os::unix::process::CommandExt;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("pad");
+    std::fs::write(&file, "motion").unwrap();
+    let outside = std::fs::File::open(&file).unwrap();
+    let other = format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        std::os::fd::AsRawFd::as_raw_fd(&outside)
+    );
+    // The first shell stands for the holder, the second for the game.
+    let game = "cat /proc/$PPID/fd/9 && echo; cat \"$1\" 2>/dev/null || echo refused";
+    let holder = format!("exec 9<\"$1\"; sh -c '{game}' sh \"$2\"; true");
+    let mut shell = std::process::Command::new("sh");
+    shell.args(["-c", &holder, "sh"]).arg(&file).arg(&other);
+    unsafe { shell.pre_exec(steam::apart) };
+    let said = String::from_utf8(shell.output().unwrap().stdout).unwrap();
+    assert_eq!(said, "motion\nrefused\n");
+}
+
+#[test]
+fn a_flatpak_without_shared_memory_is_known() {
+    assert!(steam::shares_memory(
+        "[Context]\nshared=ipc;\ndevices=all;shm;\n"
+    ));
+    assert!(!steam::shares_memory("[Context]\ndevices=all;\n"));
+    assert!(!steam::shares_memory("[Context]\nfeatures=shm;\n"));
 }
