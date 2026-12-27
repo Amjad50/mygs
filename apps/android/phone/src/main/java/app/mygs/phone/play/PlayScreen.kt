@@ -96,7 +96,7 @@ import app.mygs.ui.ChoiceKind
  * The stream, clear of the notch, sized by Settings' picture fit, with the performance bar (the TV's figures and the
  * phone's battery), the connection chip and the play panel's edge handle. Back opens and
  * closes the in-game panel ([PlayPanel]) while the game plays; while it starts, Back leaves the stream (the host keeps
- * the game for its grace period). The phone's Back key reaches [PhonePlayer.key] first; this handles a back gesture.
+ * the game for its grace period).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable

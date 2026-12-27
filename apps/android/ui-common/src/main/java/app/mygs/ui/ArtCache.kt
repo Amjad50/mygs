@@ -58,6 +58,8 @@ class ArtCache internal constructor(
  wideBytes:Int=WIDE_BYTES,
  /** A kept file decoded at a width; tests give their own. */
  private val decoder:(File,Int)->ImageBitmap?=::decodeFile,
+ /** The time in milliseconds; tests give their own. */
+ private val clock:()->Long=SystemClock::uptimeMillis,
  /** One blocking `GET` of a host's route with an ETag; null when the host did not answer. */
  private val get:(hostId:String,path:String,etag:String?)->FeatureResponse?,
 ) {
@@ -85,7 +87,10 @@ class ArtCache internal constructor(
  }
  private val inFlight=HashMap<String,ArtLoad>()
  private val unchecked=java.util.concurrent.ConcurrentHashMap<String,()->Unit>()
- private val missing=java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String,Boolean>())
+ /** The pictures a host has none of, and when it said so: asked again on a draw [MISSING_MS] later, as a new game's art comes after the game. */
+ private val missing=java.util.concurrent.ConcurrentHashMap<String,Long>()
+ private fun missed(key:String){missing[key]=clock()}
+ private fun stillMissing(key:String)=missing[key]?.let{clock()-it<MISSING_MS}==true
  private val locks=java.util.concurrent.ConcurrentHashMap<String,Any>()
  /** Decodes, newest first; a [preload] queues behind them. */
  private val decodes=lifo(DECODE_THREADS,"mygs-art-decode")
@@ -117,7 +122,7 @@ class ArtCache internal constructor(
  internal fun markCoverRevealed(image:ImageBitmap){revealedCovers.add(image)}
  internal fun frame(game:Game,kind:ArtKind,px:Int):ArtFrame{
   val image=cached(game,kind,px)
-  return ArtFrame(image,pending=image==null&&key(game,kind,px) !in missing)
+  return ArtFrame(image,pending=image==null&&!missing.containsKey(key(game,kind,px)))
  }
 
  /** Loads in the background and calls [done] on the UI thread. The return value detaches this subscriber. */
@@ -135,7 +140,7 @@ class ArtCache internal constructor(
     wants(it)
     return {}
    }
-   if(k in missing){wants(null);return {}}
+   if(stillMissing(k)){wants(null);return {}}
    if(ahead&&!pending.add(k))return {}
    if(ahead)null else inFlight[k]?.let{r->
     val promote=!r.visible&&!speculative
@@ -165,6 +170,7 @@ class ArtCache internal constructor(
   fun done(image:ImageBitmap?,check:(()->Unit)?=null){
    synchronized(inFlight){
     if(request!=null&&inFlight[k]!==request)return
+    if(image!=null)missing.remove(k)
     if(image!=null&&mayKeep(kind,k))memory.put(k,image)
     if(check!=null){
      if(request?.visible!=false)later(check) else unchecked[k]=check
@@ -201,7 +207,7 @@ class ArtCache internal constructor(
         val changed=files.kept(game,asked)?.let{decode(it,kind,px,SystemClock.uptimeMillis(),game)}
         synchronized(inFlight){
          if(changed!=null){if(mayKeep(kind,k))memory.put(k,changed)}
-         else {memory.remove(k);missing.add(k)}
+         else {memory.remove(k);missed(k)}
         }
         ui{redraw(k)}
        }
@@ -211,7 +217,7 @@ class ArtCache internal constructor(
      done(image,if(!files.checked(game,asked))::check else null)
      return@decodeTask
     }
-    if(files.checked(game,asked)){missing.add(k);done(null);return@decodeTask}
+    if(files.checked(game,asked)){missed(k);done(null);return@decodeTask}
     files.discard(game,asked)
    }
    if(ahead)return@decodeTask
@@ -223,10 +229,10 @@ class ArtCache internal constructor(
    enqueue(network){
     val result=runCatching{files.fetch(game,asked)}
     val file=result.getOrNull()
-    if(file==null){if(result.isSuccess)missing.add(k) else waitForHost();done(null)}
+    if(file==null){if(result.isSuccess)missed(k) else waitForHost();done(null)}
     else enqueue(decodes){
      val image=decode(file,kind,px,queued,game)
-     if(image==null)missing.add(k)
+     if(image==null)missed(k)
      done(image)
     }
    }
@@ -279,19 +285,19 @@ class ArtCache internal constructor(
  fun pageIcon(hostId:String,sourceId:String,key:String,px:Int,ui:(()->Unit)->Unit,done:(ImageBitmap?)->Unit){
   val cacheKey=pageIconKey(hostId,sourceId,key,px)
   memory.get(cacheKey)?.let{return done(it)}
-  if(cacheKey in missing)return done(null)
+  if(stillMissing(cacheKey))return done(null)
   runCatching{network.execute{
    val image=runCatching{
     synchronized(locks.computeIfAbsent(cacheKey){Any()}){
      memory.get(cacheKey)?.let{return@synchronized it}
-     if(cacheKey in missing||offline(hostId))return@synchronized null
+     if(stillMissing(cacheKey)||offline(hostId))return@synchronized null
      val reply=get(hostId,"/mygs/v1/extensions/$sourceId/icon/$key",null)
      if(reply==null||reply.status>=500)return@synchronized null
      val decoded=if(acceptsPageIcon(reply.status,reply.contentType)){
       val body=reply.body
       decodeAt(px,reply.contentType){BitmapFactory.decodeByteArray(body,0,body.size,it)}
      } else null
-     if(decoded!=null)memory.put(cacheKey,decoded) else if(reply.status==200||reply.status==404)missing.add(cacheKey)
+     if(decoded!=null)memory.put(cacheKey,decoded) else if(reply.status==200||reply.status==404)missed(cacheKey)
      decoded
     }
    }.getOrNull()
@@ -331,6 +337,8 @@ class ArtCache internal constructor(
   const val MEMORY_BYTES=28*1024*1024
   /** The TV's whole shelf of tile covers stays decoded: 64 at 236 px take about 21 MB, the rest is game pages and logos. */
   const val TV_MEMORY_BYTES=48*1024*1024
+  /** How long a host's "none" for a picture holds. */
+  const val MISSING_MS=30_000L
   /** A phone with room: the covers of every layout and the ones scrolled past. */
   const val PHONE_MEMORY_BYTES=64*1024*1024
   /** Backgrounds: about four at the TV's 960 px, two at a phone's. */

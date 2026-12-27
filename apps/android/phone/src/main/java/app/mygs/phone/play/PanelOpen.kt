@@ -5,8 +5,8 @@ import android.view.KeyEvent
 /**
  * Which keys open and close the in-game panel, before the game or the panel gets them. Guide: a press shorter than
  * [LONG_MS] opens the panel, a longer one taps Guide to the game (decided on release); open, Guide closes it.
- * Start+Select opens it, and both are swallowed until both are up. The phone's Back opens and closes it. Every
- * other key, and these while the panel is open (but Guide and Back), passes ([Action.NONE]). The caller sets
+ * Start+Select opens it, and both are swallowed until both are up. Every
+ * other key, and these while the panel is open (but Guide), passes ([Action.NONE]). The caller sets
  * [open] before each [key] and passes no repeats.
  */
 class PanelOpen(private val now:()->Long) {
@@ -22,7 +22,6 @@ class PanelOpen(private val now:()->Long) {
 
  fun key(code:Int,down:Boolean,deviceId:Int=0):Action=when(code){
   KeyEvent.KEYCODE_BUTTON_MODE->guide(pads.getOrPut(deviceId){PadKeys()},down)
-  KeyEvent.KEYCODE_BACK->if(!down)Action.SWALLOW else if(open)Action.CLOSE else Action.OPEN
   KeyEvent.KEYCODE_BUTTON_START,KeyEvent.KEYCODE_BUTTON_SELECT->{
    val keys=pads.getOrPut(deviceId){PadKeys()}
    if(code==KeyEvent.KEYCODE_BUTTON_START)keys.start=down else keys.select=down
