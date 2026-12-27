@@ -92,6 +92,12 @@ impl Toast {
     pub fn is_ask(&self) -> bool {
         matches!(self.action, Some(Action::Ask(_)))
     }
+
+    /// It stays until its host resolves it. What the install lacks waits for the person too, but
+    /// goes with their answer.
+    pub fn stays(&self) -> bool {
+        self.kind == Kind::NeedsOwner && !matches!(self.action, Some(Action::SetUp(_)))
+    }
 }
 
 /// Now, in ms since the epoch.
@@ -184,6 +190,13 @@ impl Banners {
         );
         self.present(&id, now, playing);
         Some(id)
+    }
+
+    /// The entry `id` waits for the owner's answer: its banner goes, the entry does not.
+    pub fn wait(&mut self, id: &str) {
+        if let Some(item) = self.items.iter_mut().find(|t| t.id == id) {
+            item.kind = Kind::NeedsOwner;
+        }
     }
 
     /// Says what the entry `id` is about.
@@ -372,11 +385,7 @@ impl Banners {
 
     /// Dismiss: the entry and its banner go. A needs-you entry stays until it is resolved.
     pub fn dismiss(&mut self, id: &str, now: Duration, playing: bool) {
-        if self
-            .items
-            .iter()
-            .any(|t| t.id == id && t.kind == Kind::NeedsOwner)
-        {
+        if self.items.iter().any(|t| t.id == id && t.stays()) {
             return;
         }
         self.items.retain(|t| t.id != id);

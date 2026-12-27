@@ -229,21 +229,51 @@ fn who_has_mygs_already_is_told_once_and_only_of_what_is_known_to_be_missing() {
     let mut app = ready(json!({}));
     assert!(!app.onboarding.is_open() && app.onboarding.looked);
     say(&mut app, |_| Msg::Missing(Ok(needs(true))));
-    assert_eq!(app.settings["setupAsked"], true);
     let toast = |app: &App| {
-        let mut shown = app.banners.visible().into_iter();
-        shown
-            .find(|t| matches!(t.action, Some(Action::SetUp(_))))
-            .map(|t| t.id.clone())
+        let mut items = app.banners.items.iter();
+        let found = items.find(|t| matches!(t.action, Some(Action::SetUp(_))));
+        found.map(|t| t.id.clone())
     };
     let id = toast(&app).expect("a notice");
+    // Its banner goes after a while, and nobody has answered: it waits in the list.
+    let later = std::time::Instant::now() + Duration::from_secs(60);
+    let _ = app.update(Message::Tick(later));
+    assert!(app.banners.visible().is_empty());
+    assert_eq!(
+        (toast(&app).as_ref(), app.banners.needs_you()),
+        (Some(&id), 1)
+    );
+    let now = app.now();
+    app.banners.clear(now, false);
+    assert!(toast(&app).is_some() && app.settings["setupAsked"].is_null());
     let _ = app.update(Message::BannerAct(id, 1));
+    assert!(toast(&app).is_none() && app.settings["setupAsked"] == true);
     assert!(app.onboarding.is_open() && !app.onboarding.is_kept());
     answered(&mut app, needs(true), json!([]));
     assert_eq!(app.onboarding.progress().0, 1, "the install alone");
     let _ = confirm(&mut app, OTHER);
     assert!(!app.onboarding.is_open());
     assert!(app.settings["onboarding"].is_null());
+
+    // Not now and the X are answers as well, in the list too.
+    type Answer = fn(String) -> Message;
+    let answers: [Answer; 3] = [
+        |id| Message::BannerAct(id, 0),
+        Message::BannerDismiss,
+        |id| {
+            Message::Notifications(crate::views::notifications::Msg::Press(format!(
+                "notif:{id}:1"
+            )))
+        },
+    ];
+    for answer in answers {
+        let mut app = ready(json!({}));
+        say(&mut app, |_| Msg::Missing(Ok(needs(true))));
+        let id = toast(&app).unwrap();
+        let _ = app.update(answer(id));
+        assert!(toast(&app).is_none() && !app.onboarding.is_open());
+        assert_eq!(app.settings["setupAsked"], true);
+    }
 
     let done = json!({"ok": true, "items": [{"id": "firewall", "state": "unknown"}]});
     let mut app = ready(json!({}));
@@ -313,4 +343,39 @@ fn a_press_while_it_looks_does_not_close_it() {
     // The X is in reach of whoever wants it.
     pad(&mut app, "up");
     assert_eq!(focused(&app), CLOSE);
+}
+
+/// On a first start the host answers with errors for some seconds.
+#[test]
+fn a_host_that_is_still_starting_decides_nothing() {
+    let error = || Err(json!({"message": "connection-required"}));
+    let mut app = ready(json!({"onboarding": "start"}));
+    assert!(app.onboarding.starts);
+    say(&mut app, |s| Msg::Needs(s, error()));
+    say(&mut app, |s| Msg::Sources(s, error()));
+    let mut offline = status(Value::Null);
+    offline["offline"] = json!(true);
+    for reply in [error(), Ok(offline)] {
+        say(&mut app, |s| Msg::Around(s, reply, error()));
+        assert_eq!(app.onboarding.page(), Some(Page::Looking));
+    }
+    // Its answers come after all.
+    let near = json!([{"type": "group", "group_id": "g", "group_name": "Lakeside", "devices": 2}]);
+    answered(&mut app, needs(true), near);
+    assert_eq!(app.onboarding.page(), Some(Page::Join));
+    // They never come: it goes on without.
+    let mut app = ready(json!({"onboarding": "start"}));
+    say(&mut app, |s| Msg::Around(s, error(), error()));
+    say(&mut app, Msg::Late);
+    assert_eq!(app.onboarding.page(), Some(Page::Games));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_without_an_answer_goes_out_again() {
+    use iced::futures::StreamExt;
+    let question = Task::done(press("setup:none"));
+    let mut sent = iced_runtime::task::into_stream(again(question)).unwrap();
+    let begun = tokio::time::Instant::now();
+    assert!(sent.next().await.is_some());
+    assert_eq!(begun.elapsed(), RETRY);
 }

@@ -186,6 +186,8 @@ pub struct Onboarding {
     open: bool,
     /// The notice opened it for the install alone.
     alone: bool,
+    /// MyGS starts for the first time, or goes on with that.
+    pub starts: bool,
     /// The questions that decide the steps were sent.
     pub asked: bool,
     /// Counts openings: an answer to an earlier one is not for this one.
@@ -244,6 +246,7 @@ impl Onboarding {
         let saved = saved.as_str().filter(|saved| *saved != DONE);
         if let Some(saved) = saved.filter(|_| !self.open) {
             self.open(saved);
+            self.starts = true;
         }
     }
     pub fn open(&mut self, from: &str) {
@@ -272,6 +275,10 @@ impl Onboarding {
             leaves: self.leaves.take(),
             ..Self::default()
         };
+    }
+    /// Its steps are not known yet.
+    pub fn looking(&self) -> bool {
+        self.open && self.steps.is_empty() && !self.over
     }
     pub fn is_open(&self) -> bool {
         self.open

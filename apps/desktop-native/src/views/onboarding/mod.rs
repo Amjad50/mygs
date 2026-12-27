@@ -32,6 +32,9 @@ const COPY: &str = "setup:copy:";
 
 /// The steps wait for the answers they depend on no longer than this; a look around takes 2 s.
 const PATIENCE: Duration = Duration::from_secs(6);
+/// The first start of all: the host needs a while before it can look around.
+const FIRST_START: Duration = Duration::from_secs(20);
+const RETRY: Duration = Duration::from_secs(1);
 /// How often the commands of a page are looked for, and the devices nearby.
 const AGAIN: Duration = Duration::from_secs(2);
 const AROUND: Duration = Duration::from_secs(4);
@@ -101,8 +104,14 @@ pub fn open(app: &mut App) -> Task<Message> {
 }
 
 /// The notice's Set up.
-pub fn open_install(app: &mut App) {
+pub fn open_install(app: &mut App) -> Task<Message> {
     app.onboarding.open_install();
+    answered(app)
+}
+
+/// They answered the notice, whichever way: it does not come again.
+pub fn answered(app: &mut App) -> Task<Message> {
+    save(app, "setupAsked", json!(true))
 }
 
 fn close(app: &mut App) -> Task<Message> {
@@ -136,24 +145,45 @@ fn on(app: &mut App) -> Task<Message> {
 fn ask(app: &mut App) -> Task<Message> {
     app.onboarding.asked = true;
     let serial = app.onboarding.serial;
+    let patience = if app.onboarding.starts {
+        FIRST_START
+    } else {
+        PATIENCE
+    };
+    Task::batch([
+        needs(serial),
+        around(serial),
+        sources(serial),
+        Task::perform(
+            async move { tokio::time::sleep(patience).await },
+            move |()| Message::Onboarding(Msg::Late(serial)),
+        ),
+    ])
+}
+
+/// The host is still starting: an error says nothing, and the question goes out again.
+fn again(question: Task<Message>) -> Task<Message> {
+    Task::future(async { tokio::time::sleep(RETRY).await })
+        .discard()
+        .chain(question)
+}
+
+fn around(serial: u64) -> Task<Message> {
     let around = async {
         tokio::join!(
             bridge::call("group.status", json!({})),
             bridge::call("group.nearby", json!({}))
         )
     };
-    Task::batch([
-        needs(serial),
-        Task::perform(around, move |(status, nearby)| {
-            Message::Onboarding(Msg::Around(serial, status, nearby))
-        }),
-        call("extensions.sources.list", json!({}), move |r| {
-            Msg::Sources(serial, r)
-        }),
-        Task::perform(async { tokio::time::sleep(PATIENCE).await }, move |()| {
-            Message::Onboarding(Msg::Late(serial))
-        }),
-    ])
+    Task::perform(around, move |(status, nearby)| {
+        Message::Onboarding(Msg::Around(serial, status, nearby))
+    })
+}
+
+fn sources(serial: u64) -> Task<Message> {
+    call("extensions.sources.list", json!({}), move |r| {
+        Msg::Sources(serial, r)
+    })
 }
 
 fn needs(serial: u64) -> Task<Message> {
@@ -425,12 +455,19 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.focus.focus(key.clone());
             return confirm(app, &key);
         }
+        Msg::Needs(serial, Err(_)) if !late(serial) && app.onboarding.looking() => {
+            return again(needs(serial));
+        }
+        Msg::Sources(serial, Err(_)) if !late(serial) && app.onboarding.looking() => {
+            return again(sources(serial));
+        }
         Msg::Needs(serial, reply) if !late(serial) => {
             app.onboarding.checking = false;
             app.onboarding.needs(&reply.unwrap_or_default());
         }
         Msg::Around(serial, status, nearby) if !late(serial) => {
             let known = status.is_ok();
+            let answered = known && nearby.is_ok();
             let read = devices::update(app, devices::Msg::Status(status));
             let seen = devices::update(app, devices::Msg::Nearby(nearby));
             let group = &app.devices.group;
@@ -440,8 +477,12 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                     .iter()
                     .any(|r| matches!(r, NearbyRow::Group { .. }));
             let member = group.group.is_some();
+            let task = Task::batch([read, seen]);
+            if !answered && !member && app.onboarding.looking() {
+                return Task::batch([task, again(around(serial))]);
+            }
             app.onboarding.around(member, near);
-            return Task::batch([read, seen]);
+            return task;
         }
         Msg::Sources(serial, reply) if !late(serial) => {
             app.onboarding.sources(&reply.unwrap_or_default())
@@ -545,8 +586,9 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Missing(reply) => {
             if let Some((words, icon)) = reply.ok().as_ref().and_then(missing) {
-                app.notify(words, Severity::Info, Some(Action::SetUp(icon)));
-                return save(app, "setupAsked", json!(true));
+                let (action, now) = (Some(Action::SetUp(icon)), app.now());
+                let id = (app.banners).add(words, Severity::Info, action, now, app.playing);
+                app.banners.wait(&id.unwrap_or_default());
             }
         }
         Msg::Saved(Err(error)) => log::line(
