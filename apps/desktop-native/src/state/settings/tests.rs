@@ -860,17 +860,17 @@ async fn a_write_refused_for_another_row_goes_again_and_gives_up_in_words() {
 }
 
 #[test]
-fn the_flatpak_has_no_rows_about_updates() {
+fn the_flatpak_has_one_update_channel_and_no_row_for_it() {
     let (mut page, d, _) = open("Appearance");
-    let has = |page: &SettingsPage| {
+    let has = |page: &SettingsPage, key: &str| {
         let rows = page.rows("Appearance", &d);
-        rows.iter().any(|r| r.key.starts_with("app.update_"))
+        rows.iter().any(|r| r.key == key)
     };
-    assert!(has(&page));
+    assert!(has(&page, CHANNEL));
     page.flatpak = true;
-    assert!(!has(&page));
+    assert!(!has(&page, CHANNEL) && has(&page, "app.update_check"));
     let hits = page.search("update channel", &d, true, |g| g.to_owned());
-    assert!(!hits.iter().any(|h| h.key.starts_with("app.update_")));
+    assert!(!hits.iter().any(|h| h.key == CHANNEL));
 }
 
 #[test]

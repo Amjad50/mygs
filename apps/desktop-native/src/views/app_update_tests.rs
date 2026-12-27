@@ -199,15 +199,16 @@ fn an_install_it_does_not_know_opens_the_page_and_stays_where_it_is() {
     assert_eq!(app.update.step, Step::Idle);
 }
 
-/// Flatpak updates its own packages.
+/// Flatpak finds and installs its own packages' updates: there is nothing to press until it
+/// found one.
 #[test]
-fn a_package_that_is_updated_elsewhere_neither_looks_nor_offers_to() {
+fn a_flatpak_offers_what_flatpak_found_and_nothing_before() {
     let mut app = started(json!({}));
     app.update.elsewhere = true;
     let _ = send(&mut app, Msg::Due);
-    let _ = app.update(Message::WindowFocused(true));
-    assert!(!app.update.checking);
-    assert!(buttons(&app, true).is_empty());
+    assert!(app.update.checking, "it asks Flatpak");
+    let _ = send(&mut app, Msg::Checked(Ok(json!({}))));
+    assert!(app.banners.items.is_empty() && buttons(&app, true).is_empty());
     app.go(Section::Settings);
     let _ = app.update(Message::Unhover(String::new()));
     app.settings_page.category = Some("About");
@@ -217,9 +218,20 @@ fn a_package_that_is_updated_elsewhere_neither_looks_nor_offers_to() {
     assert!(!has("Check for updates") && !has("Up to date"));
     let items = prefs::about::update_items(&app, 0., 0., 760.);
     assert_eq!(items.len(), 1, "only Set up MyGS is there to press");
-    // The new version is there and its old host still runs: the restart is offered.
-    let _ = send(&mut app, Msg::Progress(Ok(json!({"step": "restart"}))));
-    assert_eq!(buttons(&app, true).len(), 1);
+    app.update.checking = true;
+    let found = json!({"version": "", "page": "appstream://x", "inPlace": true});
+    let _ = send(&mut app, Msg::Checked(Ok(found)));
+    assert_eq!(app.banners.items.len(), 1);
+    assert_eq!(buttons(&app, true)[0].1, "Update now");
+    let id = app.banners.items[0].id.clone();
+    let _ = app.update(Message::BannerAct(id, 0));
+    assert_eq!(app.route.section, Section::Downloads);
+    assert_eq!(app.update.step, Step::Downloading(None));
+    let _ = send(
+        &mut app,
+        Msg::Installed(Ok(json!({"ok": true, "version": "99.0.0"}))),
+    );
+    assert_eq!(buttons(&app, false)[0].1, "Restart to finish");
 }
 
 /// A package was updated under the open window: the restart is what Downloads opens on, also

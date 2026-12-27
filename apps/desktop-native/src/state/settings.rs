@@ -510,7 +510,7 @@ pub struct SettingsPage {
     /// the page that write brought.
     writes: BTreeMap<&'static str, u64>,
     pub autostart: Option<bool>,
-    /// Flatpak updates its own packages: the rows about them are not there.
+    /// Flatpak updates its own packages, from one channel.
     pub flatpak: bool,
     /// A row's failure by key.
     pub errors: HashMap<String, String>,
@@ -557,7 +557,7 @@ fn worded(code: &str, sent: &Value, row: Option<&Row>, host: &str) -> String {
     }
 }
 
-const UPDATES: [&str; 2] = ["app.update_check", "app.update_channel"];
+const CHANNEL: &str = "app.update_channel";
 pub const START_AT_LOGIN: &str = "appearance.start_at_login";
 
 /// Why start at login could not be set, for its row and for the first open.
@@ -643,7 +643,7 @@ impl SettingsPage {
                 s.items
                     .iter()
                     .filter(|i| visible_on(d, i))
-                    .filter(|i| !self.flatpak || !UPDATES.contains(&i.id.as_str()))
+                    .filter(|i| !self.flatpak || i.id != CHANNEL)
                     .map(move |i| Row::served(i, group, &self.host_name))
             })
             .collect()

@@ -106,7 +106,7 @@ pub(crate) fn current() -> Kind {
     })
 }
 
-fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -144,7 +144,7 @@ fn build_of(build: &str) -> Option<String> {
 }
 
 /// The version of the Flatpak that is in place now: only a sandbox of that one sees its files.
-fn deployed(spawn: &Path) -> Option<String> {
+pub(super) fn deployed(spawn: &Path) -> Option<String> {
     let build = crate::app::own_exe().ok()?.with_file_name("BUILD_ID");
     let out = Command::new("timeout")
         .arg("10")
@@ -205,16 +205,27 @@ pub(crate) fn exclusive() -> Option<MutexGuard<'static, ()>> {
 }
 
 /// Downloads this install's file of the release `version`, checks it against the sum in the list
-/// and installs it, or leaves it ready for the restart.
+/// and installs it, or leaves it ready for the restart. In a Flatpak, Flatpak does all of that.
 pub fn install(version: &str) -> Result<Value> {
     let Some(_only) = exclusive() else {
         bail!("update-failed");
     };
-    let done = install_as(&current(), version);
+    let done = if flatpak::inside() {
+        portal::update(|step| *lock(&STEP) = step)
+    } else {
+        install_as(&current(), version).map(|unpacked| {
+            *lock(&READY) = Some(unpacked);
+            json!({"ok": true})
+        })
+    };
     *lock(&STEP) = Value::Null;
-    *lock(&READY) = Some(done?);
+    let done = done?;
+    if done["store"] == true {
+        mygs_library::log::line("update", "the software center has to install this one");
+        return Ok(done);
+    }
     mygs_library::log::line("update", &format!("{version} is installed or ready"));
-    Ok(json!({"ok": true}))
+    Ok(done)
 }
 
 fn install_as(kind: &Kind, version: &str) -> Result<Option<PathBuf>> {

@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod install;
+mod portal;
 #[cfg(test)]
 pub(crate) use install::Package;
 pub(crate) use install::restart_waits;
 pub(crate) use install::{Kind, current as current_kind, exclusive};
 pub use install::{fetch_components, install, restart, status};
+pub(crate) use portal::STORE;
 
 const RELEASES: &str = "https://files.mygamestation.app/updates/releases.json";
 /// Where a release's files are. The list cannot name another place, so whoever controls only the
@@ -167,14 +169,13 @@ fn releases() -> Result<Value> {
 
 /// `{version, page, inPlace}` when a newer release exists that MyGS can point to, else `{}`.
 pub fn check(channel: &str) -> Result<Value> {
+    if mygs_library::flatpak::inside() {
+        return portal::check();
+    }
     let Some(current) = crate::app_version() else {
         mygs_library::log::line("update", "update check: app version not set");
         bail!("Could not check for updates.");
     };
-    if mygs_library::flatpak::inside() {
-        // The software center updates a Flatpak, and no file of a release fits one.
-        return Ok(json!({}));
-    }
     let list = releases()?;
     offer(&list, current, channel == "testing", &current_kind())
 }

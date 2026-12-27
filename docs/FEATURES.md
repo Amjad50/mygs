@@ -117,9 +117,11 @@ moves in [design](design.md).
 - A new version shows as one notice, again a day later while it waits, as a count on Downloads, at the top of Downloads and in Settings › About. Nothing installs
   before you press Update.
 - The update comes the way MyGS was installed: the AppImage and the tar are replaced in place, and the RPM, deb and Arch package
-  are installed by the system's package manager, for which the system asks for your password. A Flatpak is updated from
-  outside MyGS, which does not look for updates there. A package from elsewhere and a
+  are installed by the system's package manager, for which the system asks for your password. A package from elsewhere and a
   build of your own open the release's page.
+- In the Flatpak, Flatpak looks for the update where MyGS was installed from, every half hour while MyGS is open, and downloads and
+  installs it when you press Update. The desktop asks you the first time. An update that Flatpak does not let an app install, such as one that needs
+  new permissions, opens MyGS's page in the software center.
 - An update is accepted only from this project's own releases, with the listed checksum and newer than the installed version.
   A package is checked again as the administrator before it is installed.
 - When the package manager or Flatpak installed a new version while MyGS is open, Downloads offers the restart too.
