@@ -194,7 +194,6 @@ pub const SCENES: &[Scene] = &[
         r.app.settings_page.flatpak = true;
         about(r);
         r.app_update(None);
-        r.app.update.found.as_mut().unwrap().version.clear();
         r.focus("settings:about:update");
     }),
     Scene("settings/appearance-flatpak", "asz", |r| {

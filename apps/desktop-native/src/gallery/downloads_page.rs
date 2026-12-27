@@ -180,12 +180,10 @@ pub const SCENES: &[Scene] = &[
     }),
 ];
 
-/// What Flatpak found: it tells no version.
 fn flatpak_update(r: &mut Room, step: Step) {
     list(r, vec![one("a", 0, "running", json!({}))]);
     r.app.update.elsewhere = true;
     r.app_update(Some(step));
-    r.app.update.found.as_mut().unwrap().version.clear();
     r.focus("downloads:update");
 }
 

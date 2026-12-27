@@ -224,6 +224,7 @@ pub fn install(version: &str) -> Result<Value> {
         mygs_library::log::line("update", "the software center has to install this one");
         return Ok(done);
     }
+    let version = done["version"].as_str().unwrap_or(version);
     mygs_library::log::line("update", &format!("{version} is installed or ready"));
     Ok(done)
 }
