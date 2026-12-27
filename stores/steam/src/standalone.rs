@@ -553,7 +553,7 @@ impl Runtime {
             } else {
                 let mut environment = config.game_environment();
                 if let Some(socket) = joins {
-                    let name = mygs_library::flatpak::STEAM_CORE;
+                    let name = crate::flatpak::STEAM_CORE;
                     environment.insert(name.into(), socket.to_string_lossy().into_owned());
                 }
                 environment

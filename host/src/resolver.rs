@@ -1399,7 +1399,7 @@ pub async fn prepare_steam_launch_with_budget(
 ) -> Result<Option<mygs_store_steam::standalone::cloud::CloudSession>> {
     use crate::steam_cloud::Next;
     // Before saves or the prefix are touched.
-    if mygs_library::flatpak::steam_games_off() {
+    if mygs_store_steam::flatpak::steam_games_off() {
         return Err(launch_resolver::refusal(
             mygs_store_contract::codes::PACKAGE_UNSUPPORTED,
         ));
@@ -1735,7 +1735,7 @@ async fn prepare_steam_once(
         .await?;
         // Before anything is noted about saves. A core in MyGS's own sandbox cannot be reached from
         // the game's, and the first sign-in may have brought the game's Cloud rules.
-        let core = mygs_library::flatpak::STEAM_CORE;
+        let core = mygs_store_steam::flatpak::STEAM_CORE;
         let offline = client.runtime.as_ref().is_some_and(|r| r.is_offline());
         if flatpak && (!client.environment.contains_key(core) || !flatpak_protects(offline)?) {
             return Err(unsupported());

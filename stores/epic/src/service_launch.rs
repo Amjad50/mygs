@@ -269,7 +269,14 @@ impl EpicService {
                         umu_executable: shared.umu_executable.clone(),
                         ..shared.clone()
                     };
+                    // A game that starts through the Steam client's folder goes on doing so while
+                    // UMU lacks the runtime that this Proton names.
+                    let through_steam = steam_root.as_deref().is_some_and(Path::is_dir)
+                        && config.umu_executable.is_none()
+                        && !env.contains_key("UMU_FOLDERS_PATH")
+                        && !mygs_runners::umu_can_start(&runner);
                     match mygs_runners::resolve_umu(&config) {
+                        Ok(_) if through_steam => None,
                         Ok(path) => Some(path),
                         Err(error) if config.umu_executable.is_some() => return Err(error),
                         Err(_) => None,

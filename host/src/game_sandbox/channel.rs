@@ -35,7 +35,7 @@ pub enum Message {
     Connect,
     /// Make and lock what the Steam core sees beside its mounts.
     View {
-        view: mygs_library::flatpak::SteamView,
+        view: mygs_store_steam::flatpak::SteamView,
     },
     /// End the program, as TERM does.
     Stop,

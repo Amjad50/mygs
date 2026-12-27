@@ -615,6 +615,44 @@ async fn native_and_proton_recipes_keep_argument_boundaries() {
         prefix.to_string_lossy()
     );
     assert!(service.launch_recipe("uninstalled").await.is_err());
+
+    // UMU comes by itself now, with the runtime of the default Proton only. This game's Proton
+    // names another one: it goes on starting through the Steam client's folder.
+    fs::write(
+        dir.path().join("toolmanifest.vdf"),
+        r#""manifest" { "require_tool_appid" "1628350" }"#,
+    )
+    .unwrap();
+    let tools = mygs_runners::RuntimeManager::from_home().unwrap();
+    let umu = tools.root().join("umu-1.4.4/umu-run");
+    fs::create_dir_all(umu.parent().unwrap()).unwrap();
+    fs::write(&umu, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&umu, fs::Permissions::from_mode(0o700)).unwrap();
+    let installed = json!({"id":"umu-1.4.4","kind":"umu","version":"1.4.4","executable":umu});
+    fs::write(
+        umu.with_file_name("mygs-runtime.json"),
+        installed.to_string(),
+    )
+    .unwrap();
+    assert_eq!(tools.installed().unwrap().len(), 1);
+    let recipe = service.launch_recipe("fixture").await.unwrap();
+    assert_eq!(recipe.executable, proton);
+    assert_eq!(recipe.args[0], "waitforexitandrun");
+    // With that runtime here UMU can start it.
+    let data = mygs_library::home::get().data.clone().unwrap();
+    let runtime = data.join("umu/steamrt3");
+    fs::create_dir_all(runtime.join("pressure-vessel/bin")).unwrap();
+    for file in [
+        ".installed.ok",
+        "_v2-entry-point",
+        "toolmanifest.vdf",
+        "pressure-vessel/bin/pv-verify",
+    ] {
+        fs::write(runtime.join(file), "").unwrap();
+    }
+    let recipe = service.launch_recipe("fixture").await.unwrap();
+    assert_eq!(recipe.executable, umu);
+    assert_eq!(recipe.env["UMU_FOLDERS_PATH"], data.to_string_lossy());
 }
 
 #[tokio::test]
