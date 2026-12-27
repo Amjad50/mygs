@@ -287,7 +287,14 @@ fn nothing_can_be_written_beside_the_save_folders_and_a_change_is_seen() {
     let save = view.writable[0].clone();
     // In the sandbox the save folder is a mount of its own, all else is memory.
     let own = |path: &Path| path.is_dir() && path.starts_with(root.path()) && path != save;
+    let rights = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode();
+    let before = rights(&save);
     let memory = steam::Memory::make(&view, own).unwrap();
+    assert_eq!(
+        rights(&save),
+        before,
+        "the player's own folder is left alone"
+    );
     std::fs::write(user.join("My Documents/Save/new.sav"), "new").unwrap();
     assert!(memory.unchanged(), "a new save is no change of the view");
     let ways = [
@@ -361,6 +368,16 @@ fn a_view_that_cannot_be_shown_whole_is_refused() {
         !with(&many(11)) && with(&many(12)),
         "what one message carries"
     );
+}
+
+#[test]
+fn only_a_helper_of_ours_joins_the_core() {
+    let own = std::fs::read_to_string("/proc/self/status").unwrap();
+    assert!(steam::beside_us(&own));
+    assert!(!steam::beside_us(
+        "Name:\tgame\nNSpid:\t57\t5\nNSpgid:\t57\t5\n"
+    ));
+    assert!(!steam::beside_us("Name:\tgone\n"), "nothing known is no");
 }
 
 #[test]

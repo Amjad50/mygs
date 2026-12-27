@@ -219,8 +219,34 @@ pub(super) fn join(path: &Path) -> Result<Joined> {
     })
 }
 
+/// Whether the process of this `status` runs beside us. One in a sandbox has a process id there
+/// too. The core and the games see the socket, and what is started through it is not kept apart.
+pub(super) fn beside_us(status: &str) -> bool {
+    let ids = status.lines().find_map(|line| line.strip_prefix("NSpid:"));
+    ids.is_some_and(|ids| ids.split_whitespace().count() == 1)
+}
+
+fn peer(socket: &UnixStream) -> Result<i32> {
+    let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of_val(&peer) as libc::socklen_t;
+    let (level, name) = (libc::SOL_SOCKET, libc::SO_PEERCRED);
+    let rc = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            level,
+            name,
+            (&raw mut peer).cast(),
+            &mut size,
+        )
+    };
+    ensure!(rc == 0 && peer.pid > 0, "nobody known asked");
+    Ok(peer.pid)
+}
+
 /// Serves `join` for one game's helper.
 fn admit(link: &mut Link, helper: UnixStream) -> Result<()> {
+    let status = std::fs::read_to_string(format!("/proc/{}/status", peer(&helper)?))?;
+    ensure!(beside_us(&status), "asked from inside a sandbox");
     let helper = OwnedFd::from(helper);
     for starter in [false, true] {
         ensure!(readable(&helper, Duration::from_secs(2)), "nothing asked");
