@@ -89,7 +89,8 @@ DEB_DEPENDS += tuple(f'{deb}:i386' for _, _, deb in WINE32_LIBRARIES) + ('mesa-v
 UDEV_RULE = '70-mygs-controllers.rules'
 DEB_POSTINST = ('#!/bin/sh\nset -e\nif [ "$1" = configure ] && command -v udevadm >/dev/null; then\n'
                 '  udevadm control --reload-rules || true\n'
-                '  udevadm trigger --subsystem-match=hidraw --subsystem-match=misc || true\nfi\n')
+                '  udevadm trigger --subsystem-match=hidraw --subsystem-match=misc || true\n'
+                '  modprobe -qa uhid uinput 2>/dev/null || true\nfi\n')
 
 
 def source_version(root=ROOT):
