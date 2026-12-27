@@ -5,6 +5,17 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|a| a == mygs_host::mynav::FLAG) {
         std::process::exit(mygs_host::mynav::run(&args[1..])?);
     }
+    if args
+        .first()
+        .is_some_and(|a| a == mygs_host::mynav::OBSERVE_FLAG)
+    {
+        if args.len() != 3 {
+            bail!("usage: myguardian --mynav-observe PID HELPER")
+        }
+        let pid = descriptor(&args[1])?;
+        mygs_host::mynav::watch_sandbox(pid.try_into()?, args[2].clone().into());
+        return Ok(());
+    }
     // A streamed game's device view (`mygs_host::stream_controller_devices`), or a local
     // takeover's, which falls back to playing without it.
     use mygs_host::stream_controller_devices::{FLAG, LOCAL_FLAG, run_view, run_view_or_native};
@@ -23,6 +34,28 @@ fn main() -> Result<()> {
             &args[4..],
         )?;
         std::process::exit(code);
+    }
+    // A game in the Flatpak's stricter sandbox (`mygs_host::game_sandbox`).
+    use mygs_host::game_sandbox::{CLIENT_FLAG, HOLDER_FLAG, OWNER_FLAG, client, holder};
+    if let Some(flag) = args
+        .first()
+        .filter(|a| *a == CLIENT_FLAG || *a == OWNER_FLAG)
+    {
+        if args.len() < 3 || args[1] != "--" {
+            bail!("usage: myguardian --sandbox-game|--sandbox-owner -- PROGRAM [ARGS]")
+        }
+        let run = if flag == CLIENT_FLAG {
+            client::run
+        } else {
+            client::own
+        };
+        std::process::exit(run(&args[2], &args[3..])?);
+    }
+    if args.first().is_some_and(|a| a == HOLDER_FLAG) {
+        if args.len() < 4 || args[2] != "--" {
+            bail!("usage: myguardian --sandbox-holder FD -- PROGRAM [ARGS]")
+        }
+        std::process::exit(holder::run(descriptor(&args[1])?, &args[3], &args[4..])?);
     }
     if args.first().is_some_and(|a| {
         a == "--job" || a == "--job-cleanup" || a == "--job-lines" || a == "--job-cleanup-lines"

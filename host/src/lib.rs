@@ -16,6 +16,7 @@ pub mod extension_hdr;
 pub mod game_exit;
 pub mod game_identity;
 pub mod game_program;
+pub mod game_sandbox;
 pub mod gamescope_env;
 pub mod group;
 pub mod host_daemon;

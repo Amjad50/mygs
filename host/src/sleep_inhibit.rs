@@ -21,7 +21,12 @@ pub struct KeepAwake {
 
 impl KeepAwake {
     pub fn new(enabled: bool) -> Self {
-        Self::with(enabled, Box::new(systemd_inhibit))
+        let take = if mygs_library::flatpak::inside() {
+            portal_inhibit
+        } else {
+            systemd_inhibit
+        };
+        Self::with(enabled, Box::new(take))
     }
 
     pub fn with(enabled: bool, take: Take) -> Self {
@@ -60,7 +65,7 @@ impl KeepAwake {
                 if lock.is_some() {
                     "Keep awake: sleep and idle blocked while a game runs or streams"
                 } else {
-                    "Keep awake: could not block sleep (systemd-inhibit unavailable)"
+                    "Keep awake: could not block sleep"
                 },
             );
             self.held = Some(lock);
@@ -82,6 +87,34 @@ impl Drop for Inhibitor {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// A Flatpak asks the desktop. The desktop ends the block when this connection closes.
+fn portal_inhibit() -> Option<Lock> {
+    // The host's own threads run its async work, where a blocking call may not be made.
+    std::thread::spawn(portal_inhibit_blocking)
+        .join()
+        .ok()
+        .flatten()
+}
+
+fn portal_inhibit_blocking() -> Option<Lock> {
+    use zbus::zvariant::Value;
+    const SUSPEND: u32 = 4;
+    const IDLE: u32 = 8;
+    let connection = zbus::blocking::Connection::session().ok()?;
+    let options = std::collections::HashMap::from([("reason", Value::from("A game is running"))]);
+    connection
+        .call_method(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            Some("org.freedesktop.portal.Inhibit"),
+            "Inhibit",
+            &("", SUSPEND | IDLE, options),
+        )
+        .inspect_err(|error| mygs_library::log::line("host", &format!("Keep awake: {error}")))
+        .ok()?;
+    Some(Box::new(connection))
 }
 
 fn systemd_inhibit() -> Option<Lock> {

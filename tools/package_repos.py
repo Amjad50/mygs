@@ -2,7 +2,7 @@
 """The signed package repositories for dnf, apt and pacman, made from the files of one release.
 
   package_repos.py sign <release folder> --keys <GnuPG folder>          signs the RPM in place and
-                                                                        the Arch package and the deb beside it, before the release is published
+                                                                        the Arch package, the deb and the Flatpak beside them, before the release is published
   package_repos.py index <release folder> <output folder> --keys <...>  writes the indexes and the public key
 
 Only the indexes are ours to host: the packages stay on the GitHub release, where links/worker.js in the website repository
@@ -78,8 +78,8 @@ def sign(dist, keys):
     container('mygs-repo-tools:fedora45', keys, [(dist, '/dist', 'rw')],
               f'rpmsign --define "_gpg_name {fingerprint(keys)}" --define "_openpgp_sign gpg" --addsign /dist/{rpm.name} >/dev/null\n')
     # pacman follows its package to the release and looks for the signature there. apt trusts the index alone, so the
-    # deb's signature is for the step that writes it.
-    for pattern in ('mygs-*-x86_64.pkg.tar.zst', 'mygs_*_amd64.deb'):
+    # deb's signature is for the step that writes it, and so is the Flatpak's (flatpak_repo.py).
+    for pattern in ('mygs-*-x86_64.pkg.tar.zst', 'mygs_*_amd64.deb', 'MyGS-*-x86_64.flatpak'):
         package = one(dist, pattern)
         gpg(keys, '--detach-sign', '--output', f'{package}.sig', str(package))
 

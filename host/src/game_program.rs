@@ -2,7 +2,7 @@
 //! native binary. Follow the game weighs size reports by it; the game-not-started
 //! check counts the game as started once it runs.
 use mss_session::Game;
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tokio::time::{Duration, Instant};
 
@@ -294,10 +294,10 @@ impl Parents {
         self.0
             .retain(|pid, ppid| listed.contains(pid) && (*ppid == 0 || listed.contains(ppid)));
         for pid in listed {
-            if let Entry::Vacant(new) = self.0.entry(pid)
-                && let Some(ppid) = parent(proc, pid)
-            {
-                new.insert(ppid);
+            // A Flatpak's sandbox names its owner only once its program runs, so it is looked at again.
+            let unknown = self.0.get(&pid).is_none_or(|ppid| *ppid == 0);
+            if unknown && let Some(ppid) = parent(proc, pid) {
+                self.0.insert(pid, ppid);
             }
         }
         let mut found = vec![root];
@@ -316,7 +316,12 @@ impl Parents {
 }
 
 fn parent(proc: &Path, pid: u32) -> Option<u32> {
-    parent_of(&std::fs::read_to_string(proc.join(pid.to_string()).join("stat")).ok()?)
+    let parent =
+        parent_of(&std::fs::read_to_string(proc.join(pid.to_string()).join("stat")).ok()?)?;
+    match parent {
+        0 => Some(crate::game_sandbox::owner(proc, pid).unwrap_or(0)),
+        parent => Some(parent),
+    }
 }
 
 /// The parent pid in a `stat` line: the name may hold spaces and parentheses, so fields

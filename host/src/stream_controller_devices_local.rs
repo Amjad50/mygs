@@ -231,6 +231,12 @@ fn native(program: &Path, args: &[OsString], why: &str) -> Result<i32> {
         "own the game's processes",
     )?;
     let mut command = std::process::Command::new(program);
+    if mygs_library::flatpak::inside() {
+        command = std::process::Command::new(std::env::current_exe()?);
+        command
+            .args([crate::game_sandbox::OWNER_FLAG, "--"])
+            .arg(program);
+    }
     command.args(args);
     unsafe {
         use std::os::unix::process::CommandExt;

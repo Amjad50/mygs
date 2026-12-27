@@ -1,0 +1,471 @@
+use super::channel::{Fault, Message, Peer, pair, receive, send};
+use super::holder::Held;
+use super::portal::{folders, holder_command, limited, named, needed};
+use super::*;
+use crate::stream_controller_devices::Nodes;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+fn null() -> OwnedFd {
+    std::fs::File::open("/dev/null").unwrap().into()
+}
+fn show(node: &str) -> Message {
+    Message::Show { node: node.into() }
+}
+fn hide(node: &str) -> Message {
+    Message::Hide { node: node.into() }
+}
+
+#[test]
+fn a_shown_controller_is_the_device_and_leaves_no_name_behind() {
+    let dev = tempfile::tempdir().unwrap();
+    let mut held = Held::new(dev.path()).unwrap();
+    for node in ["input/event7", "hidraw3"] {
+        let path = dev.path().join(node);
+        held.apply(show(node), Some(null())).unwrap();
+        let seen = std::fs::metadata(&path).unwrap();
+        assert!(seen.file_type().is_char_device());
+        assert_eq!(seen.rdev(), std::fs::metadata("/dev/null").unwrap().rdev());
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(held.apply(show(node), Some(null())).is_err(), "shown twice");
+        held.apply(hide(node), None).unwrap();
+        assert!(std::fs::symlink_metadata(&path).is_err());
+        held.apply(hide(node), None).unwrap();
+    }
+}
+
+#[test]
+fn only_controller_names_are_shown() {
+    let dev = tempfile::tempdir().unwrap();
+    let mut held = Held::new(dev.path()).unwrap();
+    for node in [
+        "uinput",
+        "input/../uinput",
+        "input/mice",
+        "snd/seq",
+        "/etc/passwd",
+    ] {
+        assert!(held.apply(show(node), Some(null())).is_err(), "{node}");
+    }
+    assert!(
+        held.apply(show("input/event1"), None).is_err(),
+        "no descriptor"
+    );
+}
+
+#[test]
+fn the_game_cannot_steer_the_holder_with_links() {
+    let (dev, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut held = Held::new(dev.path()).unwrap();
+    std::fs::write(elsewhere.path().join("event2"), "owner").unwrap();
+    held.apply(show("input/event2"), Some(null())).unwrap();
+    std::fs::rename(dev.path().join("input"), dev.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), dev.path().join("input")).unwrap();
+    assert!(held.apply(show("input/event1"), Some(null())).is_err());
+    assert!(held.apply(hide("input/event2"), None).is_err());
+    let left: Vec<_> = std::fs::read_dir(elsewhere.path())
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(left.len(), 1, "nothing was made or removed there");
+    // Withdrawn all the same: the holder no longer has the device.
+    assert!(held.nodes.is_empty());
+    // A name the game made is not replaced.
+    std::fs::write(dev.path().join("hidraw1"), "game").unwrap();
+    assert!(held.apply(show("hidraw1"), Some(null())).is_err());
+    assert_eq!(std::fs::read(dev.path().join("hidraw1")).unwrap(), b"game");
+}
+
+#[test]
+fn a_streamed_game_never_shares_the_desktop() {
+    use super::portal::shared;
+    assert_eq!(shared(Player::Stream, false), 4);
+    assert_eq!(shared(Player::Stream, true), 4);
+    assert_eq!(
+        shared(Player::Shared, true),
+        4 | 2,
+        "in its own window here"
+    );
+    assert_eq!(shared(Player::Shared, false), 4 | 2 | 1);
+}
+
+fn soon() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(5)
+}
+fn done(socket: &OwnedFd, number: u64) {
+    send(socket, number, &Message::Done, None, 0).unwrap();
+}
+
+#[test]
+fn messages_carry_a_descriptor_and_a_gone_holder_is_noticed() {
+    let (ours, theirs) = pair().unwrap();
+    let mut peer = Peer::new(ours);
+    let first = peer.ask(&show("hidraw0"), Some(null().as_fd())).unwrap();
+    let (number, message, given) = receive(&theirs).unwrap().unwrap();
+    assert_eq!((number, message), (first, show("hidraw0")));
+    let meta = std::fs::File::from(given.unwrap()).metadata().unwrap();
+    assert!(meta.file_type().is_char_device());
+    done(&theirs, number);
+    assert_eq!(peer.answer(first, soon()), Ok(()));
+    let second = peer.ask(&hide("hidraw0"), None).unwrap();
+    let error = "no".to_owned();
+    send(&theirs, second, &Message::Failed { error }, None, 0).unwrap();
+    assert_eq!(
+        peer.answer(second, soon()),
+        Err(Fault::Refused("no".into()))
+    );
+    let third = peer.ask(&hide("hidraw0"), None).unwrap();
+    drop(theirs);
+    assert_eq!(peer.answer(third, soon()), Err(Fault::Gone));
+    assert_eq!(peer.ask(&hide("hidraw0"), None), Err(Fault::Gone));
+}
+
+#[test]
+fn a_late_answer_is_not_taken_for_the_next() {
+    let (ours, theirs) = pair().unwrap();
+    let mut peer = Peer::new(ours);
+    let first = peer.ask(&hide("hidraw0"), None).unwrap();
+    assert_eq!(
+        peer.answer(first, std::time::Instant::now()),
+        Err(Fault::Slow)
+    );
+    let second = peer.ask(&hide("hidraw1"), None).unwrap();
+    done(&theirs, first);
+    let error = "second".to_owned();
+    send(&theirs, second, &Message::Failed { error }, None, 0).unwrap();
+    assert_eq!(
+        peer.answer(second, soon()),
+        Err(Fault::Refused("second".into()))
+    );
+}
+
+/// Real nodes over the test's own `/dev`, and one holder that has said nothing yet.
+fn nodes_with_holder(
+    real: &Path,
+) -> (
+    SandboxNodes,
+    Arc<Mutex<super::portal::Shown>>,
+    Peer,
+    OwnedFd,
+) {
+    let shown: Arc<Mutex<super::portal::Shown>> = Arc::default();
+    let nodes = SandboxNodes::new(real, shown.clone()).unwrap();
+    let (ours, theirs) = pair().unwrap();
+    (nodes, shown, Peer::new(ours), theirs)
+}
+
+#[test]
+fn a_slow_holder_keeps_a_controller_from_counting_as_withdrawn() {
+    let real = tempfile::tempdir().unwrap();
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real.path());
+    shown.lock().unwrap().holders.push(peer);
+    let error = nodes.withdraw("hidraw9").unwrap_err();
+    assert!(error.to_string().contains("not answered"), "{error}");
+    assert_eq!(shown.lock().unwrap().holders.len(), 1, "it is not gone");
+    // A controller has several nodes: the next ones do not wait as long again.
+    let began = std::time::Instant::now();
+    for node in ["input/event1", "input/event2", "input/js0"] {
+        assert!(nodes.withdraw(node).is_err());
+    }
+    assert!(began.elapsed() < std::time::Duration::from_millis(500));
+    // The view asks again until it is done.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    // It runs again: the first message late, the repeated one in time, and later ones too.
+    let holder = std::thread::spawn(move || {
+        let mut seen = vec![];
+        while let Some((number, message, _)) = receive(&theirs).unwrap() {
+            done(&theirs, number);
+            seen.push(message);
+        }
+        seen
+    });
+    nodes.withdraw("hidraw9").unwrap();
+    nodes.withdraw("hidraw8").unwrap();
+    shown.lock().unwrap().holders.clear();
+    let seen = holder.join().unwrap();
+    assert_eq!(seen[..2], [hide("hidraw9"), hide("input/event1")]);
+    assert_eq!(seen[4..], [hide("hidraw9"), hide("hidraw8")]);
+}
+
+#[test]
+fn a_leave_beside_a_holder_that_is_slow_at_its_start_is_answered_in_time() {
+    let real = tempfile::tempdir().unwrap();
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real.path());
+    let start = Message::Start {
+        cwd: "/".into(),
+        env: Default::default(),
+    };
+    send(&theirs, 0, &Message::Ready, None, 0).unwrap();
+    let known = shown.clone();
+    let meeting = std::thread::spawn(move || super::portal::meet(peer, &known, &start));
+    // Start was sent, so the meeting has the lock and waits for the answer.
+    assert!(matches!(
+        receive(&theirs).unwrap().unwrap().1,
+        Message::Start { .. }
+    ));
+    let began = std::time::Instant::now();
+    assert!(nodes.withdraw("hidraw9").is_err());
+    // The host gives up after 2 s.
+    assert!(began.elapsed() < std::time::Duration::from_millis(1500));
+    assert!(meeting.join().unwrap().is_err());
+    assert_eq!(shown.lock().unwrap().holders.len(), 1);
+}
+
+#[test]
+fn players_come_and_go_while_a_container_starts() {
+    let real = tempfile::tempdir().unwrap();
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real.path());
+    let start = Message::Start {
+        cwd: "/".into(),
+        env: Default::default(),
+    };
+    let (known, first) = (shown.clone(), start.clone());
+    let meeting = std::thread::spawn(move || super::portal::meet(peer, &known, &first));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let began = std::time::Instant::now();
+    nodes.withdraw("hidraw9").unwrap();
+    assert!(
+        began.elapsed() < std::time::Duration::from_millis(500),
+        "it waited"
+    );
+    send(&theirs, 0, &Message::Ready, None, 0).unwrap();
+    let (number, message, _) = receive(&theirs).unwrap().unwrap();
+    assert_eq!(message, start);
+    done(&theirs, number);
+    meeting.join().unwrap().unwrap();
+    assert_eq!(shown.lock().unwrap().holders.len(), 1);
+}
+
+#[test]
+fn no_game_sees_our_processes_and_a_shared_one_is_strict() {
+    // Proton's container asks to share process ids both ways.
+    assert_eq!(limited(Player::Stream, 128), 4 | 16 | 32);
+    assert_eq!(limited(Player::Shared, 128), 4 | 16 | 32);
+    assert_eq!(
+        limited(Player::Here, 128),
+        16 | 32,
+        "every device, still its own processes"
+    );
+    let wishes = limited(Player::Stream, 1 | 256) & (1 | 256);
+    assert_eq!(wishes, 1 | 256, "its own wishes stay");
+}
+
+#[test]
+fn the_observer_runs_as_the_holder_was_started() {
+    let text = |command: Option<Vec<std::ffi::OsString>>| {
+        let parts = command.unwrap();
+        parts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let line = b"/run/parent/ld.so\0--library-path\0/l\0/run/parent/app/x/myguardian\0--sandbox-holder\09\0--\0game\0";
+    assert_eq!(
+        text(super::holder::observer(line, 42)),
+        "/run/parent/ld.so --library-path /l /run/parent/app/x/myguardian --mynav-observe 42 /run/parent/app/x/mynav.exe"
+    );
+    let line = b"/app/x/myguardian\0--sandbox-holder\09\0--\0game\0--sandbox-holder\0";
+    assert_eq!(
+        text(super::holder::observer(line, 7)),
+        "/app/x/myguardian --mynav-observe 7 /app/x/mynav.exe"
+    );
+}
+
+#[test]
+fn a_game_gets_the_folders_the_flatpak_may_use() {
+    let info = "[Application]\nfilesystems=/wrong;\n[Context]\nshared=network;\n\
+                filesystems=xdg-run/pipewire-0;/run/udev:ro;/mnt;~/Games:create;!/media;host;\n[Instance]\n";
+    let found = folders(info, Path::new("/home/u"));
+    let found: Vec<_> = found
+        .iter()
+        .map(|(p, w)| (p.to_str().unwrap(), *w))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("/run/udev", false),
+            ("/mnt", true),
+            ("/home/u/Games", true)
+        ]
+    );
+    assert!(folders("", Path::new("/home/u")).is_empty());
+}
+
+#[test]
+fn a_start_gets_the_folders_it_names_and_no_others() {
+    let start = [
+        "/mnt/drive/Games/One\0",
+        "--data=/media/usb/save:/usr/lib",
+        r"Z:\mnt\second\Two\two.exe",
+        "/home/u/Steam/steamapps/common/Three/three",
+        "relative/mnt/x",
+    ];
+    let named = named(start);
+    assert!(named.contains(Path::new("/mnt/second/Two/two.exe")));
+    assert!(named.contains(Path::new("/media/usb/save")));
+    let allowed = ["/mnt", "/media", "/run/media", "/home/u/Steam"].map(|p| (p.into(), true));
+    // The drives' own folders belong to root.
+    let usable = |path: &Path| {
+        !["/mnt", "/media", "/media/usb"]
+            .iter()
+            .any(|p| path == Path::new(p))
+    };
+    let found = needed(&allowed, &named, usable);
+    let mut found: Vec<_> = found.iter().map(|p| p.to_str().unwrap()).collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "/home/u/Steam",
+            "/media/usb/save",
+            "/mnt/drive",
+            "/mnt/second"
+        ]
+    );
+    // One folder once, and nothing that is only to be read.
+    let twice = super::portal::named(["/g/a/x", "/g/a/y", "/g"]);
+    assert_eq!(
+        needed(&[("/g".into(), true)], &twice, |_| true),
+        [Path::new("/g")]
+    );
+    assert!(needed(&[("/g".into(), false)], &twice, |_| true).is_empty());
+    let deep = super::portal::named(["/g/a/x"]);
+    assert!(needed(&[("/g".into(), true)], &deep, |_| false).is_empty());
+}
+
+#[test]
+fn drives_that_nobody_named_are_found_in_folders_of_root() {
+    let root = tempfile::tempdir().unwrap();
+    let at = |path: &str| root.path().join(path);
+    for path in ["mnt/drive/Games", "media/u/usb", "media/u/other", "own/x"] {
+        std::fs::create_dir_all(at(path)).unwrap();
+    }
+    let allowed = ["mnt", "media", "own", "gone"].map(|p| (at(p), true));
+    let closed = [at("mnt"), at("media"), at("media/u"), at("gone")];
+    let found = super::portal::others(&allowed, |path| !closed.iter().any(|c| c == path));
+    let expected = ["own", "mnt/drive", "media/u/other", "media/u/usb"].map(at);
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn the_holder_brings_its_own_libraries_into_protons_container() {
+    let own = Path::new("/app/lib/mygs/libexec/myguardian");
+    let text = |usr| {
+        let parts = holder_command(own, 9, usr);
+        parts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(
+        text(false),
+        "/app/lib/mygs/libexec/myguardian --sandbox-holder 9 --"
+    );
+    let inside = text(true);
+    assert!(inside.starts_with("/run/parent/usr/lib/x86_64-linux-gnu/ld-linux"));
+    assert!(inside.ends_with("/run/parent/app/lib/mygs/libexec/myguardian --sandbox-holder 9 --"));
+}
+
+#[test]
+fn the_wrapped_game_keeps_every_argument() {
+    let (program, args) = with_helper(
+        Path::new("/x/myguardian"),
+        CLIENT_FLAG,
+        "/g/run".into(),
+        vec!["--".into(), "a b".into()],
+    );
+    assert_eq!(program, "/x/myguardian");
+    assert_eq!(args, ["--sandbox-game", "--", "/g/run", "--", "a b"]);
+    // Outside a Flatpak nothing changes.
+    let same = command("/g/run".into(), vec!["x".into()]).unwrap();
+    assert_eq!(same, ("/g/run".to_owned(), vec!["x".to_owned()]));
+}
+
+#[test]
+fn a_sandboxs_end_reads_as_a_shells_exit_code() {
+    assert_eq!(super::client::exit_code(3 << 8), 3);
+    assert_eq!(super::client::exit_code(libc::SIGSEGV), 139);
+}
+
+#[test]
+fn a_sandbox_without_a_parent_belongs_to_the_process_it_names() {
+    let proc = tempfile::tempdir().unwrap();
+    let process = |pid: u32, parent: u32, children: &str, environ: &str| {
+        let folder = proc.path().join(pid.to_string());
+        std::fs::create_dir_all(folder.join(format!("task/{pid}"))).unwrap();
+        std::fs::write(folder.join("stat"), format!("{pid} (x) S {parent} 0")).unwrap();
+        std::fs::write(folder.join(format!("task/{pid}/children")), children).unwrap();
+        std::fs::write(folder.join("environ"), environ).unwrap();
+    };
+    process(1, 0, "10 ", "MYGS_SANDBOX_OWNER=20\0");
+    process(10, 1, "20 ", "");
+    process(20, 10, "", "");
+    process(30, 0, "31 ", "");
+    process(
+        31,
+        30,
+        "32 ",
+        "A=1\0MYGS_SANDBOX_OWNER=20\0MYGS_SANDBOX_NUMBER=4\0",
+    );
+    process(32, 31, "", "A=1\0MYGS_SANDBOX_OWNER=20\0");
+    // Another game's, and one that names nobody.
+    process(40, 0, "41 ", "");
+    process(41, 40, "", "MYGS_SANDBOX_OWNER=99\0");
+    process(50, 0, "", "");
+    assert_eq!(owner(proc.path(), 30), Some(20));
+    let ours = owned(proc.path(), 20);
+    let ours: Vec<_> = ours
+        .iter()
+        .map(|s| (s.first, s.program, s.number))
+        .collect();
+    assert_eq!(
+        ours,
+        [(30, 31, Some(4))],
+        "the program inside, not the process around it"
+    );
+    assert!(owned(proc.path(), 10).is_empty());
+    assert_eq!(owner(proc.path(), 1), None);
+    assert_eq!(owner(proc.path(), 50), None);
+    let tree = crate::game_program::descendants(proc.path(), 10);
+    assert_eq!(tree, [10, 20, 30, 31, 32]);
+}
+
+#[test]
+fn a_variable_is_read_whole_and_by_its_whole_name() {
+    let environ = b"XDISPLAY=:1\0DISPLAY=:7\0DISPLAY_X=3\0EMPTY=\0";
+    let read = |name| super::portal::variable(environ, name);
+    assert_eq!(read("DISPLAY").as_deref(), Some(":7"));
+    assert_eq!(read("EMPTY").as_deref(), Some(""));
+    assert_eq!(read("DISP"), None);
+}
+
+/// `real` has `hidraw9` and `input/event20` with device `number` (a namespace's test calls this).
+pub(crate) fn nodes_are_checked_and_given(real: &Path, number: u64) {
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real);
+    shown.lock().unwrap().holders.push(peer);
+    assert_eq!(nodes.real("hidraw9"), Some(number));
+    assert!(
+        nodes.expose("hidraw9", number + 1).is_err(),
+        "another device has the name"
+    );
+    assert!(nodes.expose("hidraw8", number).is_err(), "gone");
+    let game = tempfile::tempdir().unwrap();
+    let mut held = Held::new(game.path()).unwrap();
+    let holder = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (number, message, given) = receive(&theirs).unwrap().unwrap();
+            held.apply(message, given).unwrap();
+            done(&theirs, number);
+        }
+        // Nothing of the refused ones came.
+        (held.nodes.keys().cloned().collect::<Vec<_>>(), theirs)
+    });
+    nodes.expose("hidraw9", number).unwrap();
+    nodes.expose("input/event20", number).unwrap();
+    let (held, _socket) = holder.join().unwrap();
+    assert_eq!(held, ["hidraw9", "input/event20"]);
+}

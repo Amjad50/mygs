@@ -295,6 +295,52 @@ fn mynav_stop_crosses_spawn_once() {
     assert_eq!(publish_child(&AtomicI32::new(0), 123), None);
 }
 
+/// Collects every ended child, and the exit code of `pid` among them. True when none is left:
+/// the whole game has exited.
+pub(crate) fn reap(pid: i32, code: &mut i32) -> bool {
+    loop {
+        let mut status = 0;
+        let reaped = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        if reaped == pid {
+            *code = if libc::WIFEXITED(status) {
+                libc::WEXITSTATUS(status)
+            } else {
+                128 + libc::WTERMSIG(status)
+            };
+        }
+        if reaped <= 0 {
+            return reaped < 0;
+        }
+    }
+}
+
+/// Whether `pid` is the last child of this process.
+pub(crate) fn only_child(pid: i32) -> bool {
+    let threads = std::fs::read_dir("/proc/self/task").into_iter().flatten();
+    let lists: Vec<String> = threads
+        .flatten()
+        .filter_map(|thread| std::fs::read_to_string(thread.path().join("children")).ok())
+        .collect();
+    only(&lists, pid)
+}
+
+fn only(lists: &[String], pid: i32) -> bool {
+    let children = lists.iter().flat_map(|list| list.split_whitespace());
+    children.eq([pid.to_string().as_str()])
+}
+
+#[test]
+fn the_games_end_is_seen_beside_a_helper_of_ours() {
+    let lists = |all: &[&str]| all.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
+    assert!(only(&lists(&["", "42 "]), 42), "the game is gone");
+    assert!(!only(&lists(&["42 ", "43 "]), 42));
+    assert!(!only(&lists(&["7 42 "]), 42));
+    assert!(
+        !only(&lists(&[]), 42),
+        "not even the helper: nothing is certain"
+    );
+}
+
 /// `myguardian --device-view`: cover `/dev`, report `ready`, apply grants until `start`,
 /// start the game, then keep serving grants until every process of the game has exited.
 /// Returns the game's exit code.
@@ -312,13 +358,48 @@ fn serve_view(
     local: bool,
     started: impl FnOnce(),
 ) -> Result<i32> {
-    let namespace = match cover_dev() {
-        Ok(namespace) => namespace,
-        Err(e) => {
-            let _ = writeln!(stream, "error {}", one_line(&e));
-            return Err(e);
-        }
+    let mut failed = |e: anyhow::Error| {
+        let _ = writeln!(stream, "error {}", one_line(&e));
+        e
     };
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    if !mygs_library::flatpak::inside() {
+        let namespace = cover_dev().map_err(failed)?;
+        return serve_nodes(stream, namespace, command, local, None, started);
+    }
+    use crate::game_sandbox::{Player, Sandbox};
+    let player = if local {
+        Player::Shared
+    } else {
+        Player::Stream
+    };
+    let sandbox = Sandbox::start(player).map_err(&mut failed)?;
+    let nodes = sandbox.nodes().map_err(&mut failed)?;
+    if local {
+        // A streamed game's command enters the sandbox by itself, after the launch guard.
+        command =
+            std::process::Command::new(std::env::current_exe().map_err(|e| failed(e.into()))?);
+        command
+            .args([crate::game_sandbox::CLIENT_FLAG, "--"])
+            .arg(program)
+            .args(args);
+    }
+    let (name, address) = sandbox.variable();
+    command.env(name, address);
+    serve_nodes(stream, nodes, command, local, Some(sandbox.bus()), started)
+}
+
+/// `serve_view` once `nodes` can show controllers to `command`, the game. `helper` is a child of
+/// this process that does not belong to it.
+fn serve_nodes(
+    mut stream: std::os::unix::net::UnixStream,
+    nodes: impl Nodes,
+    mut command: std::process::Command,
+    local: bool,
+    helper: Option<i32>,
+    started: impl FnOnce(),
+) -> Result<i32> {
     // Keeps the game out of this process's descriptors, the real /dev handle among them.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     writeln!(stream, "ready")?;
@@ -332,7 +413,7 @@ fn serve_view(
             }
         }
     });
-    let mut view = View::new("/sys", namespace);
+    let mut view = View::new("/sys", nodes);
     if local {
         view = view.local();
     }
@@ -353,8 +434,6 @@ fn serve_view(
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
         "own the game's processes",
     )?;
-    let mut command = std::process::Command::new(program);
-    command.args(args);
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(|| {
@@ -387,22 +466,10 @@ fn serve_view(
     let mut code = 1;
     let mut connected = true;
     loop {
-        loop {
-            let mut status = 0;
-            let reaped = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-            if reaped == pid {
-                code = if libc::WIFEXITED(status) {
-                    libc::WEXITSTATUS(status)
-                } else {
-                    128 + libc::WTERMSIG(status)
-                };
-            }
-            if reaped < 0 {
-                return Ok(code); // ECHILD: the whole game has exited
-            }
-            if reaped == 0 {
-                break;
-            }
+        if (reap(pid, &mut code) || helper.is_some_and(only_child))
+            && !(helper.is_some() && crate::game_sandbox::any_left())
+        {
+            return Ok(code);
         }
         if connected {
             match incoming.recv_timeout(SYNC_INTERVAL) {

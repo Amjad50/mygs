@@ -87,12 +87,16 @@ The results go to `local/`, which git ignores.
 tools/release.py --build --gamescope-runtime local/runtime/streamscope
 ```
 
-This builds the RPM, the deb, the Arch package, the AppImage, the tar and the Android apps into `local/dist/`. It needs Docker for
+This builds the RPM, the deb, the Arch package, the AppImage, the Flatpak, the tar and the Android apps into `local/dist/`. It needs Docker for
 the package tools.
 
 `packaging/check-system` travels in all of them. The AppImage and the tar's `install.sh` run it to name missing system
 packages. It compares the system with what the RPM, the deb and the Arch package ask for, so a new dependency goes into
 `packaging/mygs-desktop.spec`, `packaging/PKGBUILD` and `DEB_DEPENDS` in `tools/release.py`, and nowhere else.
+
+The Flatpak (`packaging/flatpak/`) is built from the same files by Flatpak's builder, in an installation of its own in
+`~/.cache/mygs-release/flatpak`. The first build downloads several gigabytes there. `tools/flatpak_repo.py` makes a signed
+repository from the finished file.
 
 The `aur/` folder beside the packages holds the AUR package `mygs-bin`: `PKGBUILD`, `.SRCINFO` and `mygs-bin.install`. It
 downloads the Arch package of the GitHub release and checks its SHA-256, so publish the release first. To try it, run

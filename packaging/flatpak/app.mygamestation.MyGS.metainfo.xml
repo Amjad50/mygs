@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.mygamestation.MyGS</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND LicenseRef-proprietary=https://docs.nvidia.com/cuda/eula/index.html</project_license>
+  <name>MyGS</name>
+  <summary>Your games. Every screen</summary>
+  <developer id="app.mygamestation">
+    <name>My Game Station</name>
+  </developer>
+  <description>
+    <p>MyGS is one place for every game: Steam, Epic Games, GOG, Amazon Games, emulators and your own games in one library.</p>
+    <p>It also streams your games between your devices, to another PC, a phone or a TV.</p>
+  </description>
+  <launchable type="desktop-id">app.mygamestation.MyGS.desktop</launchable>
+  <url type="homepage">https://github.com/my-game-station/mygs</url>
+  <url type="bugtracker">https://github.com/my-game-station/mygs/issues</url>
+  <url type="vcs-browser">https://github.com/my-game-station/mygs</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

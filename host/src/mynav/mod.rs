@@ -20,6 +20,8 @@ pub(crate) const SOCKET: &str = "MYGS_STREAMSCOPE_HIGHLIGHT_SOCKET";
 pub const FLAG: &str = "--mynav";
 
 const DIAGNOSTIC: &str = "MYGS_NAV_DIAGNOSTIC";
+/// Asks the first program of a Flatpak's sandbox to observe that sandbox (`watch_sandbox`).
+const OBSERVE: &str = "MYGS_NAV_OBSERVE";
 
 /// One fixed line per cause. Helper and Wine text never reaches the log.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -211,17 +213,21 @@ fn wrap(game: &mut mss_session::Game, local: Option<&Path>, guardian: &str) {
 pub fn run(args: &[OsString]) -> Result<i32> {
     let prefixes = prefixes(|key| std::env::var_os(key));
     crate::stream_controller_devices::prepare_signals();
-    let mut game = std::process::Command::new(args.first().context("missing game")?)
-        .args(&args[1..])
-        .env_remove(SOCKET)
-        .env_remove(DIAGNOSTIC)
-        .spawn()?;
+    let mut game = std::process::Command::new(args.first().context("missing game")?);
+    game.args(&args[1..]);
+    if mygs_library::flatpak::inside() {
+        // Proton's container is a sandbox beside this one there, and nothing can enter it.
+        game.env(OBSERVE, "1");
+    } else {
+        forget(&mut game);
+    }
+    let mut game = game.spawn()?;
     let pid = game.id();
     // Without a launch guard, the stop TERMs this process: Proton must get it too.
     crate::stream_controller_devices::forward_signals(pid as i32);
     if std::thread::Builder::new()
         .name("mynav".into())
-        .spawn(move || observe(pid, &prefixes))
+        .spawn(move || observe(pid, &prefixes, programs::mynav()))
         .is_err()
     {
         report(Cause::Observer, 0);
@@ -240,6 +246,26 @@ pub fn run(args: &[OsString]) -> Result<i32> {
         return Ok(128 + signal);
     }
     Ok(status.code().unwrap_or(1))
+}
+
+/// The observer's variables are not the game's.
+pub(crate) fn forget(command: &mut std::process::Command) {
+    for name in [SOCKET, DIAGNOSTIC, OBSERVE] {
+        command.env_remove(name);
+    }
+}
+
+/// Whether the first program of a sandbox is asked to observe it.
+pub(crate) fn wanted() -> bool {
+    std::env::var_os(OBSERVE).is_some()
+}
+
+/// `myguardian --mynav-observe PID`, started in the game's own sandbox by its first program:
+/// Wine, the controllers and `helper` are all there.
+pub const OBSERVE_FLAG: &str = "--mynav-observe";
+pub fn watch_sandbox(pid: u32, helper: PathBuf) {
+    let prefixes = prefixes(|key| std::env::var_os(key));
+    observe(pid, &prefixes, Some(helper));
 }
 
 /// Prefixes the game's Wine may run in: plain Wine and UMU name WINEPREFIX,
@@ -265,9 +291,9 @@ const SETUP_ATTEMPTS: usize = 300;
 
 /// Runs until the guardian exits with the game: Wine may appear late (first
 /// run, prefix update) and a helper that ends is started again, a few times.
-fn observe(pid: u32, prefixes: &[PathBuf]) {
+fn observe(pid: u32, prefixes: &[PathBuf], helper: Option<PathBuf>) {
     let (Some(helper), Ok(runtime)) = (
-        programs::mynav(),
+        helper,
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build(),
@@ -286,7 +312,8 @@ fn observe(pid: u32, prefixes: &[PathBuf]) {
     let proc = Path::new("/proc");
     let mut parents = crate::game_program::Parents::default();
     let mut sampler = None;
-    let mut warned = false;
+    // In a Flatpak the outer observer finds nothing when the game has a container, which is fine.
+    let mut warned = mygs_library::flatpak::inside();
     supervise(
         || {
             let start = std::time::Instant::now();
@@ -516,6 +543,10 @@ fn enter(command: &mut Command, process: &Path) -> Option<()> {
     };
     if user.is_none() && mount.is_none() {
         return Some(());
+    }
+    if mygs_library::flatpak::inside() {
+        // The container's own observer has this one.
+        return None;
     }
     // shortcut: no automated test enters a real container, the live UMU check covers it.
     unsafe {

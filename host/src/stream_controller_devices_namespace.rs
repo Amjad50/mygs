@@ -158,10 +158,25 @@ impl DevNamespace {
         })
     }
 }
+/// The device number of `node` in the folder `dev`, when it is a character device.
+pub(crate) fn char_device(dev: &std::os::fd::OwnedFd, node: &str) -> Option<u64> {
+    use std::os::fd::AsRawFd;
+    let name = CString::new(node).ok()?;
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::fstatat(
+            dev.as_raw_fd(),
+            name.as_ptr(),
+            &mut stat,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    (rc == 0 && stat.st_mode & libc::S_IFMT == libc::S_IFCHR).then_some(stat.st_rdev)
+}
 pub(super) fn c_path(path: &Path) -> Result<CString> {
     Ok(CString::new(path.as_os_str().as_bytes())?)
 }
-pub(super) fn check(rc: libc::c_int, what: &str) -> Result<()> {
+pub(crate) fn check(rc: libc::c_int, what: &str) -> Result<()> {
     if rc != 0 {
         bail!("{what}: {}", std::io::Error::last_os_error());
     }
@@ -185,18 +200,7 @@ pub(super) fn bind(source: &Path, target: &Path, recursive: bool) -> Result<()> 
 }
 impl Nodes for DevNamespace {
     fn real(&self, node: &str) -> Option<u64> {
-        use std::os::fd::AsRawFd;
-        let name = CString::new(node).ok()?;
-        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-        let rc = unsafe {
-            libc::fstatat(
-                self.real.as_raw_fd(),
-                name.as_ptr(),
-                &mut stat,
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        };
-        (rc == 0 && stat.st_mode & libc::S_IFMT == libc::S_IFCHR).then_some(stat.st_rdev)
+        char_device(&self.real, node)
     }
     fn expose(&mut self, node: &str, number: u64) -> Result<()> {
         use std::os::fd::AsRawFd;

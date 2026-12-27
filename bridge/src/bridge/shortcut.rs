@@ -25,6 +25,7 @@ pub(super) fn create(p: &Value) -> Result<Value> {
         title,
         &crate::app::launcher_exec().map_err(anyhow::Error::msg)?,
         &link.uri(),
+        crate::instance()?.app_id,
     );
     let dir = applications();
     std::fs::create_dir_all(&dir)?;
@@ -126,14 +127,14 @@ pub(crate) fn quote(arg: &str) -> String {
 /// A desktop entry whose `Exec` quotes and escapes both arguments (Desktop Entry spec,
 /// "The Exec key"): reserved characters are backslash-escaped inside double quotes, `%`
 /// doubled, and the whole value escaped again as a string value.
-pub(super) fn desktop_entry(title: &str, program: &Path, link: &str) -> String {
+pub(super) fn desktop_entry(title: &str, program: &Path, link: &str, icon: &str) -> String {
     let name: String = title
         .chars()
         .filter(|c| !c.is_control())
         .collect::<String>()
         .replace('\\', "\\\\");
     format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec={} {}\nIcon=app.mygs.desktop\nCategories=Game;\nTerminal=false\n",
+        "[Desktop Entry]\nType=Application\nName={name}\nExec={} {}\nIcon={icon}\nCategories=Game;\nTerminal=false\n",
         quote(&program.to_string_lossy()),
         quote(link)
     )
@@ -149,6 +150,7 @@ mod tests {
             "Astro\nBot \\ 2",
             Path::new("/home/a b/$x/myclient"),
             "mygs://play?host=ab&source=my%20store&game=c\"d",
+            "app.mygs.desktop",
         );
         assert_eq!(
             entry,
