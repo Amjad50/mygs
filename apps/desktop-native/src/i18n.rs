@@ -598,7 +598,8 @@ mod tests {
             "Page Up",
             "Page Down",
         ];
-        // Names of animations and requests, log lines, a layout's name on the host, an example,
+        // Names of animations and requests, log lines, a layout's name on the host, an example, a
+        // folder of the system,
         // the end of a host's sentence.
         const CODE: &[&str] = &[
             "section slide",
@@ -610,6 +611,7 @@ mod tests {
             "queue reorder",
             "Custom",
             "GameName/saves",
+            "Applications",
             "Moving",
             "desktop autostart entry",
             "no device id",

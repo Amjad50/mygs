@@ -5,6 +5,7 @@ use crate::views::onboarding::Msg;
 pub const SCENES: &[Scene] = &[
     Scene("onboarding/looking", "a", |r| start(r, "start")),
     Scene("onboarding/1-install", "*mzh", |r| {
+        r.app.onboarding.leaves = Some("Downloads".into());
         start(r, "start");
         steps(r, image(), false);
     }),
@@ -157,6 +158,7 @@ fn needs(apply: bool, items: &[&str]) -> Value {
             "firewall" => json!([
                 {"label": "firewalld", "command": "sudo firewall-cmd --permanent --add-port=47800-47810/udp && sudo firewall-cmd --reload"},
                 {"label": "ufw", "command": "sudo ufw allow 47800:47810/udp"}]),
+            "menu" => json!([]),
             _ => {
                 json!([{"command": "sudo install -m 644 60-mygs.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger"}])
             }

@@ -102,6 +102,7 @@ fn shape(item: &Toast) -> RowShape {
         action: item.action.is_some(),
         // A question's second answer sits where an event has Dismiss.
         dismiss: item.kind == Kind::Event
+            || matches!(&item.action, Some(Action::SetUp(_)))
             || matches!(&item.action, Some(Action::Ask(card)) if card.answers.len() == 2),
     }
 }
@@ -269,7 +270,7 @@ pub fn take(app: &mut App, id: &str, action: Option<Action>) -> Task<Message> {
                 app, &id,
             ));
         }
-        Open::SetUp => crate::views::onboarding::open_install(app),
+        Open::SetUp => tasks.push(crate::views::onboarding::open_install(app)),
         Open::AppUpdate => tasks.push(crate::views::app_update::take(app)),
         Open::Ask(id) => question::open(app, &id),
         Open::Join(request) => tasks.push(crate::views::devices::open_join(app, request)),
@@ -292,6 +293,8 @@ pub fn act(app: &mut App, id: &str, at: usize) -> Task<Message> {
 
 /// Dismiss, with focus kept in the list: the next item, else the previous one.
 pub fn dismiss(app: &mut App, id: &str) -> Task<Message> {
+    let set_up = |t: &Toast| t.id == id && matches!(t.action, Some(Action::SetUp(_)));
+    let answered = app.banners.items.iter().any(set_up);
     let at = rows(app).iter().position(|t| t.id == id);
     let now = app.now();
     let request = notices::dismiss(&mut app.banners, id, now, app.playing);
@@ -310,7 +313,11 @@ pub fn dismiss(app: &mut App, id: &str) -> Task<Message> {
             None => focus_first(app),
         }
     }
-    run(request.into_iter().collect())
+    let task = run(request.into_iter().collect());
+    if answered {
+        return Task::batch([task, crate::views::onboarding::answered(app)]);
+    }
+    task
 }
 
 /// Tab order follows the DOM. Directional movement uses panel_move below.

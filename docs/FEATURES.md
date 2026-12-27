@@ -11,7 +11,8 @@ moves in [design](design.md).
   nothing to do is not shown, and every step can be skipped.
 - When a group of yours is nearby, joining it comes first.
 - It goes on where it was left, and Settings, About, Set up MyGS opens it again.
-- Who has MyGS already does not see it. They get one notification when a part of the install is known to be missing.
+- Who has MyGS already does not see it. They get one notification when a part of the install is known to be missing;
+  it waits in Notifications until they answer it.
 - Nothing is changed before Install is pressed. Without a way to ask for the password, it shows the commands to copy.
 
 ## Library

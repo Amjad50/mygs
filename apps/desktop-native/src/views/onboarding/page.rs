@@ -225,11 +225,11 @@ fn shown(app: &App, page: Page) -> Shown<'_> {
             let rows = items.into_iter().map(|(item, on)| {
                 let mut row = Row::new(item.title(), End::value(""), false);
                 row.lead = Some((check(on, p), 0.));
-                let from = (item.id == MENU).then(folder_of_the_app).flatten();
+                let from = o.leaves.as_ref().filter(|_| item.id == MENU);
                 row.note = from.map(|folder| {
                     let words = crate::i18n::tr_with(
                         "Moves this file out of {folder}",
-                        &[("folder", &folder)],
+                        &[("folder", folder)],
                     );
                     note(words, p.muted)
                 });
@@ -347,13 +347,6 @@ fn logo<'a>() -> Element<'a, Message> {
         .width(tokens::SETUP_LOGO)
         .height(tokens::SETUP_LOGO * tokens::BRAND_HEIGHT / tokens::BRAND_MARK)
         .into()
-}
-
-/// The name of the folder that holds the AppImage, which it leaves.
-fn folder_of_the_app() -> Option<String> {
-    let image = std::env::var_os("APPIMAGE")?;
-    let folder = std::path::Path::new(&image).parent()?.file_name()?;
-    Some(folder.to_string_lossy().into_owned())
 }
 
 /// The commands of an item, each with a button that copies it.

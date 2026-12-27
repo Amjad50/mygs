@@ -309,7 +309,10 @@ impl Default for App {
             settings_page: SettingsPage::new(mygs_library::flatpak::inside()),
             accounts: accounts::AccountsPage::default(),
             store: store_view::StorePage::default(),
-            onboarding: Default::default(),
+            onboarding: crate::state::onboarding::Onboarding::new(
+                std::env::var_os("APPIMAGE").as_deref(),
+                std::env::var_os("HOME").as_deref(),
+            ),
             asks: Default::default(),
             dialogs: dialogs_view::Dialogs::default(),
             leaving: None,
