@@ -94,7 +94,8 @@ pub(super) fn needed(
     usable: impl Fn(&Path) -> bool,
 ) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = vec![];
-    for path in named {
+    let plain = |path: &&PathBuf| !path.components().any(|part| part.as_os_str() == "..");
+    for path in named.iter().filter(plain) {
         let within = allowed
             .iter()
             .filter(|(folder, writable)| *writable && path.starts_with(folder));
@@ -126,8 +127,10 @@ pub(super) fn others(allowed: &[(PathBuf, bool)], usable: impl Fn(&Path) -> bool
     for _ in 0..3 {
         let (good, closed): (Vec<_>, Vec<_>) = level.into_iter().partition(|f| usable(f));
         found.extend(good);
+        // Not through a link, which may lead anywhere.
         let entries = closed
             .iter()
+            .filter(|folder| !folder.is_symlink())
             .filter_map(|folder| std::fs::read_dir(folder).ok());
         level = entries
             .flatten()

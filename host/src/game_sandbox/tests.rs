@@ -332,6 +332,8 @@ fn a_start_gets_the_folders_it_names_and_no_others() {
         [Path::new("/g")]
     );
     assert!(needed(&[("/g".into(), false)], &twice, |_| true).is_empty());
+    let outside = super::portal::named(["/g/../etc/x"]);
+    assert!(needed(&[("/g".into(), true)], &outside, |_| true).is_empty());
     let deep = super::portal::named(["/g/a/x"]);
     assert!(needed(&[("/g".into(), true)], &deep, |_| false).is_empty());
 }
@@ -343,8 +345,15 @@ fn drives_that_nobody_named_are_found_in_folders_of_root() {
     for path in ["mnt/drive/Games", "media/u/usb", "media/u/other", "own/x"] {
         std::fs::create_dir_all(at(path)).unwrap();
     }
+    std::os::unix::fs::symlink(at("own"), at("mnt/link")).unwrap();
     let allowed = ["mnt", "media", "own", "gone"].map(|p| (at(p), true));
-    let closed = [at("mnt"), at("media"), at("media/u"), at("gone")];
+    let closed = [
+        at("mnt"),
+        at("mnt/link"),
+        at("media"),
+        at("media/u"),
+        at("gone"),
+    ];
     let found = super::portal::others(&allowed, |path| !closed.iter().any(|c| c == path));
     let expected = ["own", "mnt/drive", "media/u/other", "media/u/usb"].map(at);
     assert_eq!(found, expected);
