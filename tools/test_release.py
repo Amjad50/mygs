@@ -395,6 +395,9 @@ class Packages(unittest.TestCase):
         spec = (release.PACKAGING / 'mygs.spec').read_text()
         self.assertIn('%{_prefix}/lib/udev/rules.d/70-mygs-controllers.rules', spec)
         self.assertRegex(spec, r'%post\nudevadm control --reload-rules')
+        # The rule reaches /dev/uhid only once its driver runs.
+        for script in (spec, release.DEB_POSTINST, (release.PACKAGING / 'mygs.install').read_text()):
+            self.assertRegex(script, 'modprobe -qa uhid uinput')
         for name in ('pulseaudio-utils', 'pipewire-gstreamer', 'gstreamer1-plugins-bad-free'):
             self.assertRegex(spec, rf'Requires: +{name}\n')
         # Proton's 32-bit Wine libraries are in every package, the same set in each.
