@@ -355,9 +355,7 @@ pub fn about_view<'a>(
         .size(line.size)
         .line_height(iced::Pixels(line.height))
         .shaping(text::Shaping::Advanced)
-        .color_maybe(line.ink)
-        .width(Length::Fill)
-        .center();
+        .color_maybe(line.ink);
     let button = button.then(|| row_of(app, true, prefix, lit, press, palette));
     column![]
         .extend(button)
