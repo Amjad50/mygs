@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 
-APK_PACKAGES = {'phone': 'app.mygs.phone', 'tv': 'app.mygs.tv'}
+APK_PACKAGES = {'phone': 'app.mygamestation.phone', 'tv': 'app.mygamestation.tv'}
 MAX_APK_SIZE = 512 * 1024 * 1024
 KEEP_SUPERSEDED = 24 * 60 * 60
 # The default abiFilters: an mygsTestAbi build would install on some receivers only.

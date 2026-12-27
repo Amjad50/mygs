@@ -3,7 +3,7 @@ plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.plugin.compose'
 android {
  namespace 'app.mygs.phone'
  compileSdk 37
- defaultConfig { applicationId 'app.mygs.phone'; minSdk 26; targetSdk 36; versionCode rootProject.ext.mygsVersionCode; versionName rootProject.ext.mygsVersionName; buildConfigField 'boolean', 'TEST_HOOKS', "${rootProject.ext.mygsTestHooks}"; ndk { abiFilters.addAll((project.findProperty('mygsTestAbi') ?: 'arm64-v8a,armeabi-v7a').split(',').toList()) } }
+ defaultConfig { applicationId 'app.mygamestation.phone'; minSdk 26; targetSdk 36; versionCode rootProject.ext.mygsVersionCode; versionName rootProject.ext.mygsVersionName; buildConfigField 'boolean', 'TEST_HOOKS', "${rootProject.ext.mygsTestHooks}"; ndk { abiFilters.addAll((project.findProperty('mygsTestAbi') ?: 'arm64-v8a,armeabi-v7a').split(',').toList()) } }
  rootProject.ext.updater(project)
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }

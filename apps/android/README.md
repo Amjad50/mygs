@@ -7,8 +7,8 @@ Kotlin with Jetpack Compose, and a native receiver in Rust. MIT; platform librar
 | `:receiver` | Streaming: decoding, sound, input, USB controllers |
 | `:core` | State shared by the apps: library, group, settings, jobs, questions. No screens |
 | `:ui-common` | Shared look: components, icons, sounds, words |
-| `:phone` | The phone and tablet app, `app.mygs.phone` |
-| `:tv` | MyGS TV (`app.mygs.tv`) and MyGS Launcher (`app.mygs.launcher`), two flavours of one module |
+| `:phone` | The phone and tablet app, `app.mygamestation.phone` |
+| `:tv` | MyGS TV (`app.mygamestation.tv`) and MyGS Launcher (`app.mygamestation.launcher`), two flavours of one module |
 | `native/` | The JNI crate, a member of the root Rust workspace |
 
 ## Build

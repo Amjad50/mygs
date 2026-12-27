@@ -402,7 +402,7 @@ mod tests {
     fn update(dir: &Path, digit: char, code: u64) -> PathBuf {
         let hash = digit.to_string().repeat(64);
         let info = json!({
-            "package": "app.mygs.tv", "versionCode": code, "versionName": format!("0.{code}"),
+            "package": "app.mygamestation.tv", "versionCode": code, "versionName": format!("0.{code}"),
             "signerSha256": "a".repeat(64), "sha256": hash, "size": 3
         });
         write(dir.join(format!("{hash}.json")), &info.to_string());
