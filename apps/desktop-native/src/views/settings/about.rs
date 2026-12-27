@@ -86,7 +86,13 @@ fn lit(app: &App, key: &str) -> bool {
 /// The update's button under the version, where the view draws it.
 pub fn update_items(app: &App, x: f32, top: f32, room: f32) -> Vec<(String, Rect, &'static str)> {
     let buttons = app_update::buttons(app, true);
-    let gaps = (buttons.len() - 1) as f32 * t::SPACE_2;
+    // Only the line stands there while there is nothing to press.
+    let none = if buttons.is_empty() {
+        t::BUTTON_HEIGHT + t::SPACE_2
+    } else {
+        0.
+    };
+    let gaps = buttons.len().saturating_sub(1) as f32 * t::SPACE_2;
     let wide = buttons.iter().map(|b| b.2).sum::<f32>() + gaps;
     let left = x;
     let mut x = x + (room - wide) / 2.;
@@ -99,7 +105,7 @@ pub fn update_items(app: &App, x: f32, top: f32, room: f32) -> Vec<(String, Rect
     let wide = room.min(t::SETUP_WIDTH);
     let rect = Rect::new(
         left + (room - wide) / 2.,
-        top + HERO + UNDER,
+        top + HERO + UNDER - none,
         wide,
         t::ROW_HEIGHT,
     );

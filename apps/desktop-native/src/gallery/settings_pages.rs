@@ -183,6 +183,20 @@ pub const SCENES: &[Scene] = &[
         about(r);
         r.land();
     }),
+    Scene("settings/about-flatpak", "*", |r| {
+        r.app.update.elsewhere = true;
+        r.app.settings_page.flatpak = true;
+        about(r);
+        r.land();
+    }),
+    Scene("settings/appearance-flatpak", "asz", |r| {
+        r.app.settings_page.flatpak = true;
+        open(r, "Appearance");
+        let words = crate::i18n::tr("Your desktop did not allow this").to_owned();
+        let key = crate::state::settings::START_AT_LOGIN;
+        r.app.settings_page.errors.insert(key.into(), words);
+        r.focus(&format!("settings:row:{key}"));
+    }),
     Scene("settings/about-update", "as", |r| {
         about(r);
         r.app_update(None);

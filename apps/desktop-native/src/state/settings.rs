@@ -510,6 +510,8 @@ pub struct SettingsPage {
     /// the page that write brought.
     writes: BTreeMap<&'static str, u64>,
     pub autostart: Option<bool>,
+    /// Flatpak updates its own packages: the rows about them are not there.
+    pub flatpak: bool,
     /// A row's failure by key.
     pub errors: HashMap<String, String>,
     /// Text being typed into a row, by key; saved on Enter.
@@ -517,6 +519,21 @@ pub struct SettingsPage {
     pub host_error: bool,
     /// The lists of the pages the web app draws itself.
     pub pages: super::settings_pages::Pages,
+}
+
+/// How start at login stands; its page is read again after it.
+pub fn read_autostart() -> Request {
+    Request {
+        op: "app.autostart",
+        payload: json!({}),
+        then: Then::Autostart,
+    }
+}
+
+/// After a refusal the switch goes back to how start at login stands.
+pub fn login_stands(then: &Then, result: &Result<Value, Value>) -> Option<Request> {
+    let refused = matches!(then, Then::Saved(key) if key == START_AT_LOGIN) && result.is_err();
+    refused.then(read_autostart)
 }
 
 /// The group id of a served section (`<page>-<group>`).
@@ -540,7 +557,27 @@ fn worded(code: &str, sent: &Value, row: Option<&Row>, host: &str) -> String {
     }
 }
 
+const UPDATES: [&str; 2] = ["app.update_check", "app.update_channel"];
+pub const START_AT_LOGIN: &str = "appearance.start_at_login";
+
+/// Why start at login could not be set, for its row and for the first open.
+pub fn login_refused(error: &Value) -> &'static str {
+    let code = error["message"].as_str().or(error.as_str());
+    if code == Some(mygs_bridge::app::AUTOSTART_NOT_ALLOWED) {
+        tr("Your desktop did not allow this")
+    } else {
+        save_failed()
+    }
+}
+
 impl SettingsPage {
+    pub fn new(flatpak: bool) -> Self {
+        Self {
+            flatpak,
+            ..Self::default()
+        }
+    }
+
     /// The page `category` draws: the open one, else the last one served.
     fn page_of(&self, category: &str) -> Option<(&'static str, &Description)> {
         let id = page_id(category)?;
@@ -606,6 +643,7 @@ impl SettingsPage {
                 s.items
                     .iter()
                     .filter(|i| visible_on(d, i))
+                    .filter(|i| !self.flatpak || !UPDATES.contains(&i.id.as_str()))
                     .map(move |i| Row::served(i, group, &self.host_name))
             })
             .collect()
@@ -731,11 +769,7 @@ impl SettingsPage {
         self.overlay();
         let mut requests: Vec<Request> = page.map(|p| self.read(p, desktop)).into_iter().collect();
         if category == "Appearance" {
-            requests.push(Request {
-                op: "app.autostart",
-                payload: json!({}),
-                then: Then::Autostart,
-            });
+            requests.push(read_autostart());
         }
         if category == "Hosting" {
             requests.push(Request {
@@ -1181,7 +1215,12 @@ impl SettingsPage {
                 None
             }
             (Then::Saved(key), Err(error)) => {
-                self.errors.insert(key, save_failed().to_owned());
+                let words = if key == START_AT_LOGIN {
+                    login_refused(&error)
+                } else {
+                    save_failed()
+                };
+                self.errors.insert(key, words.to_owned());
                 Some(cause(&error))
             }
             // The view hands these to `pages.reply`, which also says what to read next.

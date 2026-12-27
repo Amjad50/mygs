@@ -544,6 +544,7 @@
   "notif.tryController": "Try {name}",
   "notif.appAvailable": "MyGS {version} is available",
   "update.check": "Check for updates",
+  "update.elsewhere": "Updates come through Flatpak",
   "update.checking": "Checking",
   "update.upToDate": "Up to date",
   "update.checkFailed": "Could not check for updates",

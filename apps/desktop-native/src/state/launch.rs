@@ -762,6 +762,15 @@ mod tests {
     }
 
     #[test]
+    fn a_package_that_cannot_start_a_game_says_so_in_the_hosts_words() {
+        let words = "Steam games cannot start in the Flatpak of MyGS yet.";
+        let refused = json!({"message": words, "code": "package-unsupported"});
+        let failure = Failure::from_error(&refused);
+        assert_eq!(failure.message, words);
+        assert_eq!(failure.code.as_deref(), Some("package-unsupported"));
+    }
+
+    #[test]
     fn remote_install_and_uninstall_refusals_are_worded_from_the_code() {
         for (code, words) in [
             ("remote-install-off", "Installing from other devices is off"),

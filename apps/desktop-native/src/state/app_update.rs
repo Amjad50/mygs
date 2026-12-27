@@ -61,6 +61,8 @@ pub type Call = (&'static str, Value);
 
 #[derive(Debug, Default)]
 pub struct AppUpdate {
+    /// Flatpak updates this package: MyGS neither looks nor offers to.
+    pub elsewhere: bool,
     pub found: Option<AppUpdateRef>,
     pub step: Step,
     pub checking: bool,
@@ -88,6 +90,13 @@ fn within(at: f64, now: f64, wait: f64) -> bool {
 }
 
 impl AppUpdate {
+    pub fn new(elsewhere: bool) -> Self {
+        Self {
+            elsewhere,
+            ..Self::default()
+        }
+    }
+
     /// What the last run kept, without a find that is installed by now.
     pub fn restore(&mut self, kept: &Value, installed: &str) {
         if kept["version"] != 1 {
@@ -97,6 +106,9 @@ impl AppUpdate {
         self.good = good.map(|(at, channel)| (at, channel.to_owned()));
         let told = kept["toldAt"].as_f64().zip(kept["told"].as_str());
         self.told = told.map(|(at, version)| (at, version.to_owned()));
+        if self.elsewhere {
+            return;
+        }
         let newer = |f: &AppUpdateRef| Version::parse(&f.version) > Version::parse(installed);
         self.found = found(&kept["found"]).filter(newer);
     }
@@ -147,7 +159,7 @@ impl AppUpdate {
 
     fn check(&mut self, channel: &str) -> Option<Call> {
         // An update that runs or waits for the restart is not looked for again.
-        if self.checking || self.busy() || matches!(self.step, Step::Restart(_)) {
+        if self.elsewhere || self.checking || self.busy() || matches!(self.step, Step::Restart(_)) {
             return None;
         }
         self.checking = true;
@@ -304,6 +316,7 @@ impl AppUpdate {
     /// What can be pressed, the main one first. One that waits stays, unpressable.
     pub fn acts(&self) -> Vec<Act> {
         match &self.step {
+            _ if self.elsewhere => vec![],
             _ if self.found.is_none() => vec![Act::Check],
             Step::Restart(_) | Step::Restarting => vec![Act::Restart],
             Step::Failed(code) if by_hand(code) => vec![Act::Update, Act::Page],
@@ -336,6 +349,7 @@ impl AppUpdate {
         let failed = |code: &str| (t(language, words(code)), true);
         let plain = |key: &str| (t(language, key), false);
         match (&self.step, self.answer) {
+            _ if self.elsewhere => plain("update.elsewhere"),
             _ if self.checking && self.asked => plain("update.checking"),
             (Step::Downloading(Some(n)), _) => {
                 let n = n.to_string();

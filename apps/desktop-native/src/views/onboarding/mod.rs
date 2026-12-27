@@ -11,6 +11,7 @@ use crate::state::banners::{Action, Severity};
 use crate::state::ext_store::refusal;
 use crate::state::group::NearbyRow;
 use crate::state::onboarding::{DONE, Folder, Page, RECOMPGS, START, missing};
+use crate::state::settings::login_refused;
 use crate::views::settings::{about, accounts};
 use crate::views::{devices, library};
 use iced::{Subscription, Task};
@@ -536,7 +537,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                     if !std::mem::take(&mut app.onboarding.login) {
                         return on(app);
                     }
-                    app.onboarding.note = Some((tr("Could not save settings").into(), false));
+                    app.onboarding.note = Some((login_refused(&error).into(), false));
                 }
             }
         }
