@@ -266,12 +266,15 @@ impl AppUpdate {
         Some(("app.open-url", json!({ "url": page })))
     }
 
-    /// `app.update-status`, read at the start and while the update runs. `installed` is this
+    /// `app.update-status`, read at the start, while the update runs, and when the window or
+    /// Downloads opens. `installed` is this
     /// app's version: the system can have installed it under a host that still runs.
     pub fn progress(&mut self, status: &Value, installed: &str) {
         if self.step == Step::Idle && status["step"] == "restart" {
+            // One that was installed under this app, else the one that runs already.
+            let version = status["version"].as_str().unwrap_or(installed);
             self.found = Some(AppUpdateRef {
-                version: installed.into(),
+                version: version.into(),
                 page: String::new(),
                 in_place: true,
             });
@@ -619,6 +622,20 @@ mod tests {
             [Act::Restart],
             "nothing newer changes nothing"
         );
+        assert!(update.restart(false).is_some());
+    }
+
+    #[test]
+    fn a_version_installed_under_the_open_app_offers_the_restart() {
+        let mut update = AppUpdate::default();
+        // The update was found before, and the package manager was faster.
+        let found = json!({"version": "0.32.0", "page": "https://p", "inPlace": true});
+        update.checked(1., Ok(found));
+        update.progress(&json!({"step": "restart", "version": "0.32.0"}), "0.31.0");
+        let title = update.card(En, "0.31.0").unwrap().title;
+        assert!(title.contains("0.32.0"), "{title}");
+        assert_eq!(update.acts(), [Act::Restart]);
+        assert!(update.restart(true).is_none(), "not while a game runs");
         assert!(update.restart(false).is_some());
     }
 
