@@ -93,6 +93,8 @@ install -D -m 0644 %{payload}/share/70-mygs-controllers.rules %{buildroot}%{_pre
 %post
 udevadm control --reload-rules >/dev/null 2>&1 || :
 udevadm trigger --subsystem-match=hidraw --subsystem-match=misc >/dev/null 2>&1 || :
+# Until its driver runs, /dev/uhid is only a name that the rule does not reach before a restart.
+modprobe -qa uhid uinput >/dev/null 2>&1 || :
 
 %files
 %defattr(-,root,root,-)
