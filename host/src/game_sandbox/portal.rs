@@ -5,7 +5,7 @@ use super::client::{FlatpakProxy, FlatpakProxyBlocking, bytes};
 use super::{BUS, HOLDER_FLAG, Player};
 use crate::stream_controller_devices::{self as devices, Nodes};
 use anyhow::{Context, Result, bail, ensure};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::CString;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
@@ -62,6 +62,92 @@ pub(super) fn folders(info: &str, home: &Path) -> Vec<(PathBuf, bool)> {
         })
         .collect()
 }
+
+/// The absolute paths a start names, in Windows' spelling too: its folder, its arguments and the
+/// values of its variables, which may be lists.
+pub(super) fn named<'a>(texts: impl IntoIterator<Item = &'a str>) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    for text in texts {
+        let text = text.trim_end_matches('\0');
+        // Proton shows the whole file system as Z:.
+        if let Some(rest) = text
+            .strip_prefix("Z:\\")
+            .or_else(|| text.strip_prefix("z:\\"))
+        {
+            found.insert(Path::new("/").join(rest.replace('\\', "/")));
+        }
+        let parts = text.split([':', '=']).chain([text]);
+        found.extend(
+            parts
+                .filter(|part| part.starts_with('/'))
+                .map(PathBuf::from),
+        );
+    }
+    found
+}
+
+/// The folders of `allowed` that a start needs: for each path it names, the first folder on the
+/// way that `usable` accepts. `/mnt` belongs to root and cannot be passed on, `/mnt/drive` can.
+pub(super) fn needed(
+    allowed: &[(PathBuf, bool)],
+    named: &BTreeSet<PathBuf>,
+    usable: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = vec![];
+    for path in named {
+        let within = allowed
+            .iter()
+            .filter(|(folder, writable)| *writable && path.starts_with(folder));
+        // The outermost folder that is allowed, so that no other one is inside it.
+        let Some((folder, _)) = within.min_by_key(|(folder, _)| folder.components().count()) else {
+            continue;
+        };
+        let mut way: Vec<&Path> = path
+            .ancestors()
+            .take_while(|a| a.starts_with(folder))
+            .collect();
+        way.reverse();
+        if let Some(first) = way.into_iter().find(|folder| usable(folder))
+            && !found.iter().any(|known| first.starts_with(known))
+        {
+            found.retain(|known| !known.starts_with(first));
+            found.push(first.to_path_buf());
+        }
+    }
+    found
+}
+
+/// The other folders of `allowed`, for a game that finds more by itself. Where one belongs to root,
+/// the drives in it: `/mnt/drive`, `/run/media/user/drive`.
+pub(super) fn others(allowed: &[(PathBuf, bool)], usable: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let mut found = vec![];
+    let allowed = allowed.iter().filter(|(_, writable)| *writable);
+    let mut level: Vec<PathBuf> = allowed.map(|(folder, _)| folder.clone()).collect();
+    for _ in 0..3 {
+        let (good, closed): (Vec<_>, Vec<_>) = level.into_iter().partition(|f| usable(f));
+        found.extend(good);
+        let entries = closed
+            .iter()
+            .filter_map(|folder| std::fs::read_dir(folder).ok());
+        level = entries
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        level.sort();
+    }
+    found
+}
+
+/// A real folder this user may write in: what the portal accepts to pass on.
+fn writable_folder(path: &Path) -> bool {
+    let name = CString::new(path.as_os_str().as_encoded_bytes());
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+        && name.is_ok_and(|n| unsafe { libc::access(n.as_ptr(), libc::W_OK | libc::X_OK) } == 0)
+}
+
+/// A bus ends a connection that sends more descriptors at once (dbus-daemon's own limit).
+const DESCRIPTORS: usize = 16;
 
 fn opath(path: &Path) -> Result<OwnedFd> {
     let flags = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
@@ -386,6 +472,13 @@ impl Portal {
         flags: u32,
         mut options: HashMap<String, OwnedValue>,
     ) -> Result<u32> {
+        let named = named(
+            [cwd.as_slice()]
+                .into_iter()
+                .chain(argv.iter().map(Vec::as_slice))
+                .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+                .chain(envs.values().map(String::as_str)),
+        );
         envs.insert(super::OWNER.into(), std::process::id().to_string());
         // This helper runs inside the compositor too. Only a game with every device can have one
         // that it started itself.
@@ -414,7 +507,9 @@ impl Portal {
             envs.extract_if(|name, _| name.starts_with("LD_")).collect();
         handed.extend(display);
         if self.player != Player::Here {
-            self.restrict(&mut options, shared(self.player, own_display))?;
+            // Ours for the holder, and up to two in the options.
+            let room = DESCRIPTORS.saturating_sub(fds.len() + 3);
+            self.restrict(&mut options, shared(self.player, own_display), &named, room)?;
         }
         let argv: Vec<_> = front.into_iter().chain(argv).collect();
         let mut passed: HashMap<u32, zvariant::Fd> = fds
@@ -447,23 +542,50 @@ impl Portal {
         Ok(pid)
     }
 
-    /// What a stricter sandbox may use: our data, our sockets, the game folders, and `share`.
-    fn restrict(&self, options: &mut HashMap<String, OwnedValue>, share: u32) -> Result<()> {
-        let (mut writable, mut read_only) = (vec![], vec![]);
+    /// What a stricter sandbox may use: our data, our sockets, the game folders the start names,
+    /// and `share`. `room`: how many more descriptors its message may carry.
+    fn restrict(
+        &self,
+        options: &mut HashMap<String, OwnedValue>,
+        share: u32,
+        named: &BTreeSet<PathBuf>,
+        room: usize,
+    ) -> Result<()> {
         let info = std::fs::read_to_string(mygs_library::flatpak::INFO)?;
         let home = mygs_library::home::get().home()?;
         let session = mygs_library::flatpak::session(unsafe { libc::getuid() });
-        let own_data = [(home.to_path_buf(), true), (session, true)];
-        for (path, write) in own_data.into_iter().chain(folders(&info, &account_home())) {
-            // What is not there, or is a link, cannot be passed on.
-            if let Ok(fd) = opath(&path) {
-                if write { &mut writable } else { &mut read_only }.push(zvariant::Fd::from(fd));
+        let allowed = folders(&info, &account_home());
+        let read_only: Vec<_> = allowed
+            .iter()
+            .filter(|(_, writable)| !writable)
+            .filter_map(|(path, _)| opath(path).ok())
+            .collect();
+        let needed = needed(&allowed, named, writable_folder);
+        let mut folders = vec![home.to_path_buf(), session];
+        folders.extend(needed);
+        let certain = folders.len();
+        for other in others(&allowed, writable_folder) {
+            if !folders.iter().any(|known| other.starts_with(known)) {
+                // One that is named may be inside this one.
+                folders.retain(|known| !known.starts_with(&other));
+                folders.push(other);
             }
         }
+        let room = room.saturating_sub(read_only.len());
+        if certain > room {
+            let line = "MyGS game sandbox: too many game folders, some are left out";
+            mygs_library::log::line("host", line);
+        }
+        folders.truncate(room);
+        let writable: Vec<_> = folders
+            .iter()
+            .filter_map(|folder| opath(folder).ok())
+            .collect();
         for (key, list) in [
             ("sandbox-expose-fd", writable),
             ("sandbox-expose-fd-ro", read_only),
         ] {
+            let list: Vec<_> = list.into_iter().map(zvariant::Fd::from).collect();
             let list = Value::from(zvariant::Array::from(list));
             options.insert(key.into(), list.try_into()?);
         }

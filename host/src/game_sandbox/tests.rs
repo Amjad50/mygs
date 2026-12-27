@@ -1,6 +1,6 @@
 use super::channel::{Fault, Message, Peer, pair, receive, send};
 use super::holder::Held;
-use super::portal::{folders, holder_command, limited};
+use super::portal::{folders, holder_command, limited, named, needed};
 use super::*;
 use crate::stream_controller_devices::Nodes;
 use std::os::fd::{AsFd, OwnedFd};
@@ -292,6 +292,62 @@ fn a_game_gets_the_folders_the_flatpak_may_use() {
         ]
     );
     assert!(folders("", Path::new("/home/u")).is_empty());
+}
+
+#[test]
+fn a_start_gets_the_folders_it_names_and_no_others() {
+    let start = [
+        "/mnt/drive/Games/One\0",
+        "--data=/media/usb/save:/usr/lib",
+        r"Z:\mnt\second\Two\two.exe",
+        "/home/u/Steam/steamapps/common/Three/three",
+        "relative/mnt/x",
+    ];
+    let named = named(start);
+    assert!(named.contains(Path::new("/mnt/second/Two/two.exe")));
+    assert!(named.contains(Path::new("/media/usb/save")));
+    let allowed = ["/mnt", "/media", "/run/media", "/home/u/Steam"].map(|p| (p.into(), true));
+    // The drives' own folders belong to root.
+    let usable = |path: &Path| {
+        !["/mnt", "/media", "/media/usb"]
+            .iter()
+            .any(|p| path == Path::new(p))
+    };
+    let found = needed(&allowed, &named, usable);
+    let mut found: Vec<_> = found.iter().map(|p| p.to_str().unwrap()).collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "/home/u/Steam",
+            "/media/usb/save",
+            "/mnt/drive",
+            "/mnt/second"
+        ]
+    );
+    // One folder once, and nothing that is only to be read.
+    let twice = super::portal::named(["/g/a/x", "/g/a/y", "/g"]);
+    assert_eq!(
+        needed(&[("/g".into(), true)], &twice, |_| true),
+        [Path::new("/g")]
+    );
+    assert!(needed(&[("/g".into(), false)], &twice, |_| true).is_empty());
+    let deep = super::portal::named(["/g/a/x"]);
+    assert!(needed(&[("/g".into(), true)], &deep, |_| false).is_empty());
+}
+
+#[test]
+fn drives_that_nobody_named_are_found_in_folders_of_root() {
+    let root = tempfile::tempdir().unwrap();
+    let at = |path: &str| root.path().join(path);
+    for path in ["mnt/drive/Games", "media/u/usb", "media/u/other", "own/x"] {
+        std::fs::create_dir_all(at(path)).unwrap();
+    }
+    let allowed = ["mnt", "media", "own", "gone"].map(|p| (at(p), true));
+    let closed = [at("mnt"), at("media"), at("media/u"), at("gone")];
+    let found = super::portal::others(&allowed, |path| !closed.iter().any(|c| c == path));
+    let expected = ["own", "mnt/drive", "media/u/other", "media/u/usb"].map(at);
+    assert_eq!(found, expected);
 }
 
 #[test]
