@@ -15,13 +15,13 @@
     {
       "store": "steam",
       "name": "steam-core",
-      "version": "1",
+      "version": "2",
       "arch": "x86_64",
-      "url": "https://github.com/my-game-station/components/releases/download/steam-core-1/steam-core-1-x86_64.tar.zst",
-      "sha256": "acbe4568951ea9636923869d752157a1c88242cdfa4137427c22595164860e4c",
-      "size": 38758367,
-      "unpacked": 126054400,
-      "source": "bc8de8c106f24983e2295ca13bf39478858b46ad08b3c4323d8cd1a695f9d3e3"
+      "url": "https://github.com/my-game-station/components/releases/download/steam-core-2/steam-core-2-x86_64.tar.zst",
+      "sha256": "7323490f5c3b6cd066e615fcefa29f08e3214b24a8d22390c5ec30de8881edba",
+      "size": 38763874,
+      "unpacked": 126074880,
+      "source": "b0472265cda9931886c8f7551e7926ed55c45cce02310459c9ef415e8df19b35"
     },
     {
       "store": "epic",
