@@ -241,6 +241,27 @@ pub const DIALOG_WIDE: f32 = 640.0;
 pub const PAIR_BUTTON_WIDTH: f32 = (DIALOG_WIDTH - 2. * DIALOG_PAD - SPACE_3) / 2.;
 /// A Devices page button: one width for every one.
 pub const PAGE_BUTTON_WIDTH: f32 = 140.0;
+/// The first open: its lists, a page of commands, the two panels of its last page and one cover;
+/// its buttons, one in a card and one in a row; a store's card and mark, a command's name, a code
+/// and the logo.
+pub const SETUP_WIDTH: f32 = 520.0;
+pub const SETUP_WIDE: f32 = 760.0;
+pub const SETUP_PANELS: f32 = 900.0;
+pub const SETUP_COVER: f32 = 160.0;
+pub const SETUP_BUTTON: f32 = 150.0;
+pub const SETUP_SMALL: f32 = 120.0;
+pub const SETUP_PAIR: f32 = 104.0;
+pub const SETUP_STORE: f32 = 200.0;
+pub const SETUP_MARK: f32 = 52.0;
+pub const SETUP_LABEL: f32 = 84.0;
+pub const SETUP_CODE: f32 = 92.0;
+pub const SETUP_LOGO: f32 = 160.0;
+/// What stands around a list of games on it, and a window that is too low for large codes.
+pub const SETUP_AROUND: f32 = 260.0;
+pub const SETUP_LOW: f32 = 700.0;
+/// The box of a row that can be ticked.
+pub const CHECK: f32 = 22.0;
+pub const CHECK_RADIUS: f32 = 6.0;
 /// The approver's three number circles and the requester's one.
 pub const MATCH_CIRCLE: f32 = 88.0;
 pub const MATCH_CIRCLE_SHOWN: f32 = 120.0;

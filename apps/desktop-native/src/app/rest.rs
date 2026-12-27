@@ -150,6 +150,7 @@ fn still(app: &App) -> Option<Questions> {
         && app.route.modal.is_empty()
         && !app.window_open()
         && app.panel.is_none()
+        && !app.onboarding.is_open()
         && app.palette.is_none()
         && app.game.launch.is_none()
         && app.notification.is_none()

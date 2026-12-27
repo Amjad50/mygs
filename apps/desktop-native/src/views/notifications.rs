@@ -269,6 +269,7 @@ pub fn take(app: &mut App, id: &str, action: Option<Action>) -> Task<Message> {
                 app, &id,
             ));
         }
+        Open::SetUp => crate::views::onboarding::open_install(app),
         Open::AppUpdate => tasks.push(crate::views::app_update::take(app)),
         Open::Ask(id) => question::open(app, &id),
         Open::Join(request) => tasks.push(crate::views::devices::open_join(app, request)),
@@ -283,6 +284,8 @@ pub fn act(app: &mut App, id: &str, at: usize) -> Task<Message> {
         Some(Action::Ask(card)) if !card.answers.is_empty() => {
             question::answer_card(app, &card, at)
         }
+        // Not now.
+        Some(Action::SetUp(_)) if at == 0 => dismiss(app, id),
         _ => take(app, id, None),
     }
 }
@@ -680,6 +683,7 @@ fn card<'a>(
     let action = match buttons(item.action.as_ref(), app.language) {
         Some(labels) => Some(notification::answers(
             labels,
+            crate::state::asks::main(item.action.as_ref()),
             notification::ROOM,
             [lit[1], lit[2]],
             palette,

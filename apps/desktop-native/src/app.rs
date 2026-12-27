@@ -23,6 +23,7 @@ use crate::views::downloads as downloads_view;
 use crate::views::game as game_view;
 use crate::views::library::{self as library_view, Covers};
 use crate::views::notifications as notifications_view;
+use crate::views::onboarding as onboarding_view;
 use crate::views::settings as settings_view;
 use crate::views::settings::accounts;
 use crate::views::store as store_view;
@@ -106,6 +107,7 @@ pub enum Message {
     Store(store_view::Msg),
     Dialogs(dialogs_view::Msg),
     Asks(question::Msg),
+    Onboarding(onboarding_view::Msg),
     /// A click on what has this focus key in a window.
     Window(String),
     /// A click on an arrow beside a value there: what Left and Right do.
@@ -207,6 +209,8 @@ pub struct App {
     pub accounts: accounts::AccountsPage,
     /// The extension Store over Settings (`state/ext_store.rs`).
     pub store: store_view::StorePage,
+    /// The first open (`state/onboarding.rs`).
+    pub onboarding: crate::state::onboarding::Onboarding,
     /// The hosts' questions (`state/asks.rs`).
     pub asks: crate::state::asks::Asks,
     /// The app's own dialogs (`views/dialogs/app.rs`).
@@ -305,6 +309,7 @@ impl Default for App {
             settings_page: SettingsPage::default(),
             accounts: accounts::AccountsPage::default(),
             store: store_view::StorePage::default(),
+            onboarding: Default::default(),
             asks: Default::default(),
             dialogs: dialogs_view::Dialogs::default(),
             leaving: None,
@@ -564,6 +569,8 @@ impl App {
             && self.notification.is_some()
             && !self.notifications_open
             && self.route.modal.is_empty()
+            // It shows no notifications: this one waits until it is over.
+            && !self.onboarding.is_open()
         {
             notifications_view::show(self);
         }
@@ -600,6 +607,7 @@ impl App {
         let chosen = self.focus.focused.clone();
         game_view::keep_focus(self);
         library_view::keep_focus(self);
+        let task = Task::batch([task, onboarding_view::sync(self)]);
         if chosen != self.focus.focused || !person && chosen != focused {
             self.focus.displaced = at;
         } else if chosen != focused {
@@ -629,6 +637,7 @@ impl App {
                 self.apply_settings(&reply);
                 self.library.apply_boot(&reply);
                 self.load = Load::Ready;
+                self.onboarding.at_start(&self.settings["onboarding"]);
                 // This host's MyGS is started once when it is not running yet.
                 let start = if self.library.local_available {
                     Task::none()
@@ -815,6 +824,7 @@ impl App {
             Message::Store(msg) => return store_view::update(self, msg),
             Message::Dialogs(msg) => return dialogs_view::update(self, msg),
             Message::Asks(msg) => return question::update(self, msg),
+            Message::Onboarding(msg) => return onboarding_view::update(self, msg),
             Message::Window(key) => {
                 if key == crate::ui::dialog::CLOSE {
                     // The focus stays where it is, for the way back from a question.
@@ -882,6 +892,7 @@ impl App {
         subscriptions.extend(settings_view::subscription(self));
         subscriptions.extend(accounts::subscription(self));
         subscriptions.extend(store_view::subscription(self));
+        subscriptions.extend(onboarding_view::subscription(self));
         Subscription::batch(subscriptions)
     }
 }

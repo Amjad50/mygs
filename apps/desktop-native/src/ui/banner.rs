@@ -47,10 +47,10 @@ pub fn banner<'a, M: Clone + 'static>(
         );
     }
     // MyGS's own update has the app's icon.
-    let mark = if matches!(toast.action, Some(Action::AppUpdate(_))) {
-        super::app_icon(super::ICON)
-    } else {
-        super::icon(icon, super::ICON, tone)
+    let mark = match &toast.action {
+        Some(Action::AppUpdate(_)) => super::app_icon(super::ICON),
+        Some(Action::SetUp(icon)) => super::icon(icon, super::ICON, palette.fg),
+        _ => super::icon(icon, super::ICON, tone),
     };
     // The box is as wide as its words, so a mirrored window puts it on the right.
     let mut line = row![mark, container(words).width(Length::Fill),]
@@ -112,8 +112,9 @@ pub fn banner<'a, M: Clone + 'static>(
         let hint = container(hint.unwrap_or_else(|| Space::new().into()))
             .center_x(super::ICON)
             .padding(iced::Padding::ZERO.left(-over).right(-over));
+        let main = asks::main(toast.action.as_ref());
         let answers =
-            super::notification::answers(answers, room, [false; 2], palette, act, |_, b| b);
+            super::notification::answers(answers, main, room, [false; 2], palette, act, |_, b| b);
         body = body.push(
             row![hint, answers]
                 .spacing(tokens::SPACE_3)

@@ -821,12 +821,12 @@ fn removing(r: &mut Room, count: usize) {
     );
 }
 
-fn list_stores(r: &mut Room) {
+pub fn list_stores(r: &mut Room) {
     let stores = json!({"stores": super::stores()});
     let list = accounts::Msg::Reply(Account::List, Ok(stores));
     r.send(Message::Accounts(list));
 }
-fn account_state(r: &mut Room, store: &str, value: Value) {
+pub fn account_state(r: &mut Room, store: &str, value: Value) {
     let then = Account::Account(store.into());
     r.send(Message::Accounts(accounts::Msg::Reply(then, Ok(value))));
 }

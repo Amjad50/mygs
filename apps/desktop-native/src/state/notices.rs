@@ -253,6 +253,7 @@ pub fn action_label(language: Language, action: &Action) -> String {
             return t_with(language, "notif.tryController", &[("name", name)]);
         }
         Action::SignIn(_) => return crate::i18n::tr("Sign in").to_owned(),
+        Action::SetUp(_) => return crate::i18n::tr("Set up").to_owned(),
         Action::OpenGame(_) => "notif.openGame",
         Action::OpenJob(_) => "notif.viewDownloads",
     };
@@ -607,6 +608,7 @@ pub enum Open {
     Devices,
     Downloads,
     AppUpdate,
+    SetUp,
     /// An installed extension's page, checked again.
     Extension(String),
     /// A question's window.
@@ -668,6 +670,7 @@ pub fn take_action(
         Action::OpenJob(target) => Open::Job(target),
         Action::SignIn(store) => Open::SignIn(store),
         Action::AppUpdate(_) => Open::AppUpdate,
+        Action::SetUp(_) => Open::SetUp,
         Action::ExtensionUpdate {
             id, agreed: None, ..
         } => Open::Extension(id),

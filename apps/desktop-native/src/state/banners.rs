@@ -37,6 +37,8 @@ pub enum Action {
     /// A host's question.
     Ask(crate::state::asks::Card),
     AppUpdate(AppUpdateRef),
+    /// Something of the install is missing, with its icon.
+    SetUp(&'static str),
     OpenGame(String),
     OpenJob(String),
     /// This store's sign-in.

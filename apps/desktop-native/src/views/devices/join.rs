@@ -31,7 +31,7 @@ pub(super) fn follow(app: &mut App) {
     if app.devices.dialog.is_some() || !app.route.modal.is_empty() {
         return;
     }
-    let here = on_page(app);
+    let here = on_page(app) || app.onboarding.is_open();
     let g = &app.devices.group;
     // Open on its toast or card shows the numbers over any page.
     let wanted = app.devices.wanted.as_deref().and_then(|id| g.incoming(id));
@@ -162,6 +162,7 @@ pub(super) fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
                 .map(|o| o.request.clone())
                 .unwrap_or_default();
             app.devices.group.outgoing = None;
+            app.devices.asking = None;
             close(app);
             Some(run(GroupOp::Cancel(request)))
         }

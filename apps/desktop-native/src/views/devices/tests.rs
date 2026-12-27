@@ -74,6 +74,48 @@ fn alone_shows_not_in_a_group_and_nearby() {
 }
 
 #[test]
+fn a_device_is_asked_once_until_it_answers() {
+    let mut app = alone();
+    let key = "devices:near:d1";
+    let press = |app: &mut App, key: &str| app.update(Message::Devices(Msg::Press(key.into())));
+    let op = || GroupOp::Ask("d1".into());
+    let done = |app: &mut App, reply: Value| {
+        let _ = app.update(Message::Devices(Msg::Done(op(), Ok(reply))));
+    };
+    let read = |app: &mut App, outgoing: Value| {
+        let reply = status(Value::Null, json!([]), outgoing);
+        let _ = app.update(Message::Devices(Msg::Status(Ok(reply))));
+    };
+    let _ = press(&mut app, key);
+    assert!(asking(&app, key) && !asking(&app, "devices:near:g2"));
+    assert!(
+        keys(&app).contains(&key.to_owned()),
+        "the focus stays on it"
+    );
+    // Neither the same one nor another is asked now.
+    let _ = press(&mut app, "devices:near:g2");
+    assert!(asking(&app, key));
+    // A read from before the ask does not end it.
+    read(&mut app, Value::Null);
+    assert!(asking(&app, key));
+    done(&mut app, json!({"ok": true}));
+    let out = json!({"request": "o1", "digits": null, "to": "Den", "expires_in": 60});
+    read(&mut app, out.clone());
+    assert!(asking(&app, key));
+    let mut shown = out;
+    shown["digits"] = json!(7);
+    read(&mut app, shown);
+    assert!(!asking(&app, key), "the number shows");
+    read(&mut app, Value::Null);
+    let _ = press(&mut app, key);
+    done(
+        &mut app,
+        json!({"ok": false, "error": "busy", "message": ""}),
+    );
+    assert!(!asking(&app, key), "it was refused");
+}
+
+#[test]
 fn member_sees_only_device_rows_in_nearby() {
     let mut app = member();
     let page = keys(&app);

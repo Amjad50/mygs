@@ -4,6 +4,16 @@ What works today, area by area, and the rules each area follows. What MyGS is fo
 [product description](PRODUCT_SPEC.md), how it is built in [architecture](ARCHITECTURE.md), and how it looks and
 moves in [design](design.md).
 
+## The first open
+
+- On a PC, the first open of MyGS leads through what is left to set up: finish the install, the games it found and a folder
+  with more, sign in to the stores, add the RecompGS list, start at login, and connect the other devices. A step with
+  nothing to do is not shown, and every step can be skipped.
+- When a group of yours is nearby, joining it comes first.
+- It goes on where it was left, and Settings, About, Set up MyGS opens it again.
+- Who has MyGS already does not see it. They get one notification when a part of the install is known to be missing.
+- Nothing is changed before Install is pressed. Without a way to ask for the password, it shows the commands to copy.
+
 ## Library
 
 - One library for Steam, Epic Games, GOG, Amazon Games, emulators, recompiled games and your own local games, from

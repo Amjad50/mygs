@@ -13,6 +13,7 @@ pub mod library;
 pub mod menu;
 pub mod next;
 pub mod notifications;
+pub mod onboarding;
 pub mod settings;
 #[cfg(test)]
 mod states_tests;

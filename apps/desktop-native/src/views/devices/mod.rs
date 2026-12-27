@@ -31,6 +31,7 @@ use crate::views::hot;
 use dialog::Dialog;
 use iced::widget::{Space, container, mouse_area, operation, row, scrollable, text};
 use iced::{Border, Element, Length, Subscription, Task};
+pub(crate) use page::near_button;
 use page::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -68,6 +69,8 @@ pub struct DevicesPage {
     detail: Option<String>,
     /// Nearby is being read.
     searching: bool,
+    /// The row nearby that is being asked, and whether this host has taken the ask.
+    asking: Option<(String, bool)>,
     /// Requests closed with B: they wait for another member or their end.
     dismissed: HashSet<String>,
     /// The request whose Open was pressed, until its numbers show.
@@ -139,6 +142,16 @@ pub fn owns(key: &str) -> bool {
         || key.starts_with("devices:")
         || key.starts_with("devinfo:")
         || key.starts_with("join:")
+}
+
+/// The focus key of a Nearby row's button.
+pub(crate) fn near_key(row: &group_state::NearbyRow) -> String {
+    format!("{NEAR}{}", row.id())
+}
+
+/// Looks for devices nearby once more, for the first open.
+pub(crate) fn look(app: &mut App) -> Task<Message> {
+    search(app)
 }
 
 fn card_key(device: &Device) -> String {
@@ -351,11 +364,32 @@ pub fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
 /// A Nearby row's button, on the page or in Add device: ask while alone, invite as a member.
 fn nearby_pressed(app: &mut App, key: &str) -> Option<Task<Message>> {
     let id = key.strip_prefix(NEAR)?;
+    if app.devices.asking.is_some() {
+        // A second ask would end the first one.
+        return Some(Task::none());
+    }
     let g = &app.devices.group;
     let row = g.nearby_rows().into_iter().find(|row| row.id() == id)?;
     let op = g.nearby_op(row);
+    app.devices.asking = Some((id.to_owned(), false));
     dialog::close(app);
     Some(run(op))
+}
+
+/// Whether this row nearby is asked: until it answers, refuses, or the number shows.
+pub(crate) fn asking(app: &App, key: &str) -> bool {
+    let asked = app.devices.asking.as_ref();
+    asked.is_some_and(|(id, _)| key.strip_prefix(NEAR) == Some(id))
+}
+
+/// The ask that this host took is over, or its number shows.
+fn asked(app: &mut App) {
+    let out = app.devices.group.outgoing.as_ref();
+    let waits = out.is_some_and(|o| o.digits.is_none() && o.refused.is_none());
+    let taken = |(_, taken): &(String, bool)| *taken;
+    if !waits && app.devices.asking.as_ref().is_some_and(taken) {
+        app.devices.asking = None;
+    }
 }
 
 /// After a read: focus stays on the page when its control went.
@@ -386,6 +420,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 mygs_library::log::line("native", &format!("group status unreadable: {error}"));
                 return Task::none();
             }
+            asked(app);
             after_read(app);
             if was_member != app.devices.group.group.is_some() {
                 // The members are the library's hosts.
@@ -393,7 +428,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             }
             Task::none()
         }
-        Msg::Status(Err(_)) => Task::none(),
+        Msg::Status(Err(_)) => {
+            asked(app);
+            Task::none()
+        }
         Msg::Nearby(result) => {
             app.devices.searching = false;
             if let Ok(reply) = result {
@@ -403,8 +441,17 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             Task::none()
         }
         Msg::Done(op, result) => {
-            if let Some(words) = group_state::reply_refusal(language, Some(&op), &result) {
-                if !dialog::refused(app, &words) {
+            let refused = group_state::reply_refusal(language, Some(&op), &result);
+            if matches!(op, GroupOp::Ask(_) | GroupOp::Invite(_)) {
+                let asked = app.devices.asking.take().filter(|_| refused.is_none());
+                app.devices.asking = asked.map(|(id, _)| (id, true));
+            }
+            if let Some(words) = refused {
+                if dialog::refused(app, &words) {
+                } else if app.onboarding.is_open() {
+                    // Its page has no title bar to say it in.
+                    app.onboarding.note = Some((words, false));
+                } else {
                     let until = std::time::Instant::now() + Duration::from_secs(4);
                     app.connection = Some((words, false, until));
                 }
@@ -493,6 +540,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Poll => Task::batch([read_host(app), controllers::poll(app)]),
         Msg::Tick => {
             app.devices.group.tick(Duration::from_secs(1));
+            asked(app);
             join::follow(app);
             Task::none()
         }

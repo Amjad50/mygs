@@ -50,6 +50,13 @@ impl App {
     /// The window in reading order, before `view` mirrors it for a right-to-left language.
     pub(super) fn unmirrored(&self) -> Element<'_, Message> {
         let palette = tokens::DARK;
+        if let Some(page) = onboarding_view::view(self) {
+            let window = self.window_view().unwrap_or_else(|| Space::new().into());
+            let layers = stack![page, window]
+                .extend(crate::osk::overlay(self))
+                .push(shell::chrome::resize_edges(self.window_state));
+            return whole(layers, palette);
+        }
         let section_content = |section| match section {
             Section::Library => library_view::view(self),
             Section::Downloads => downloads_view::view(self),
@@ -188,14 +195,22 @@ impl App {
         let layers = layers
             .push(shell::chrome::view(self))
             .push(shell::chrome::resize_edges(self.window_state));
-        container(layers)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(tokens::GROUND)),
-                text_color: Some(palette.fg),
-                ..Default::default()
-            })
-            .into()
+        whole(layers, palette)
     }
+}
+
+/// The window's ground under all it shows.
+fn whole<'a>(
+    layers: iced::widget::Stack<'a, Message>,
+    palette: tokens::Palette,
+) -> Element<'a, Message> {
+    container(layers)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(tokens::GROUND)),
+            text_color: Some(palette.fg),
+            ..Default::default()
+        })
+        .into()
 }
