@@ -6,8 +6,7 @@
 //!
 //! Every other package keeps the bwrap view: nothing here runs without `ReferencePlan::isolate`.
 use super::*;
-use mygs_library::flatpak::{SteamLink, SteamView};
-use mygs_store_contract::{ErrorCategory, StoreError, codes};
+use crate::flatpak::{SteamLink, SteamView};
 
 /// Flatpak's portal takes 16 descriptors in one message, four of them for the core's own use.
 const MOST_MOUNTS: usize = 12;
@@ -41,12 +40,8 @@ pub(super) struct Isolated {
 
 /// A game this view cannot protect is not started in the Flatpak.
 fn unsupported(why: &str) -> anyhow::Error {
-    StoreError::new(
-        ErrorCategory::Unsupported,
-        codes::PACKAGE_UNSUPPORTED,
-        format!("The Flatpak cannot protect this game's saves: {why}"),
-    )
-    .into()
+    let message = format!("The Flatpak cannot protect this game's saves: {why}");
+    crate::contract::package_unsupported(message).into()
 }
 
 impl ReferencePlan {
@@ -335,6 +330,7 @@ fn empty_index(steam_root: &Path, home: &Path) -> Result<()> {
 mod tests {
     use super::super::tests::{Fixture, core_checks, core_list};
     use super::*;
+    use mygs_store_contract::{StoreError, codes};
     use std::os::unix::fs::symlink;
 
     const SAVE: &str = "drive_c/users/steamuser/AppData/Roaming/Cuphead";

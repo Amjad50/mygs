@@ -266,10 +266,12 @@ impl RuntimeManager {
         let staging = tempfile::Builder::new()
             .prefix(".support-")
             .tempdir_in(&self.root)?;
-        extract_checked(
-            xz2::read::XzDecoder::new(fs::File::open(archive)?),
-            staging.path(),
-        )?;
+        let input = xz2::read::XzDecoder::new(fs::File::open(archive)?);
+        let unpacked = extract_checked(Stoppable(input, can_publish), staging.path());
+        if !can_publish() {
+            return Ok(false);
+        }
+        unpacked?;
         let original = staging
             .path()
             .join(release.name.trim_end_matches(".tar.xz"));

@@ -951,8 +951,19 @@ fn windows(game: &mygs_library::local::LocalGame) -> bool {
     game.platform == mygs_library::local::LocalPlatform::Windows
 }
 
-/// Waits a moment for the compatibility tools of a Windows game, or says that they are still
-/// downloading.
+/// The answer to a start that failed while a compatibility tool was `missing`: why that is so,
+/// unless the start itself has a reason with a code.
+fn without_tools(error: anyhow::Error, missing: Option<anyhow::Error>) -> anyhow::Error {
+    match missing {
+        Some(missing) if error.downcast_ref::<StoreError>().is_none() => {
+            mygs_library::log::line("launch", &format!("without its tools: {error:#}"));
+            missing
+        }
+        _ => error,
+    }
+}
+
+/// Waits a moment for the compatibility tools of a Windows game, or says why they are not there.
 async fn fetch_tools(library: Option<&InProcessLibrary>, game: &str) -> Result<()> {
     let stores = match library {
         Some(library) => library.0.lock().await.store_registry.clone(),
@@ -1349,9 +1360,28 @@ impl LaunchTarget {
             Self::Steam { steam, .. } => steam.launch.as_ref().map(|l| l.executable.clone()),
             _ => None,
         };
+        let through_tool = match &self {
+            Self::Local { local, .. } => windows(local),
+            Self::Epic { entry, .. } => match library {
+                Some(library) => library.0.lock().await.plays_through_tool(entry),
+                None => false,
+            },
+            Self::Store {
+                entry,
+                stores,
+                store,
+            } => super::store_launch::windows(stores, store, &entry.game.source_id),
+            // An extension says so with its plan.
+            Self::Steam { .. } | Self::Extension { .. } => false,
+        };
+        let missing = match through_tool {
+            true => fetch_tools(library, request.game_id).await.err(),
+            false => None,
+        };
         let mut resolved = self
             .resolve_recipe(request, clients, &settings, library)
             .await
+            .map_err(|error| without_tools(error, missing))
             .map_err(|error| {
                 let game = (settings.config.as_path(), request.game_id);
                 tool_refusal(error, game, recipe.as_deref())
@@ -1414,9 +1444,6 @@ impl LaunchTarget {
                     crate::admission::PREPARATION_DEADLINE,
                 );
                 let _stop_on_drop = stop.stop_on_drop();
-                if windows(&local) {
-                    fetch_tools(library, request.game_id).await?;
-                }
                 let resolved = tokio::task::spawn_blocking(move || {
                     use mygs_store_contract::StopSignal;
                     let (id, stopped) = (&entry.game_id, || stop.stopped());
@@ -1583,13 +1610,6 @@ impl LaunchTarget {
                 // guardian owns the game process and cleans up the complete session. The
                 // host's own service resolves it, so no second service touches its jobs.
                 fetch_support(library, crate::resolver::EPIC_STORE, Reason::GameFiles).await?;
-                let windows = match library {
-                    Some(library) => library.0.lock().await.plays_through_tool(&entry),
-                    None => false,
-                };
-                if windows {
-                    fetch_tools(library, request.game_id).await?;
-                }
                 let service = crate::host_daemon::stores::epic_service(&root)?;
                 let recipe = service
                     .launch_recipe_for(
@@ -1669,9 +1689,6 @@ impl LaunchTarget {
                         settings.config.clone(),
                     )?,
                 };
-                if super::store_launch::windows(&stores, &store, &entry.game.source_id) {
-                    fetch_tools(library, request.game_id).await?;
-                }
                 // The host's launch preparation budget, as Cloud and Steam's first-run steps.
                 let (game, proton) = super::store_launch::store_game(
                     stores,
@@ -1895,9 +1912,10 @@ impl LaunchTarget {
             .manifest()
             .roles()
             .contains(&mygs_extension::manifest::Role::Store);
-        if compat {
-            fetch_tools(library, &entry.game_id).await?;
-        }
+        let missing = match compat {
+            true => fetch_tools(library, &entry.game_id).await.err(),
+            false => None,
+        };
         let stop = super::store_launch::PrepareStop::within(crate::admission::PREPARATION_DEADLINE);
         let _stop_on_drop = stop.stop_on_drop();
         let (game, proton) = tokio::task::spawn_blocking(move || -> Result<(Game, bool)> {
@@ -1934,7 +1952,8 @@ impl LaunchTarget {
             }
             Ok((game, proton && store))
         })
-        .await??;
+        .await?
+        .map_err(|error| without_tools(error, missing))?;
         if proton {
             session
                 .applied

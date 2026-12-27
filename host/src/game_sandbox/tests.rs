@@ -259,7 +259,7 @@ fn a_steam_game_shares_processes_with_its_core_and_is_always_strict() {
     }
 }
 
-use mygs_library::flatpak::{SteamLink, SteamView};
+use mygs_store_steam::flatpak::{SteamLink, SteamView};
 
 /// A prefix as the core's sandbox has it: empty folders in memory above a shown save folder.
 fn core_view(root: &Path) -> (SteamView, std::path::PathBuf) {

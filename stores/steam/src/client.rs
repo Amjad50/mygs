@@ -649,9 +649,7 @@ impl PreparedClient {
                 let bwrap = std::path::PathBuf::from("/usr/bin/bwrap");
                 if roots.home != core_home && mygs_library::flatpak::inside() {
                     // It was played with another account, whose home holds its progress.
-                    return Err(mygs_store_contract::StoreError::new(
-                        mygs_store_contract::ErrorCategory::Unsupported,
-                        mygs_store_contract::codes::PACKAGE_UNSUPPORTED,
+                    return Err(crate::contract::package_unsupported(
                         "This game's progress belongs to another Steam account",
                     )
                     .into());

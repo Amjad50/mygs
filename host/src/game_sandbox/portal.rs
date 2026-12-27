@@ -498,7 +498,7 @@ impl Portal {
         private: &zbus::Connection,
     ) -> Result<(zbus::Connection, bool)> {
         let mut steam = self.steam.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(core) = envs.get(mygs_library::flatpak::STEAM_CORE)
+        if let Some(core) = envs.get(mygs_store_steam::flatpak::STEAM_CORE)
             && steam.is_none()
         {
             let (core, private) = (PathBuf::from(core), private.clone());
@@ -543,7 +543,7 @@ impl Portal {
         envs.insert(super::OWNER.into(), std::process::id().to_string());
         if steam {
             // For the holder; Proton's container may not hand it on.
-            let core = mygs_library::flatpak::STEAM_CORE;
+            let core = mygs_store_steam::flatpak::STEAM_CORE;
             envs.entry(core.into()).or_insert_with(|| "joined".into());
         }
         // This helper runs inside the compositor too. Only a game with every device can have one

@@ -160,10 +160,10 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
     // sandbox whose first process started this one. Beside a Steam core it sees that one too.
     let alone = unsafe { libc::getppid() } == 1;
     ensure!(
-        alone || std::env::var_os(mygs_library::flatpak::STEAM_CORE).is_some(),
+        alone || std::env::var_os(mygs_store_steam::flatpak::STEAM_CORE).is_some(),
         "not in a sandbox"
     );
-    if std::env::var_os(mygs_library::flatpak::STEAM_CORE).is_some() {
+    if std::env::var_os(mygs_store_steam::flatpak::STEAM_CORE).is_some() {
         // With the game in one domain: it opens its controllers through this process.
         super::steam::apart().context("keep the game apart from the Steam core")?;
     }

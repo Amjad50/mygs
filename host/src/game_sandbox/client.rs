@@ -52,7 +52,7 @@ pub(super) fn exit_code(status: i32) -> i32 {
 pub fn own(program: &OsString, args: &[OsString]) -> Result<i32> {
     use crate::stream_controller_devices as devices;
     // Beside its core it is in the stricter sandbox, whose controllers only a device view shows.
-    let steam = std::env::var_os(mygs_library::flatpak::STEAM_CORE);
+    let steam = std::env::var_os(mygs_store_steam::flatpak::STEAM_CORE);
     anyhow::ensure!(steam.is_none(), "a Steam game needs its device view");
     let sandbox = super::Sandbox::start(super::Player::Here)?;
     devices::check(

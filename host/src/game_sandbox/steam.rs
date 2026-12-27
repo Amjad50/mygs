@@ -16,7 +16,7 @@ use super::channel::{self, Fault, Message, Peer};
 use super::client::{FlatpakProxyBlocking, SIGNAL, bytes, exit_code, note};
 use super::portal::{self, DESCRIPTORS};
 use anyhow::{Context, Result, bail, ensure};
-use mygs_library::flatpak::{STEAM_VIEW_CHANGED, STEAM_VIEW_REFUSED, SteamView};
+use mygs_store_steam::flatpak::{STEAM_VIEW_CHANGED, STEAM_VIEW_REFUSED, SteamView};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};

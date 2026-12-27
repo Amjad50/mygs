@@ -535,6 +535,15 @@ pub(crate) fn installation_not_ready(message: &str) -> StoreError {
     )
 }
 
+/// What this package of MyGS cannot do for a game.
+pub(crate) fn package_unsupported(message: impl Into<String>) -> StoreError {
+    StoreError::new(
+        ErrorCategory::Unsupported,
+        codes::PACKAGE_UNSUPPORTED,
+        message,
+    )
+}
+
 pub(crate) fn update_required(message: &str) -> StoreError {
     StoreError::new(ErrorCategory::Conflict, codes::UPDATE_REQUIRED, message)
 }
@@ -2144,7 +2153,7 @@ impl Store for SteamStore {
                 ))
             };
         };
-        if mygs_library::flatpak::steam_games_off() {
+        if crate::flatpak::steam_games_off() {
             return Ok(()); // It will not start, so its core and saves are left alone.
         }
         let owned = self.owned(game)?;

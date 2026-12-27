@@ -64,6 +64,7 @@ pub use support_runtime::*;
 mod runtime_retry;
 mod windows_needs;
 pub use runtime_retry::*;
+pub use windows_needs::umu_can_start;
 mod families;
 pub mod standard;
 pub use families::*;
@@ -579,7 +580,7 @@ impl RuntimeManager {
             )?;
             PathBuf::from("legendary")
         } else {
-            let input: Box<dyn Read> = if release.name.ends_with(".tar.xz") {
+            let input: Box<dyn Read + '_> = if release.name.ends_with(".tar.xz") {
                 Box::new(xz2::read::XzDecoder::new(fs::File::open(archive)?))
             } else if release.name.ends_with(".tar.gz") {
                 Box::new(flate2::read::GzDecoder::new(fs::File::open(archive)?))
@@ -588,7 +589,11 @@ impl RuntimeManager {
             };
             let outside = families::family_for_kind(&release.kind)
                 .map_or(OutsideLinks::Refuse, |family| family.outside_links);
-            for link in extract_with(input, &unpacked, outside)? {
+            let left_out = extract_with(Stoppable(input, can_publish), &unpacked, outside);
+            if !can_publish() {
+                return Ok(false);
+            }
+            for link in left_out? {
                 mygs_library::log::line(
                     "runtimes",
                     &format!(
@@ -1026,6 +1031,17 @@ fn find_executable(root: &Path, suffix: &str) -> Result<PathBuf> {
     }
     bail!("Runtime archive has no {suffix}")
 }
+/// A package that is read only while its installation may go on: unpacking a large one takes long,
+/// and MyGS does not wait for it when it quits.
+pub(crate) struct Stoppable<'a, R>(pub R, pub &'a dyn Fn() -> bool);
+impl<R: Read> Read for Stoppable<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if !(self.1)() {
+            return Err(std::io::Error::other("stopped"));
+        }
+        self.0.read(buffer)
+    }
+}
 pub fn extract_checked<R: Read>(reader: R, directory: &Path) -> Result<()> {
     extract_with(reader, directory, OutsideLinks::Refuse).map(|_| ())
 }
@@ -1369,6 +1385,29 @@ mod tests {
         h.set_cksum();
         builder.append_data(&mut h, path, std::io::empty()).unwrap();
         builder.into_inner().unwrap()
+    }
+    #[test]
+    fn unpacking_ends_when_the_installation_may_not_go_on() {
+        let mut archive = tar::Builder::new(vec![]);
+        for name in ["first", "second"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(1 << 20);
+            header.set_mode(0o644);
+            let bytes = vec![7u8; 1 << 20];
+            archive.append_data(&mut header, name, &bytes[..]).unwrap();
+        }
+        let archive = archive.into_inner().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let reads = std::cell::Cell::new(0);
+        let may_go_on = || {
+            reads.set(reads.get() + 1);
+            reads.get() < 5
+        };
+        assert!(extract_checked(Stoppable(&archive[..], &may_go_on), dir.path()).is_err());
+        assert!(!dir.path().join("second").exists());
+        let all = tempfile::tempdir().unwrap();
+        extract_checked(Stoppable(&archive[..], &|| true), all.path()).unwrap();
+        assert!(all.path().join("second").is_file());
     }
     #[test]
     fn extraction_refuses_escape_links_and_special_files() {
