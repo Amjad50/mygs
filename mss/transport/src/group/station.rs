@@ -714,6 +714,10 @@ impl Station {
             // The requester shows its digits before any approver shows the three choices.
             write(&mut send, &json!({"reveal": hex(&waiting.nonce.0)})).await?;
             self.joins().reveal(&request, right);
+            // This device's own screen does not wait for the other members to answer.
+            if !self.playing() {
+                self.changed();
+            }
             Ok::<_, anyhow::Error>(self.offer(&request, &card, right, &waiting.outcome).await)
         }
         .await;
@@ -726,6 +730,7 @@ impl Station {
         };
         if shown == 0 {
             self.joins().drop_unshown(&request);
+            self.changed();
             write(&mut send, &Refusal::Busy.reply()).await?;
             close(send).await;
             return Ok(());
@@ -761,6 +766,7 @@ impl Station {
     }
 
     /// Show `request` here (unless playing) and offer it to every member; how many show it.
+    /// Ends early when the request is decided.
     async fn offer(
         self: &Arc<Self>,
         request: &str,
@@ -793,9 +799,15 @@ impl Station {
         }
         let mut count = usize::from(!self.playing());
         let until = tokio::time::Instant::now() + OFFER_WAIT;
+        let mut outcome = outcome.clone();
         for answer in answers {
-            if let Ok(Ok(true)) = tokio::time::timeout_at(until, answer).await {
-                count += 1;
+            tokio::select! {
+                biased;
+                answer = tokio::time::timeout_at(until, answer) => {
+                    count += usize::from(matches!(answer, Ok(Ok(true))));
+                }
+                // Decided, so it was shown.
+                _ = outcome.wait_for(|now| *now != Outcome::Waiting) => return count.max(1),
             }
         }
         count

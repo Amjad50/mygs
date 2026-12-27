@@ -173,6 +173,8 @@ pub(crate) fn status(dir: &Path) -> Result<Value> {
     // Read the flag first: it is set after the removal is applied, so the status below is
     // already the alone one whenever it says removed.
     let removed = REMOVED.swap(false, Ordering::SeqCst);
+    // The version before the content: a change in between then ends the next `wait` at once.
+    let version = *station.subscribe().borrow();
     let mut status = station.status(&Default::default(), false);
     let g = lock(&station.group);
     // `pointer_mut`, not `["group"]["members"]`: indexing a null group would make it `{}`.
@@ -188,7 +190,7 @@ pub(crate) fn status(dir: &Path) -> Result<Value> {
             row["hints"] = json!(g.hints().devices.get(&id).cloned().unwrap_or_default());
         }
     }
-    status["version"] = json!(*station.subscribe().borrow());
+    status["version"] = json!(version);
     status["removed"] = json!(removed);
     Ok(status)
 }
