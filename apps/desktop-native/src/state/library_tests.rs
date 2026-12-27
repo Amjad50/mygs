@@ -962,3 +962,53 @@ fn a_game_that_needs_setup_comes_after_the_playable_ones() {
         ["Foxtrot", "Charlie", "Delta", "Bravo"]
     );
 }
+
+#[test]
+fn a_member_is_read_when_it_joins_comes_or_goes() {
+    let member = |id: &str, kind: &str, online: bool| crate::state::group::Member {
+        id: id.into(),
+        name: id.to_uppercase(),
+        kind: kind.into(),
+        online,
+        this: id == "me",
+        color: None,
+    };
+    let group = |den: bool| {
+        let phone = member("phone", "phone", true);
+        [
+            member("me", "computer", true),
+            member("den", "computer", den),
+            phone,
+        ]
+    };
+    let mut library = Library::default();
+    // This device joined while the other one was off: what is kept of it shows.
+    assert_eq!(library.follow_members(&group(false)), ["den"]);
+    assert_eq!(library.hosts(), ["local", "den", "phone"]);
+    assert!(library.follow_members(&group(false)).is_empty() && library.members_settled());
+    // It comes: it is read at once, and again later while its games are not there.
+    let asked: Vec<bool> = (0..8)
+        .map(|_| !library.follow_members(&group(true)).is_empty())
+        .collect();
+    assert_eq!(asked, [true, true, false, true, false, false, false, true]);
+    assert!(!library.members_settled());
+    library.apply_host(
+        "den",
+        &json!({"online": true, "games": [{"id": "a", "title": "A"}]}),
+    );
+    assert!(library.follow_members(&group(true)).is_empty() && library.members_settled());
+    // It goes: one read finds out, and its games stay as away.
+    assert_eq!(library.follow_members(&group(false)), ["den"]);
+    library.apply_host("den", &json!({"online": false, "games": []}));
+    assert!(library.follow_members(&group(false)).is_empty());
+    assert_eq!(library.games.len(), 1);
+    // One that never answers is let be in the end.
+    for _ in 0..70 {
+        library.follow_members(&group(true));
+    }
+    assert!(library.members_settled());
+    assert!(library.follow_members(&group(true)).is_empty());
+    // Out of the group, with its games.
+    assert!(library.follow_members(&[]).is_empty());
+    assert!(library.games.is_empty() && library.hosts() == ["local"]);
+}

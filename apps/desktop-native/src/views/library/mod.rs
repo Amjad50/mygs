@@ -163,6 +163,20 @@ pub fn read_hosts(app: &App, kept: bool) -> Task<Message> {
     Task::batch(tasks)
 }
 
+/// The group as `group.status` just told it: reads the members that came, went or are new.
+pub fn follow_members(app: &mut App) -> Task<Message> {
+    let group = app.devices.group.group.as_ref();
+    let members = group.map_or(&[][..], |group| &group.members);
+    let due = app.library.follow_members(members);
+    Task::batch(due.into_iter().map(|host| {
+        // `fresh`: a search that did not find it a moment ago does not count any more.
+        let ask = json!({"hostId": host, "fresh": true});
+        Task::perform(bridge::call("library", ask), move |result| {
+            Message::Library(Msg::Read(host.clone(), result))
+        })
+    }))
+}
+
 /// The bridge calls a change asks for.
 pub fn run_effects(tracker: &crate::state::settings::Saves, effects: Effects) -> Task<Message> {
     let saves = effects.saves.into_iter().map(|settings| {

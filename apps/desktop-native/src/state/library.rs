@@ -5,6 +5,7 @@
 use super::filters::{
     FilterRow, Filters, filter_rows, hidden_matches, play_matches, status_matches,
 };
+use super::group::Member;
 use super::kept::{INPUTS, Kept, Titles, Tracked};
 use super::marks::{Effects, MarkPut, Pending, host_marks, keys, pending_json, pending_marks};
 use super::now_playing::NowPlaying;
@@ -13,7 +14,7 @@ use crate::i18n::tr;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// What the empty shelf says and offers (`Empty` in `Library.svelte`).
 #[derive(Clone, Debug, PartialEq)]
@@ -38,12 +39,18 @@ pub struct EmptyState {
     pub on: EmptyAction,
 }
 
+/// An online member whose games never come is asked no more after so many looks, five minutes.
+const MISSED: u32 = 64;
+
 #[derive(Clone, Debug, Default)]
 pub struct Library {
     /// Every host's games, this host first, then paired hosts in their saved order.
     pub games: Tracked<Vec<Game>>,
     /// Paired hosts as `(id, name)`, from `bootstrap`'s profiles.
     pub profiles: Tracked<Vec<(String, String)>>,
+    /// The computers this host last knew to be online, each with how often its games were still
+    /// missing since (`follow_members`).
+    present: HashMap<String, u32>,
     pub local_name: String,
     pub local_available: bool,
     /// Hosts whose last read said they are online.
@@ -136,6 +143,50 @@ impl Library {
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        self.keep_hosts();
+    }
+
+    /// The other members of the group as this host just told them: who is to be read now. A new
+    /// one is, one that is online while its games are not here, again after longer and longer
+    /// waits, and one that went, which its silence confirms.
+    pub fn follow_members(&mut self, members: &[Member]) -> Vec<String> {
+        let others = || members.iter().filter(|member| !member.this);
+        let profiles: Vec<_> = others().map(|m| (m.id.clone(), m.name.clone())).collect();
+        let known: Vec<String> = self.profiles.iter().map(|(id, _)| id.clone()).collect();
+        if *self.profiles != profiles {
+            self.profiles.set(profiles);
+            self.keep_hosts();
+        }
+        let before = std::mem::take(&mut self.present);
+        // A phone or a TV has no games of its own.
+        for member in others().filter(|member| member.kind == "computer") {
+            let id = &member.id;
+            let was = before.get(id).copied();
+            let here = self.connected.contains(id) || self.revoked.contains(id);
+            if member.online {
+                let missed = if here { 0 } else { was.unwrap_or(0) + 1 };
+                self.present.insert(id.clone(), missed.min(MISSED + 1));
+            }
+        }
+        let due = others().filter(|member| {
+            let id = &member.id;
+            let missed = self.present.get(id).copied();
+            let went = missed.is_none() && before.contains_key(id) && self.connected.contains(id);
+            let new = member.kind == "computer" && !known.contains(id);
+            new || went || missed.is_some_and(|n| n <= MISSED && n.is_power_of_two())
+        });
+        due.map(|member| member.id.clone()).collect()
+    }
+
+    /// Whether each member that is online shows its games, or gave none for a long time.
+    pub fn members_settled(&self) -> bool {
+        self.present
+            .values()
+            .all(|missed| *missed == 0 || *missed > MISSED)
+    }
+
+    /// Nothing of a host that is not in the group any more stays.
+    fn keep_hosts(&mut self) {
         let hosts = self.hosts();
         self.games.retain(|g| hosts.contains(&g.host_id));
         self.connected.retain(|id| hosts.contains(id));
@@ -384,6 +435,7 @@ impl Library {
             start_failed: _,
             answered: _,
             kept: _,
+            present: _,
         } = self;
         #[allow(unused_mut)]
         let mut numbers = [

@@ -10,7 +10,7 @@ the same family.
 | --- | --- | --- |
 | app.sound | {notes:[{frequency,end?,delay,duration,level}],volume} | {ok:true}; bounded synthesized UI cue on a persistent native PulseAudio stream |
 | bootstrap | {} | {profiles,settings,receiver:{running},localAvailable}; `profiles` is null when the host did not say who is in the group |
-| library | {hostId} | {games:[{id,title,source,hostId,online,…}],online,error?}; cached on failure |
+| library | {hostId,cached?,fresh?} | {games:[{id,title,source,hostId,online,…}],online,error?}; cached on failure. `fresh`: the member was heard of just now, so a search that missed it in the last minute does not count |
 | status / metrics | {hostId} | native status / feature metrics JSON |
 | devices.stream.get | {hostId,id?} | the host's reply `{ok,values,fields}`: this device's per-device stream overrides and their setting definitions; `id` (a paired device) is used only for `hostId` local, through the owner socket; a saved host gets `device_stream_get` with an 8 s timeout |
 | devices.stream.set | {hostId,id?,values} | same shape as devices.stream.get; a `null` value removes that override; a saved host gets `device_stream_set` |
