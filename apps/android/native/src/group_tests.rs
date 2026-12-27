@@ -291,3 +291,117 @@ async fn the_listener_answers_a_card_alone_and_as_a_member() {
         "a member sees no groups"
     );
 }
+
+/// A change while a status is being read is in that status, or its version is still the older one, so that the next wait
+/// returns at once: never a new version with the old content.
+#[test]
+fn a_change_during_a_status_is_never_lost() {
+    let _turn = ONE_DEVICE.blocking_lock();
+    let dir = testing::device();
+    let station = station_at(&dir).unwrap();
+    let _runtime = runtime().enter();
+    let mut lost = 0;
+    let rounds = 3000;
+    for round in 0..rounds {
+        let to = format!("device {round}");
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let (other, name, open) = (station.clone(), to.clone(), gate.clone());
+        let handle = runtime().handle().clone();
+        let change = std::thread::spawn(move || {
+            let _runtime = handle.enter();
+            open.wait();
+            for _ in 0..(round % 60) * 20 {
+                std::hint::spin_loop();
+            }
+            // Shown as `outgoing` at once; the address answers nobody.
+            other.start(
+                vec!["192.0.2.1:9".parse().unwrap()],
+                Target::Device("a".repeat(64)),
+                name,
+                false,
+            );
+        });
+        gate.wait();
+        let read = status(&dir).unwrap();
+        change.join().unwrap();
+        let now = *station.subscribe().borrow();
+        if read["version"] == json!(now) && read["outgoing"]["to"] != json!(to) {
+            lost += 1;
+        }
+    }
+    assert_eq!(lost, 0, "lost changes in {rounds} rounds");
+}
+
+/// A TV whose other two members are off is asked by a new laptop: how long until its own followers hear of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_is_told_at_once_while_the_other_members_are_off() {
+    let tv = Node::new("TV", DeviceKind::Tv);
+    let mut off = Vec::new();
+    for name in ["Desktop", "Phone"] {
+        let mut node = Node::new(name, DeviceKind::Computer);
+        // The first one makes the group; each of them stays known to the TV by its address.
+        join(&node.station, &tv.station, tv.address, &tv.id()).await;
+        tv.station.sync_with(&node.id()).await.ok();
+        // Off: its port is taken by a socket that answers nobody.
+        let address = node.address;
+        node.listener.take().unwrap().stop().await;
+        lock(&tv.station.group)
+            .record_hint(&node.id(), address)
+            .unwrap();
+        let mut silent = None;
+        until("the port to be free", || {
+            silent = std::net::UdpSocket::bind(address).ok();
+            silent.is_some()
+        })
+        .await;
+        off.push((node, silent));
+    }
+    let laptop = Node::new("Laptop", DeviceKind::Computer);
+    let station = tv.station.clone();
+    let mut changes = station.subscribe();
+    changes.borrow_and_update();
+    let started = std::time::Instant::now();
+    let (asker, to, id) = (laptop.station.clone(), tv.address, tv.id());
+    let ask = tokio::spawn(async move {
+        asker
+            .ask_at(&[to], Target::Device(id), "TV")
+            .await
+            .map(|reply| (reply, std::time::Instant::now()))
+    });
+    let mut listed = None;
+    let told = loop {
+        if listed.is_none() && station.status(&Default::default(), false)["incoming"][0].is_object()
+        {
+            listed = Some(started.elapsed());
+        }
+        if tokio::time::timeout(Duration::from_millis(20), changes.changed())
+            .await
+            .is_ok()
+            && station.status(&Default::default(), false)["incoming"][0].is_object()
+        {
+            break started.elapsed();
+        }
+        assert!(started.elapsed() < Duration::from_secs(40), "never told");
+    };
+    let (reply, at) = ask.await.unwrap().unwrap();
+    let digits = at.duration_since(started);
+    eprintln!("digits on the laptop {digits:?}, listed on the TV {listed:?}, told {told:?}");
+    assert!(told < Duration::from_secs(1), "told after {told:?}");
+    // An answer given at once counts at once, too.
+    let request = tv.status()["incoming"][0]["request"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pick = reply["digits"].as_u64().unwrap() as u8;
+    let picked = std::time::Instant::now();
+    tv.station.decide(&request, Some(pick), None).await.unwrap();
+    until("the grant", || {
+        lock(&laptop.station.group).group_id().is_some()
+    })
+    .await;
+    assert!(
+        picked.elapsed() < Duration::from_secs(2),
+        "joined after {:?}",
+        picked.elapsed()
+    );
+}
