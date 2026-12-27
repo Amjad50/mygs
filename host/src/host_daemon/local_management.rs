@@ -503,11 +503,11 @@ struct Media {
 /// A file or folder that is missing, unreadable or too large (`storage`).
 /// `found` without MyGS itself and the games that the library has here already.
 fn not_listed(
-    found: Vec<mygs_library::scan::Found>,
+    found: Vec<super::folder_scan::Found>,
     added: &[LocalGame],
     listed: &[mygs_library::LibraryGame],
-) -> Vec<mygs_library::scan::Found> {
-    use mygs_library::scan::key;
+) -> Vec<super::folder_scan::Found> {
+    use super::folder_scan::key;
     let mut titles: std::collections::BTreeSet<_> = listed
         .iter()
         .filter(|game| game.installed)
@@ -696,7 +696,7 @@ async fn dispatch(shared: &Arc<Shared>, op: &str, request: &Map<String, Value>) 
             ensure!(folder.is_dir(), storage("The folder is missing"));
             let added = local::load(&registry.games)?;
             let listed = shared.library.0.lock().await.games();
-            let scan = super::blocking(move || mygs_library::scan::scan(&folder)).await;
+            let scan = super::blocking(move || super::folder_scan::scan(&folder)).await;
             let games = not_listed(scan.games, &added, &listed);
             Ok(json!({"ok":true,"games":games,"partial":scan.partial}))
         }
@@ -850,7 +850,7 @@ mod tests {
     }
     #[test]
     fn a_search_leaves_out_what_the_library_has_here() {
-        let found = |title: &str, file: &str| mygs_library::scan::Found {
+        let found = |title: &str, file: &str| super::super::folder_scan::Found {
             title: title.into(),
             executable: file.into(),
             cwd: "/g".into(),
