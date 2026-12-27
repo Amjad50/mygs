@@ -444,8 +444,9 @@ fn plan_transfer(
                     "GOG has no build for this platform",
                 ));
             }
+            // The Windows build where there is one: a Linux one cannot be fetched yet.
             None => *platforms(game)
-                .first()
+                .last()
                 .ok_or_else(|| error(codes::PLATFORM_UNAVAILABLE, "GOG has no build to install"))?,
         },
     };

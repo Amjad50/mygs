@@ -112,7 +112,16 @@ impl Worker {
     }
 
     /// The error of a download. After a failed writer it goes on by itself, not without end.
-    fn download_error(&self, game: &str, failed: StoreError) -> StoreError {
+    fn download_error(&self, game: &str, platform: Platform, failed: StoreError) -> StoreError {
+        if platform == Platform::Linux && failed.code == codes::CONNECTION_REQUIRED {
+            // GOG gives a Linux build only as an installer, which gogdl cannot fetch with this
+            // sign-in. Trying again does not help.
+            return error(
+                codes::UNSUPPORTED,
+                "MyGS cannot download GOG's Linux games yet",
+            )
+            .with_detail(failed.detail);
+        }
         if failed.code != codes::INTEGRITY {
             return failed;
         }
@@ -258,7 +267,7 @@ impl Worker {
         let at = (dir.as_path(), platform);
         let Some(ran) = self
             .gogdl(game, at, args, payload.bytes, progress, stop)
-            .map_err(|e| self.download_error(game, e))?
+            .map_err(|e| self.download_error(game, platform, e))?
         else {
             return Ok(JobOutcome::Stopped);
         };
@@ -297,7 +306,7 @@ impl Worker {
             let args = self.in_folder("repair", game, platform, &dir);
             let again = self
                 .gogdl(game, at, args, payload.bytes, progress, stop)
-                .map_err(|e| self.download_error(game, e))?;
+                .map_err(|e| self.download_error(game, platform, e))?;
             if again.is_none() {
                 return Ok(JobOutcome::Stopped);
             }
