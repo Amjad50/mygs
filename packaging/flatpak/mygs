@@ -5,7 +5,9 @@
 # lead there. Socket paths are limited in length, so `run` is a short one.
 session=$XDG_RUNTIME_DIR
 run=$session/mygs
-chmod 700 "$run" # Flatpak makes it readable for others, and the Steam core refuses that
+chmod 700 "$run" "$session/mygs-games" # Flatpak makes it readable for others, and the Steam core refuses that
+# GTK loads each icon in a sandbox that it starts with nothing but XDG_RUNTIME_DIR, where a bus is looked for.
+ln -sfn "$session/bus" "$run/bus"
 case ${WAYLAND_DISPLAY:-/} in /*) ;; *) export WAYLAND_DISPLAY="$session/$WAYLAND_DISPLAY" ;; esac
 export HOME="$HOME/.var/app/$FLATPAK_ID" PIPEWIRE_RUNTIME_DIR="$session" XDG_RUNTIME_DIR="$run" TMPDIR="$run"
 exec /app/lib/mygs/mygs "$@"
