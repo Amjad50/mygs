@@ -79,15 +79,15 @@ class GroupControllerTest {
   val native=Fake();val queue=ArrayDeque<Runnable>()
   val c=GroupController(native,"/data/files","TV","tv",now,work=Executor{queue.addLast(it)},watch=Executor{},ticker=null)
   c.ask("gone");c.ask("gone")
-  assertEquals("a second press on it",1,queue.size)
+  assertEquals("a second press on it",1,queue.size);assertEquals("gone",c.sending)
   c.ask("den");c.ask("den")
-  assertEquals("picked while the first one hangs",2,queue.size)
+  assertEquals("picked while the first one hangs",2,queue.size);assertEquals("only the last one","den",c.sending)
   // The first one's end does not free the second, which is still on its way.
   native.asking={"""{"ok":false,"error":"unreachable"}"""}
-  queue.removeFirst().run();c.ask("den");assertEquals(1,queue.size)
+  queue.removeFirst().run();c.ask("den");assertEquals(1,queue.size);assertEquals("den",c.sending)
   assertEquals("nor is its refusal shown",null,(c.screen as Screen.Alone).refused)
   native.asking={"""{"ok":true}"""}
-  queue.removeFirst().run();c.ask("den");assertEquals("answered, it can be asked again",1,queue.size)
+  queue.removeFirst().run();assertEquals(null,c.sending);c.ask("den");assertEquals("answered, it can be asked again",1,queue.size)
   assertEquals(listOf("gone","den"),native.calls.filter{it.startsWith("ask")}.map{it.substringAfter(' ')})
  }
  @Test fun a_quick_switch_away_and_back_leaves_one_watch(){

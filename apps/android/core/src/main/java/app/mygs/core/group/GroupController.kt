@@ -80,8 +80,8 @@ class GroupController(
   ui.execute{dispatch(Event.Nearby(rows))}
  }}
 
- /** Who the last ask went to, until it is answered: many seconds for one that is gone. Read and set on the UI thread. */
- private var sending:String?=null
+ /** The nearby row the last ask went to, until it is answered or its digits show: many seconds for a device that is gone. Set on the UI thread. */
+ var sending by mutableStateOf<String?>(null);private set
  /**
   * Pair with or ask to join the nearby [target] (a member adds a device). The same one pressed again before it answered does
   * nothing: a second ask would end the first. Another one is asked next, and takes the first one's place.

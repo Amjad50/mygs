@@ -908,6 +908,7 @@
  <string name="s_group_name">Group name</string>
  <string name="s_continue">Continue</string>
  <string name="s_name_the_group">Name the group</string>
+ <string name="s_asking">Asking</string>
  <string name="s_looking_nearby">Looking nearby</string>
  <string name="s_kind">Kind</string>
  <string name="s_leave_group">Leave group</string>

@@ -878,6 +878,7 @@
   <item>@string/s_group_name</item>
   <item>@string/s_continue</item>
   <item>@string/s_name_the_group</item>
+  <item>@string/s_asking</item>
   <item>@string/s_looking_nearby</item>
   <item>@string/s_kind</item>
   <item>@string/s_leave_group</item>

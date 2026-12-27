@@ -902,6 +902,7 @@
  <string name="s_group_name">اسم المجموعة</string>
  <string name="s_continue">متابعة</string>
  <string name="s_name_the_group">تسمية المجموعة</string>
+ <string name="s_asking">جارٍ الطلب</string>
  <string name="s_looking_nearby">البحث في الجوار</string>
  <string name="s_kind">النوع</string>
  <string name="s_leave_group">مغادرة المجموعة</string>
