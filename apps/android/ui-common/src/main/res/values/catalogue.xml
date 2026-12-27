@@ -388,6 +388,9 @@
   <item>@string/s_pair_with_s</item>
   <item>@string/s_pairing</item>
   <item>@string/s_ask_to_join</item>
+  <item>@string/s_connect_to_your_games</item>
+  <item>@string/s_no_device_found</item>
+  <item>@string/s_first_get_mygs_on_the_device</item>
   <item>@string/s_space</item>
   <item>@string/s_s_removed_s</item>
   <item>@string/s_the_host_is_busy_with_a_game_try_again_after_the_game</item>
@@ -902,5 +905,6 @@
   <item>@string/s_for_you</item>
   <item>@string/s_last_played</item>
   <item>@string/s_rating</item>
+  <item>@string/s_share_the_link</item>
  </array>
 </resources>

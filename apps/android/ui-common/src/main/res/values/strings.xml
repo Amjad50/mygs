@@ -404,6 +404,9 @@
  <string name="s_pair_with_s" formatted="false">Pair with %s</string>
  <string name="s_pairing">Pairing</string>
  <string name="s_ask_to_join">Ask to join</string>
+ <string name="s_connect_to_your_games">Connect to your games</string>
+ <string name="s_no_device_found">No device found</string>
+ <string name="s_first_get_mygs_on_the_device">First get MyGS on the device your games are on</string>
  <string name="s_space">Space</string>
  <string name="s_s_removed_s" formatted="false">%s removed %s</string>
  <!-- Texts an older host can still send. -->
@@ -932,4 +935,5 @@
  <string name="s_for_you">For you</string>
  <string name="s_last_played">Last played</string>
  <string name="s_rating">Rating</string>
+ <string name="s_share_the_link">Share the link</string>
 </resources>

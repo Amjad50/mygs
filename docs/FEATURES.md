@@ -85,6 +85,8 @@ moves in [design](design.md).
 
 ## Phone and TV apps
 
+- The first time you open the phone app it looks for your group or a device nearby to connect to, and shows where to get MyGS when it finds none.
+  You can skip it, and it does not come back. An app you already used does not show it.
 - The phone app works upright and sideways. A game always plays sideways.
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
 - All three can update themselves, from a host of the group or from the public releases, whichever has the newer version.
