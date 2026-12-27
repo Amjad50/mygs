@@ -461,6 +461,21 @@ fn tab_expands_search_and_reaches_close_before_filters() {
     }
 }
 
+/// The field takes Escape for itself, so the app hears `Message::Escape` and not Back.
+#[test]
+fn escape_leaves_the_search_field() {
+    for query in ["", "alp"] {
+        let mut app = app_with_games();
+        let _ = app.update(Message::Navigate(InputMode::Keyboard, "search"));
+        assert_eq!(app.focus.focused.as_deref(), Some(super::SEARCH_ID));
+        let _ = app.update(Message::Library(Msg::Query(query.into())));
+        let _ = app.update(Message::Escape);
+        assert!(!app.route.search_expanded && app.route.query.is_empty());
+        let focused = app.focus.focused.as_deref().unwrap_or_default();
+        assert!(focused.starts_with("tile:"), "{focused}");
+    }
+}
+
 #[test]
 fn one_press_shows_only_favorites_and_the_next_every_game() {
     let mut app = app_with_games();

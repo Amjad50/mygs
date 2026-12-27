@@ -73,10 +73,14 @@ pub(super) fn on_event(
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
             key,
+            modified_key,
             modifiers,
             repeat,
             ..
         }) => {
+            // `key` is without Shift: "?" would be "/".
+            let written = matches!(modified_key, keyboard::Key::Character(_));
+            let key = if written { modified_key } else { key };
             // A held Enter is one press, as a held A: its repeats would answer what it opened.
             key_message(&key, modifiers, status)
                 .filter(|m| !(repeat && matches!(m, Message::Navigate(_, "confirm"))))
