@@ -235,6 +235,23 @@ class ArtCacheTest {
    assertFalse(cache.frame(game,ArtKind.COVER,600).pending)
   }finally{cache.close();dir.deleteRecursively()}
  }
+ /** A new game is listed before its art is downloaded: a later draw asks again, without a wait shown for a game that has none. */
+ @Test fun a_missing_cover_is_asked_for_again_after_a_while(){
+  val dir=Files.createTempDirectory("art").toFile()
+  var now=0L;var has=false;val asked=AtomicInteger()
+  val picture=Picture(600,900)
+  val cache=ArtCache(dir,{true},{false},decoder={_,_->picture},clock={now}){_,_,_->asked.incrementAndGet();if(has)reply(200,"art") else reply(404,"")}
+  val posted=LinkedBlockingQueue<()->Unit>()
+  var drawn:androidx.compose.ui.graphics.ImageBitmap?=null
+  fun load()=cache.load(game,ArtKind.COVER,600,{posted.put(it)}){drawn=it}
+  fun answered()=checkNotNull(posted.poll(5,TimeUnit.SECONDS)).invoke()
+  try{
+   load();answered();assertNull(drawn);assertEquals(1,asked.get());has=true
+   now=ArtCache.MISSING_MS-1;load();assertNull(drawn);assertEquals(1,asked.get())
+   now=ArtCache.MISSING_MS;assertFalse(cache.frame(game,ArtKind.COVER,600).pending)
+   load();answered();assertSame(picture,drawn)
+  }finally{cache.close();dir.deleteRecursively()}
+ }
  @Test fun a_preloaded_neighbour_is_ready_from_memory_on_focus(){
   val dir=Files.createTempDirectory("art").toFile()
   val picture=Picture(1920,1080)

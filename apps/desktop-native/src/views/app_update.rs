@@ -107,6 +107,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Progress(reply) => {
             app.update
                 .progress(&reply.unwrap_or_default(), env!("CARGO_PKG_VERSION"));
+            super::downloads::status_came(app);
             Task::none()
         }
         Msg::Restarted(Err(error)) => {

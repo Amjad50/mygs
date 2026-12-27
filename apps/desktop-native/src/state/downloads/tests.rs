@@ -529,6 +529,8 @@ fn emulator_installs_and_tool_rows_name_themselves() {
     assert_eq!(tool(Some("steamrt3"), ""), Some("runtime"));
     assert_eq!(tool(Some("wine"), ""), None);
     assert_eq!(tool(None, "GE-Proton10-25"), Some("proton"));
+    assert_eq!(tool(None, "umu 1.4.4"), Some("umu"));
+    assert_eq!(tool(None, "steamrt4 4.0.1"), Some("runtime"));
     assert_eq!(tool(None, "Something else"), None);
     assert_eq!(tool_kind(&job(json!({"title": "Proton game"}))), None);
 }

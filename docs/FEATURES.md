@@ -101,6 +101,7 @@ moves in [design](design.md).
   You can skip it, and it does not come back. An app you already used does not show it.
 - The phone app works upright and sideways. A game always plays sideways.
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
+  When a selected button goes away by itself, as Play does while its host is offline, the selection stays on the page and returns to the button with it.
 - The first time a TV app opens it looks for your group or device nearby, so that your games are the first thing you see. With nothing found it shows where to get MyGS.
   MyGS Launcher then offers three of its settings: the Home button, OLED mode and turning the TV off. Every step can be skipped, and an update never shows them.
 - All three can update themselves, from a host of the group or from the public releases, whichever has the newer version.
@@ -125,7 +126,7 @@ moves in [design](design.md).
   build of your own open the release's page.
 - An update is accepted only from this project's own releases, with the listed checksum and newer than the installed version.
   A package is checked again as the administrator before it is installed.
-- When the package manager installed a new version while MyGS is open, Downloads offers the restart too.
+- When the package manager or Flatpak installed a new version while MyGS is open, Downloads offers the restart too.
 - A restart finishes it. MyGS does not restart while a game or a download runs, and says so.
 
 ## Add-ons: emulators, launchers and recomps

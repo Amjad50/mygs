@@ -60,7 +60,8 @@ pub async fn app_call(
             }
             installed
         }
-        "app.update-status" => Ok(update::status()),
+        // In a Flatpak this may start the new version once, to ask for its number.
+        "app.update-status" => blocking(|| Ok(update::status())).await,
         "app.update-restart" => update::restart().await.map_err(told),
         _ => return None,
     })

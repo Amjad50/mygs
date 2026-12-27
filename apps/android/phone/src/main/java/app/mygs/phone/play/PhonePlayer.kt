@@ -86,13 +86,15 @@ class PhonePlayer(private val router:HapticRouter,wanted:()->JSONObject,installI
   if(phase !is Phase.Playing)return false
   session.swaps()
   val bit=input.padBit(e)
+  // PlayScreen's BackHandler has the phone's Back: Android sends it the key too, so taken here as well one press counted twice.
+  if(e.keyCode==KeyEvent.KEYCODE_BACK&&bit<0)return false
   val code=when(bit){PadBit.GUIDE->KeyEvent.KEYCODE_BUTTON_MODE;PadBit.START->KeyEvent.KEYCODE_BUTTON_START;PadBit.SELECT->KeyEvent.KEYCODE_BUTTON_SELECT;else->e.keyCode}
-  if(code in PANEL_KEYS&&(code==KeyEvent.KEYCODE_BACK||bit>=0)){
+  if(code in PANEL_KEYS&&bit>=0){
    if(e.repeatCount>0)return true
    panelKeys.open=menu
    when(panelKeys.key(code,e.action==KeyEvent.ACTION_DOWN,e.deviceId)){
-    PanelOpen.Action.OPEN->{openPanel(byPad=bit>=0);return true}
-    PanelOpen.Action.CLOSE->{if(code!=KeyEvent.KEYCODE_BACK||!panelBack())closeMenu();return true}
+    PanelOpen.Action.OPEN->{openPanel(byPad=true);return true}
+    PanelOpen.Action.CLOSE->{closeMenu();return true}
     PanelOpen.Action.GUIDE_TO_GAME->{guideTap(e);return true}
     PanelOpen.Action.SWALLOW->return true
     PanelOpen.Action.NONE->{}
@@ -154,7 +156,7 @@ class PhonePlayer(private val router:HapticRouter,wanted:()->JSONObject,installI
  }
  private companion object {
   val NAV_AXES=intArrayOf(MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y)
-  val PANEL_KEYS=setOf(KeyEvent.KEYCODE_BUTTON_MODE,KeyEvent.KEYCODE_BUTTON_START,KeyEvent.KEYCODE_BUTTON_SELECT,KeyEvent.KEYCODE_BACK)
+  val PANEL_KEYS=setOf(KeyEvent.KEYCODE_BUTTON_MODE,KeyEvent.KEYCODE_BUTTON_START,KeyEvent.KEYCODE_BUTTON_SELECT)
   /** Long enough that the press reaches the host as its own input state (50 Hz). */
   const val GUIDE_TAP_MS=60L
  }

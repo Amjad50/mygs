@@ -1,7 +1,7 @@
 //! Fetches a release's file for the way this MyGS was installed and installs it. The app shows
 //! `status` meanwhile; `restart` finishes it. Failures are codes; the causes go to the log.
 use super::*;
-use mygs_library::{home, layout};
+use mygs_library::{flatpak, home, layout};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -123,6 +123,10 @@ pub fn status() -> Value {
     if let Some(version) = replaced() {
         return json!({"step": "restart", "version": version});
     }
+    if Path::new(flatpak::UPDATED).exists() {
+        let version = deployed(Path::new("flatpak-spawn"));
+        return json!({"step": "restart", "version": version});
+    }
     if lock(&READY).is_some() || WAITS.load(Ordering::SeqCst) {
         return json!({"step": "restart"});
     }
@@ -131,9 +135,39 @@ pub fn status() -> Value {
 
 /// The build that is installed where this app runs from: `<version>-<commit>`.
 fn build_on_disk(exe: &Path) -> Option<String> {
-    let build = std::fs::read_to_string(exe.parent()?.join("BUILD_ID")).ok()?;
+    build_of(&std::fs::read_to_string(exe.parent()?.join("BUILD_ID")).ok()?)
+}
+
+fn build_of(build: &str) -> Option<String> {
     let build = build.trim();
     (build.len() <= 80 && build.contains('-') && plain(build, b"-.")).then(|| build.to_owned())
+}
+
+/// The version of the Flatpak that is in place now: only a sandbox of that one sees its files.
+fn deployed(spawn: &Path) -> Option<String> {
+    let build = crate::app::own_exe().ok()?.with_file_name("BUILD_ID");
+    let out = Command::new("timeout")
+        .arg("10")
+        .arg(spawn)
+        .args(["--latest-version", "cat"])
+        .arg(build)
+        .stdin(std::process::Stdio::null())
+        .output();
+    let read = out.map_err(Into::into).and_then(|out| {
+        said(&out)?;
+        let build = build_of(&String::from_utf8_lossy(&out.stdout)).context("no build")?;
+        Ok(version_of(&build))
+    });
+    read.map_err(|error: anyhow::Error| {
+        mygs_library::log::line("update", &format!("new version not read: {error:#}"));
+    })
+    .ok()?
+}
+
+fn version_of(build: &str) -> Option<String> {
+    build
+        .rsplit_once('-')
+        .map(|(version, _)| version.to_owned())
 }
 
 /// The version now installed in place of the one that runs. The build is first read when the app
@@ -150,7 +184,7 @@ fn replaced() -> Option<String> {
 /// While a package is being replaced its file can be missing for a moment: that says nothing.
 fn newer_build(started: Option<&str>, now: Option<&str>) -> Option<String> {
     let (started, now) = started.zip(now)?;
-    (started != now).then(|| now.rsplit_once('-').map(|(version, _)| version.to_owned()))?
+    (started != now).then(|| version_of(now))?
 }
 
 /// A package manager installed a version whose host could not take over yet.
@@ -364,7 +398,10 @@ async fn ask_for_components(list: Option<PathBuf>, limit: Duration) {
 /// Quits MyGS with its tray and host and starts the new version, from a process of its own.
 /// Refused with the reason while a game or a download runs.
 pub async fn restart() -> Result<Value> {
-    let waits = (WAITS.load(Ordering::SeqCst) || replaced().is_some()).then_some(None);
+    let waits = WAITS.load(Ordering::SeqCst)
+        || replaced().is_some()
+        || Path::new(flatpak::UPDATED).exists();
+    let waits = waits.then_some(None);
     let ready = lock(&READY).clone().or(waits);
     let unpacked = ready.context("update-restart-failed")?;
     let blocked = crate::bridge::restart_blocked().await;
@@ -378,17 +415,45 @@ pub async fn restart() -> Result<Value> {
         "update-restart-failed"
     );
     let installed = crate::app::own_exe().context("update-restart-failed")?;
-    let start = crate::app::launcher_exec()
-        .map_err(anyhow::Error::msg)
-        .context("update-restart-failed")?;
     let log = crate::bridge::host_log_path(&crate::bridge::home());
-    let paths = [installed, start, unpacked.unwrap_or_default(), log];
+    let paths = [installed, unpacked.unwrap_or_default(), log];
     let mut args = vec!["-c", FINISH, "mygs-update"];
     for path in &paths {
         args.push(path.to_str().context("update-restart-failed")?);
     }
+    let start = start().context("update-restart-failed")?;
+    args.extend(start.iter().map(String::as_str));
     crate::app::spawn_detached(Path::new("/bin/sh"), &args).context("update-restart-failed")?;
     Ok(json!({"ok": true}))
+}
+
+/// What starts the app again. A Flatpak's sandbox stays the old version, so there the portal
+/// opens a new one; `flatpak-spawn` would do that too, but keep the old one until MyGS ends.
+fn start() -> Result<Vec<String>> {
+    if !flatpak::inside() {
+        let program = crate::app::launcher_exec().map_err(anyhow::Error::msg)?;
+        return Ok(vec![program.to_str().context("no text")?.to_owned()]);
+    }
+    const LATEST_VERSION: &str = "2";
+    // Folder, command, files, environment, flags, options. gdbus breaks a text among the
+    // command's words, so both are written as bytes.
+    let folder = format!("{:?}", b"/\0");
+    let command = format!("[{:?}]", b"mygs\0");
+    let call = [
+        "gdbus",
+        "call",
+        "--session",
+        "--dest=org.freedesktop.portal.Flatpak",
+        "--object-path=/org/freedesktop/portal/Flatpak",
+        "--method=org.freedesktop.portal.Flatpak.Spawn",
+        &folder,
+        &command,
+        "{}",
+        "{}",
+        LATEST_VERSION,
+        "{}",
+    ];
+    Ok(call.map(str::to_owned).to_vec())
 }
 
 #[cfg(test)]
@@ -429,6 +494,20 @@ mod tests {
         assert_eq!(newer(build_on_disk(&exe)), None);
         assert_eq!(newer(None), None);
         assert_eq!(newer_build(None, Some("0.56.0-9a8b7c6d5e4f")), None);
+    }
+
+    #[test]
+    fn a_flatpak_reads_the_new_version_from_a_sandbox_of_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let spawn = folder.path().join("flatpak-spawn");
+        let own = crate::app::own_exe().unwrap().with_file_name("BUILD_ID");
+        let asked = format!("[ \"$*\" = '--latest-version cat {}' ]", own.display());
+        script(&spawn, &format!("{asked} && echo 0.56.0-9a8b7c6d5e4f"));
+        assert_eq!(deployed(&spawn).as_deref(), Some("0.56.0"));
+        for bad in ["exit 1", "echo '../../x-y'", ""] {
+            script(&spawn, bad);
+            assert_eq!(deployed(&spawn), None, "{bad}");
+        }
     }
 
     #[test]
@@ -673,9 +752,9 @@ mod tests {
     #[test]
     fn finishing_quits_installs_and_starts_in_this_order() {
         for (quits, unpacked, calls) in [
-            (true, true, "quit --tray --quit\ninstall\nstart\n"),
-            (true, false, "quit --tray --quit\nstart\n"),
-            (false, true, "quit --tray --quit\nstart\n"),
+            (true, true, "quit --tray --quit\ninstall\nstart a b\n"),
+            (true, false, "quit --tray --quit\nstart a b\n"),
+            (false, true, "quit --tray --quit\nstart a b\n"),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let at = |name: &str| dir.path().join(name);
@@ -683,7 +762,7 @@ mod tests {
             let note = |words: &str| format!("echo {words} >>'{}'", log.display());
             let end = if quits { "exit 0" } else { "exit 1" };
             script(&at("mygs"), &format!("{}\n{end}", note("quit \"$@\"")));
-            script(&at("start"), &note("start"));
+            script(&at("start"), &note("start \"$*\""));
             script(&at("work/new/install.sh"), &note("install"));
             let new = if unpacked {
                 at("work/new")
@@ -692,7 +771,7 @@ mod tests {
             };
             let done = Command::new("/bin/sh")
                 .args(["-c", FINISH, "mygs-update"])
-                .args([at("mygs"), at("start"), new, at("log")])
+                .args([at("mygs"), new, at("log"), at("start"), "a b".into()])
                 .status()
                 .unwrap();
             assert!(done.success());

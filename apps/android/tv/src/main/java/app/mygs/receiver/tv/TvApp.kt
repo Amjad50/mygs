@@ -136,8 +136,14 @@ class TvNav(private val home:Boolean=HOME_APP) {
  internal val spots=mutableMapOf<String,MutableMap<String,FocusSpot>>()
  /** The focused item that just left (an app removed, a download done): a neighbour takes focus ([RefocusAfterLoss]). */
  internal var lost by mutableStateOf<LostFocus?>(null)
+ /** [l]'s item left with the focus on a page still shown: the bar that has it now is not where the user went. */
+ internal fun leave(l:LostFocus){lost=l;inTabs=false}
+ /** The item a neighbour stands in for since it left: back before the user moves, it takes focus again. */
+ internal var stoodIn:LostFocus?=null
  /** The item focused as the search or the notifications opened; they give focus back to it when they close. */
  var overlayFrom:FocusRequester?=null
+ /** [overlayFrom]'s item, when it left under them: a neighbour takes focus as they close. */
+ internal var overlayLost:LostFocus?=null
  /** Raised by [goHome] on the Apps row: Home scrolls its rows back to their start and focuses the first app. */
  var homeReset by mutableStateOf(false)
  /** What is open in or over the screen: who takes Back, what keeps focus and what hides the screen. */
@@ -244,7 +250,7 @@ class TvNav(private val home:Boolean=HOME_APP) {
   homeMemory.last=app;inTabs=false;homeRow=HomeRow.APPS;windowFocus++
  }
  /** Up from the games: MyGS Launcher's Apps row, or the bar's Library tab in MyGS TV. */
- fun aboveGames(){if(home)homeRow=HomeRow.APPS else runCatching{tabFocus.getValue(Tab.LIBRARY).requestFocus()}}
+ fun aboveGames(){if(home)homeRow=HomeRow.APPS else{inTabs=true;runCatching{tabFocus.getValue(Tab.LIBRARY).requestFocus()}}}
  /** MyGS Launcher's Home button: back to Home, on the row it opens on. */
  fun goHome(row:HomeRow){
   forward=false;stack=listOf(Route.Home(Tab.LIBRARY));homeRow=row
@@ -292,6 +298,9 @@ fun Modifier.remembered(screen:String,item:String,first:Boolean=false,
  val requester=remember{FocusRequester()}
  val tvUi=LocalTvUi.current
  val has=remember{booleanArrayOf(false)}
+ // Compose takes focus from a leaving item before it disposes it: until this message ends, the item still counts as focused.
+ val held=remember{booleanArrayOf(false)}
+ val view=androidx.compose.ui.platform.LocalView.current
  val hidden=LocalPageHidden.current
  val canTake=androidx.compose.runtime.rememberUpdatedState(active)
  val spot=remember{FocusSpot(requester){canTake.value()}}
@@ -301,13 +310,16 @@ fun Modifier.remembered(screen:String,item:String,first:Boolean=false,
   onDispose{
    nav.present[screen]?.remove(item);nav.spots[screen]?.remove(item,spot)
    if(nav.lastFocused===requester)nav.lastFocused=null;if(nav.lastScreenFocused===requester)nav.lastScreenFocused=null
-   // Leaving while focused, Compose drops focus and the next key lands on the bar: hand it to a neighbour instead.
-   if(has[0])spot.bounds?.let{nav.lost=LostFocus(screen,it,android.os.SystemClock.uptimeMillis())}
+   val left=spot.bounds?.let{LostFocus(screen,item,it,android.os.SystemClock.uptimeMillis())}
+   // Leaving while focused, focus falls to the bar, which the user did not go to: hand it to a neighbour instead.
+   if(held[0]&&left!=null&&!hidden())nav.leave(left)
+   if(nav.overlayFrom===requester)nav.overlayLost=left
   }
  }
  // windowFocus is read in the effect, not here: raising it recomposes none of the items that call this.
  LaunchedEffect(screen,item){androidx.compose.runtime.snapshotFlow{nav.windowFocus}.collectLatest{
   androidx.compose.runtime.withFrameNanos{}
+  if(nav.stoodIn?.let{it.screen==screen&&it.item==item&&tvUi.lastMoveAt<=it.at}==true&&!nav.overlayOpen&&!hidden()&&active())runCatching{requester.requestFocus()}
   val saved=nav.focus[screen]?.takeIf{nav.present[screen]?.contains(it)==true}
   // On the tab bar by the user's own move: leave focus there. At start the window put it there.
   if(hidden()||leftOnBar(nav.inTabs,tvUi.lastMoveAt)||!(saved==item||(saved==null&&first)))return@collectLatest
@@ -318,13 +330,13 @@ fun Modifier.remembered(screen:String,item:String,first:Boolean=false,
   repeat(60){if(!has[0]&&ui.lastMoveAt<opened&&!nav.overlayOpen&&!hidden()&&active())runCatching{requester.requestFocus()};kotlinx.coroutines.delay(50)}
  }}
  // Only the focused item measures where it is; the others keep their coordinates for when one is needed.
- return this.onPlaced{spot.coords=it;if(has[0])spot.bounds=it.boundsInRoot()}.focusRequester(requester).onFocusChanged{has[0]=it.isFocused;if(it.isFocused){spot.bounds=spot.coords?.takeIf{c->c.isAttached}?.boundsInRoot();nav.focus[screen]=item;nav.inTabs=screen=="tabs";nav.lastFocused=requester;if(screen!="tabs")nav.lastScreenFocused=requester}}
+ return this.onPlaced{spot.coords=it;if(has[0])spot.bounds=it.boundsInRoot()}.focusRequester(requester).onFocusChanged{has[0]=it.isFocused;if(it.isFocused)held[0]=true else if(held[0])view.post{held[0]=has[0]};if(it.isFocused){nav.stoodIn=null;spot.bounds=spot.coords?.takeIf{c->c.isAttached}?.boundsInRoot();nav.focus[screen]=item;nav.inTabs=screen=="tabs";nav.lastFocused=requester;if(screen!="tabs")nav.lastScreenFocused=requester}}
 }
 internal class FocusSpot(val requester:FocusRequester,val canTake:()->Boolean){
  var coords:androidx.compose.ui.layout.LayoutCoordinates?=null
  var bounds:androidx.compose.ui.geometry.Rect?=null
 }
-internal class LostFocus(val screen:String,val bounds:androidx.compose.ui.geometry.Rect,val at:Long)
+internal class LostFocus(val screen:String,val item:String,val bounds:androidx.compose.ui.geometry.Rect,val at:Long)
 
 /**
  * The item to focus after the focused one at [lost] left: the nearest in its row (or else its column, or else anywhere),
@@ -349,10 +361,45 @@ private fun RefocusAfterLoss(nav:TvNav,ui:TvUi){
   androidx.compose.runtime.withFrameNanos{};androidx.compose.runtime.withFrameNanos{}
   if(nav.lost===l)nav.lost=null
   if(ui.lastMoveAt>l.at||nav.lastScreenFocused!=null||nav.overlayOpen)return@collect
-  val spots=nav.spots[l.screen]?.values.orEmpty().filter{it.coords?.isAttached==true&&it.canTake()}
-  val next=neighbourAfterLoss(l.bounds,spots.map{it to it.coords!!.boundsInRoot()})
-  runCatching{next?.requester?.requestFocus()}
+  val spots=nav.spots[l.screen].orEmpty().filterValues{it.coords?.isAttached==true&&it.canTake()}
+  // Drawn anew under the same name (Play as Play here), it is still the user's item.
+  val next=spots[l.item]?:neighbourAfterLoss(l.bounds,spots.values.map{it to it.coords!!.boundsInRoot()})
+  if(next!=null&&runCatching{next.requester.requestFocus()}.getOrDefault(false)&&next!==spots[l.item])nav.stoodIn=l
  }}
+}
+/**
+ * The page [nav] shows keeps the focus: when a focused control goes or is made anew in its place (greyed out as its host goes
+ * away, a list served again), Compose drops the focus onto the tab bar. With no direction key down that is no move of the
+ * user's, so the page's remembered item takes it back, else its topmost. A [remembered] item that left has its own neighbour ([RefocusAfterLoss]).
+ */
+@Composable
+private fun Modifier.keepsFocus(nav:TvNav,ui:TvUi):Modifier{
+ val view=androidx.compose.ui.platform.LocalView.current
+ val scope=androidx.compose.runtime.rememberCoroutineScope()
+ val has=remember{booleanArrayOf(false)}
+ // The page at rest: one that slides away lets its focus go.
+ val rested=remember{arrayOf<Route?>(null)}
+ LaunchedEffect(nav.top){val top=nav.top;kotlinx.coroutines.delay(Motion.DRILL.toLong());rested[0]=top}
+ return onFocusChanged{
+  if(it.hasFocus==has[0])return@onFocusChanged
+  has[0]=it.hasFocus
+  if(it.hasFocus){nav.inTabs=false;return@onFocusChanged}
+  if(ui.directionHeld||nav.inTabs||nav.top!=rested[0])return@onFocusChanged
+  // Once this message ends the bar has the focus, and a [remembered] item that left has said so.
+  view.post{
+   if(has[0]||nav.lost!=null||nav.overlayOpen||nav.top!=rested[0]||!nav.tabFocus.containsValue(nav.lastFocused))return@post
+   val at=android.os.SystemClock.uptimeMillis()
+   nav.inTabs=false
+   if(nav.top==Route.Home(Tab.LIBRARY))nav.shelfPage.requestScrollToItem(0)
+   nav.windowFocus++
+   scope.launch{
+    repeat(6){androidx.compose.runtime.withFrameNanos{};if(has[0]||ui.lastMoveAt>at||nav.overlayOpen)return@launch}
+    val spots=nav.spots.values.flatMap{it.values}.filter{it.coords?.isAttached==true&&it.canTake()}
+    val top=spots.minWithOrNull(compareBy({it.coords!!.boundsInRoot().top},{it.coords!!.boundsInRoot().left}))
+    if(top==null||!runCatching{top.requester.requestFocus()}.getOrDefault(false))nav.inTabs=true
+   }
+  }
+ }
 }
 val LocalNav=androidx.compose.runtime.staticCompositionLocalOf<TvNav>{error("no nav")}
 /** True while the page around is kept composed but not shown ([KeptHome]): its items never take focus. */
@@ -531,7 +578,7 @@ fun TvRoot(app:TvApp){
    else Column(Modifier.fillMaxSize().padding(start=Tv.SafeX,end=Tv.SafeX,top=Tv.SafeY)){
     val top=nav.top
     if(top is Route.Home)TopBar(app,top.tab,Modifier.nearEdges().graphicsLayer{alpha=app.launcherReveal.bar.value})
-    Box(Modifier.weight(1f).fillMaxWidth()){
+    Box(Modifier.weight(1f).fillMaxWidth().keepsFocus(nav,app.ui)){
      // The motion of the change under way: each page reads it as it enters or leaves.
      val motion=remember{arrayOf(PageMotion(0,0))};val was=remember{arrayOf(top)}
      if(was[0]!=top){motion[0]=pageMotion(was[0],top,nav.forward,app.ui.reduced);was[0]=top}
@@ -583,8 +630,13 @@ private fun OverlayFocusReturn(nav:TvNav){
  val over=nav.searchOpen||nav.noticesOpen
  LaunchedEffect(over){
   val at=Triple(nav.top,nav.homeRow,nav.shelfKey)
-  if(over){opened[0]=at;nav.overlayFrom=nav.lastFocused}
-  else{val r=nav.overlayFrom;nav.overlayFrom=null;if(r!=null&&opened[0]==at)runCatching{r.requestFocus()}}
+  if(over){opened[0]=at;nav.overlayFrom=nav.lastFocused;nav.overlayLost=null}
+  else{
+   val r=nav.overlayFrom;val lost=nav.overlayLost;nav.overlayFrom=null;nav.overlayLost=null
+   if(r!=null&&opened[0]==at&&!runCatching{r.requestFocus()}.getOrDefault(false)&&lost!=null){
+    nav.leave(LostFocus(lost.screen,lost.item,lost.bounds,android.os.SystemClock.uptimeMillis()))
+   }
+  }
  }
 }
 
