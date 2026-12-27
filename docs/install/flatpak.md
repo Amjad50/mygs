@@ -27,6 +27,7 @@ fully. Copy it once:
 sudo cp "$(flatpak info --show-location app.mygamestation.MyGS)/files/lib/mygs/share/70-mygs-controllers.rules" /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
+sudo modprobe -a uhid uinput
 ```
 
 ## Games on other drives

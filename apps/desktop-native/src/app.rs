@@ -843,6 +843,11 @@ impl App {
                 if self.palette.is_some() {
                     crate::palette::close(self);
                 } else if self.typing.is_none() {
+                    let search = self.focus.focused.as_deref() == Some(library_view::SEARCH_ID);
+                    if search && self.route.modal.is_empty() {
+                        // The field takes every Escape for itself, so Back never comes.
+                        return library_view::update(self, library_view::Msg::CloseSearch);
+                    }
                     settings_view::close_row(self);
                 } else {
                     self.typing = None;

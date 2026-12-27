@@ -626,3 +626,10 @@ fn a_page_never_opens_on_leave_or_below_its_first_screenful() {
     assert_eq!(opens(2, "joined"), "devinfo:player:1");
     assert_eq!(opens(8, "idle"), "devinfo:player:1");
 }
+
+#[test]
+fn a_group_of_one_device_is_not_counted_as_devices() {
+    let words = |count| group_words("Home", count);
+    assert_eq!(words(1), "Home group · 1 device");
+    assert_eq!(words(3), "Home group · 3 devices");
+}

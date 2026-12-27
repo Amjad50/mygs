@@ -265,7 +265,6 @@
   "join.continue": "Continue",
   "join.deviceName": "Device name",
   "join.groupName": "Group name",
-  "join.groupRow": "{name} group · {count} devices",
   "join.invite": "{device} invites you to {group}",
   "join.leave": "Leave",
   "join.leaveAsk": "Leave the {group} group?",
