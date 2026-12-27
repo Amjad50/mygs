@@ -43,6 +43,7 @@ mod extension_store_worker;
 pub mod extension_updates;
 mod extension_worker;
 pub mod extensions;
+mod folder_scan;
 mod follow_tool;
 mod game_control;
 pub mod game_folders;
