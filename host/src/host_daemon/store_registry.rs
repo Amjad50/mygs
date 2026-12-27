@@ -113,6 +113,9 @@ pub struct StoreRegistry {
     data_home: std::sync::OnceLock<std::path::PathBuf>,
     /// The host's jobs, for a launch that fetches the component it needs.
     jobs: std::sync::OnceLock<Weak<crate::operations::transfers::Registry>>,
+    /// The host's compatibility tools, for a launch that fetches the ones it needs. Unset where
+    /// nothing may be downloaded.
+    tools: std::sync::OnceLock<mygs_runners::RuntimeManager>,
 }
 
 impl StoreRegistry {
@@ -126,6 +129,14 @@ impl StoreRegistry {
 
     pub(super) fn set_jobs(&self, jobs: &Arc<crate::operations::transfers::Registry>) {
         let _ = self.jobs.set(Arc::downgrade(jobs));
+    }
+
+    pub(super) fn set_tools(&self, tools: &mygs_runners::RuntimeManager) {
+        let _ = self.tools.set(tools.clone());
+    }
+
+    pub(super) fn tools(&self) -> Option<mygs_runners::RuntimeManager> {
+        self.tools.get().cloned()
     }
 
     pub(super) fn jobs(&self) -> Option<Arc<crate::operations::transfers::Registry>> {
@@ -445,6 +456,9 @@ pub(super) fn host_stores(shared: &Arc<Shared>) -> Result<StoreRegistry> {
     let registry = StoreRegistry::new();
     registry.set_data_home(&shared.options.library.data_home);
     registry.set_jobs(shared.stores.registry());
+    if shared.options.network {
+        registry.set_tools(&shared.stores.tools);
+    }
     let arrived = super::store_parts::arrived(shared);
     let (identity, capabilities) = mygs_store_steam::SteamStore::declared();
     registry.register(

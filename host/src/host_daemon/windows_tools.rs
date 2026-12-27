@@ -36,6 +36,7 @@ pub(super) async fn step(shared: &Arc<Shared>, prefix: &str, job: Option<&str>) 
     let games = shared.library.0.lock().await.games();
     let game = games.into_iter().find(|game| game.id.starts_with(prefix));
     let game = game.context("This game is not in the library")?.id;
+    anyhow::ensure!(shared.options.network, "This host downloads nothing");
     let reply = poll(&shared.stores.tools, shared.stores.registry(), &game, job).await?;
     if reply["done"] == true {
         // Play follows at once and must not be told that the set-up is still missing.
@@ -94,13 +95,13 @@ async fn poll(
     Ok(json!({"done": false, "job": id, "progress": progress}))
 }
 
-/// Before a start: fetches what is missing, and says so when it takes longer than a moment.
+/// Before a start: fetches what is missing. The error says why something still is; the start is
+/// tried all the same (`host_library::launch`), for it knows best what it can do without.
 pub(crate) async fn before_launch(stores: Option<Arc<StoreRegistry>>, game: &str) -> Result<()> {
-    let Some(jobs) = stores.and_then(|stores| stores.jobs()) else {
+    let host = stores.and_then(|stores| Some((stores.jobs()?, stores.tools()?)));
+    let Some((jobs, tools)) = host else {
         return Ok(());
     };
-    let tools = RuntimeManager::from_home()?;
-    tools.attach_jobs(jobs.clone());
     let until = Instant::now() + PLAY_WAIT;
     let mut job: Option<String> = None;
     loop {

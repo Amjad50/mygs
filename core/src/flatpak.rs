@@ -14,6 +14,12 @@ pub fn session(user: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{user}/mygs"))
 }
 
+/// Beside `session`: the private bus of each game, and where a game's helper joins its store's core. The
+/// core is given `session`, so what could start programs for it lies here.
+pub fn games(user: u32) -> PathBuf {
+    PathBuf::from(format!("/run/user/{user}/mygs-games"))
+}
+
 pub fn inside() -> bool {
     static INSIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *INSIDE.get_or_init(|| Path::new(INFO).is_file())

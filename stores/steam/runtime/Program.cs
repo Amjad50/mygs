@@ -92,7 +92,7 @@ internal static class Program
                 StartupBaseline.Verify(Argument(args, "--startup-manifest"),
                     ScalarArgument(args, "--startup-sha256"), new(reference.AppId, reference.SteamId,
                         reference.ContentPath, reference.Home, reference.CompatDataPath == null ? "linux_native" : "proton",
-                        reference.CompatDataPath), ScalarArgument(args, "--startup-version"));
+                        reference.CompatDataPath), ScalarArgument(args, "--startup-version"), reference);
             }
             if (args.Contains("--check-layout"))
             {
@@ -218,6 +218,8 @@ internal static class Program
                             ExistingClientAttachment.CheckOperation(operation);
                             if (operation != "quit") attached.CheckStillCurrent();
                         }
+                        if (args.Contains("--without-saves") && ProtocolSafety.NeedsSaves(operation))
+                            throw new RuntimeFailure("content_not_registered");
                         switch (operation)
                         {
                             case "status":

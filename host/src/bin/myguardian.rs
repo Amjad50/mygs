@@ -57,6 +57,14 @@ fn main() -> Result<()> {
         }
         std::process::exit(holder::run(descriptor(&args[1])?, &args[3], &args[4..])?);
     }
+    // The Steam core in the Flatpak (`mygs_host::game_sandbox::steam`).
+    use mygs_host::game_sandbox::steam;
+    match args.first().and_then(|a| a.to_str()) {
+        Some(steam::CORE_FLAG) => std::process::exit(steam::run(&args[1..])),
+        Some(steam::LINK_FLAG) => return steam::link(),
+        Some(steam::HOLDER_FLAG) => std::process::exit(steam::hold(&args[1..])?),
+        _ => {}
+    }
     if args.first().is_some_and(|a| {
         a == "--job" || a == "--job-cleanup" || a == "--job-lines" || a == "--job-cleanup-lines"
     }) {

@@ -1,4 +1,4 @@
-//! What a Windows game needs outside Steam beside its Proton: the Steam Linux Runtime that Proton
+//! What a Windows game that MyGS starts itself needs beside its Proton: the runtime that Proton
 //! names, and UMU, which starts both. They come by themselves like the Proton of the default.
 use super::*;
 use crate::support_runtime::{is_support_kind, support_present};
@@ -7,9 +7,26 @@ use mygs_downloads::{JobPhase, JobRecord, RequestKind};
 /// The launcher's tool kind.
 const UMU: &str = "umu";
 
+/// Whether UMU finds the runtime that this Proton names, or it names none.
+pub fn umu_can_start(runner: &Runner) -> bool {
+    let present = |kind: &str| {
+        let data = mygs_library::home::get().data.clone();
+        support_present(
+            &RuntimeManager::from_home()?,
+            kind,
+            &data.context("HOME is unset")?,
+        )
+    };
+    match umu_support_requirement(runner) {
+        Ok(None) => true,
+        Ok(Some(kind)) => present(&kind).unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
 impl RuntimeManager {
     /// The kinds a Windows game with these settings still needs, in the order they are fetched.
-    /// UMU is last: with it here, a game that could also start through a Steam client's folder no
+    /// UMU is last: with it here, a game that could also start through a store client's folder no
     /// longer does, and it must not miss the runtime then. Nothing for a tool that is not
     /// followed and gone: the game asks about that itself.
     pub fn missing_for_windows(&self, config: &CompatibilityConfig) -> Result<Vec<String>> {
@@ -139,6 +156,11 @@ fn due(missing: &[String]) -> Vec<&str> {
 mod tests {
     use super::*;
 
+    /// The runtime kind of tool app 4183110.
+    fn runtime() -> &'static str {
+        crate::support_runtime::support_kind("4183110").unwrap()
+    }
+
     struct Tools {
         dir: tempfile::TempDir,
         manager: RuntimeManager,
@@ -159,7 +181,7 @@ mod tests {
                 dir,
             }
         }
-        /// A Proton that names the Steam Linux Runtime 4, or none.
+        /// A Proton that names the runtime of this tool app, or none.
         fn proton(&self, requires: &str) -> Runner {
             let folder = self.dir.path().join("proton");
             fs::create_dir_all(&folder).unwrap();
@@ -183,7 +205,7 @@ mod tests {
             missing.unwrap()
         }
         fn runtime_of_umu(&self) {
-            let root = self.dir.path().join("data/umu/steamrt4");
+            let root = self.dir.path().join("data/umu").join(runtime());
             fs::create_dir_all(root.join("pressure-vessel/bin")).unwrap();
             for file in [
                 ".installed.ok",
@@ -205,8 +227,8 @@ mod tests {
         );
         // Only the Proton says which runtime it needs.
         let proton = [t.proton("4183110")];
-        assert_eq!(t.missing(&proton, false), ["steamrt4", "umu"]);
-        assert_eq!(t.missing(&proton, true), ["steamrt4"]);
+        assert_eq!(t.missing(&proton, false), [runtime(), "umu"]);
+        assert_eq!(t.missing(&proton, true), [runtime()]);
         t.runtime_of_umu();
         assert_eq!(t.missing(&proton, false), ["umu"]);
         assert!(t.missing(&proton, true).is_empty());
@@ -228,7 +250,7 @@ mod tests {
     #[test]
     fn umu_waits_for_the_runtime() {
         let kinds = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
-        assert_eq!(due(&kinds(&["steamrt4", "umu"])), ["steamrt4"]);
+        assert_eq!(due(&kinds(&[runtime(), "umu"])), [runtime()]);
         assert_eq!(due(&kinds(&["umu"])), ["umu"]);
         assert_eq!(due(&kinds(&["proton-ge", "umu"])), ["umu"]);
     }

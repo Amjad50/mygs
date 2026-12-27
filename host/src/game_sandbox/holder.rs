@@ -157,8 +157,16 @@ fn observe(pid: u32) -> Option<i32> {
 pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result<i32> {
     ensure!(socket > 2, "invalid holder socket");
     // When MyGS is gone this ends every process it can see. Those are the game's only in a
-    // sandbox, whose first process started this one.
-    ensure!(unsafe { libc::getppid() } == 1, "not in a sandbox");
+    // sandbox whose first process started this one. Beside a Steam core it sees that one too.
+    let alone = unsafe { libc::getppid() } == 1;
+    ensure!(
+        alone || std::env::var_os(mygs_store_steam::flatpak::STEAM_CORE).is_some(),
+        "not in a sandbox"
+    );
+    if std::env::var_os(mygs_store_steam::flatpak::STEAM_CORE).is_some() {
+        // With the game in one domain: it opens its controllers through this process.
+        super::steam::apart().context("keep the game apart from the Steam core")?;
+    }
     let socket = unsafe { OwnedFd::from_raw_fd(socket) };
     devices::check(
         unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },
@@ -201,7 +209,8 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
     };
     let pid = child.id() as i32;
     devices::forward_signals(pid);
-    channel::send(&socket, number, &Message::Done, None, 0)?;
+    // If MyGS went meanwhile, the loop below sees it and ends the program.
+    let _ = channel::send(&socket, number, &Message::Done, None, 0);
     let observer = (container && crate::mynav::wanted())
         .then(|| observe(child.id()))
         .flatten();
@@ -220,7 +229,11 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
         if !asked.is_some_and(|asked| held.answer(&socket, asked).is_ok()) {
             // MyGS is gone. Flatpak only asks a sandbox to end, and then waits for every process
             // in it. All that this one can see are in it.
-            unsafe { libc::kill(-1, libc::SIGKILL) };
+            if alone {
+                unsafe { libc::kill(-1, libc::SIGKILL) };
+            } else {
+                super::steam::end_children(libc::SIGKILL);
+            }
             return Ok(128 + libc::SIGKILL);
         }
     }
