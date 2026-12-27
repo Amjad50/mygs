@@ -60,6 +60,26 @@ fn button<'a>(
     )
 }
 
+/// A Nearby row's button. While its device is asked it says so and takes no press.
+pub(crate) fn near_button<'a>(
+    app: &App,
+    key: &str,
+    label: String,
+    look: Look,
+    width: f32,
+    p: Palette,
+) -> Element<'a, Message> {
+    if !asking(app, key) {
+        return button(app, key, label, look, width, p);
+    }
+    let wait = ui::loading::waiting(crate::i18n::tr("Asking").into(), p);
+    let wait = container(wait)
+        .center_x(width)
+        .center_y(tokens::BUTTON_HEIGHT);
+    let wait = crate::accessibility::status(wait, || crate::i18n::tr("Asking").to_owned());
+    hot(wait, key)
+}
+
 /// This device first, then the others of its group.
 pub(super) fn shelved(app: &App, all: &[Device]) -> Vec<Device> {
     let (local, members) = devices::device_sections(all);
@@ -282,7 +302,7 @@ fn nearby<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
             .into();
     }
     for row_ in rows {
-        let key = format!("{NEAR}{}", row_.id());
+        let key = near_key(row_);
         let (icon, words, label) = match row_ {
             group_state::NearbyRow::Group { name, devices, .. } => (
                 "monitor-smartphone",
@@ -300,7 +320,7 @@ fn nearby<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
                 row![
                     ui::icon(icon, tokens::TYPE_20, palette.fg),
                     container(name(words, tokens::FONT_BOLD)).width(Length::Fill),
-                    button(
+                    near_button(
                         app,
                         &key,
                         label,

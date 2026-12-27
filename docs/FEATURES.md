@@ -4,6 +4,17 @@ What works today, area by area, and the rules each area follows. What MyGS is fo
 [product description](PRODUCT_SPEC.md), how it is built in [architecture](ARCHITECTURE.md), and how it looks and
 moves in [design](design.md).
 
+## The first open
+
+- On a PC, the first open of MyGS leads through what is left to set up: finish the install, the games it found and a folder
+  with more, sign in to the stores, add the RecompGS list, start at login, and connect the other devices. A step with
+  nothing to do is not shown, and every step can be skipped.
+- When a group of yours is nearby, joining it comes first.
+- It goes on where it was left, and Settings, About, Set up MyGS opens it again.
+- Who has MyGS already does not see it. They get one notification when a part of the install is known to be missing;
+  it waits in Notifications until they answer it.
+- Nothing is changed before Install is pressed. Without a way to ask for the password, it shows the commands to copy.
+
 ## Library
 
 - One library for Steam, Epic Games, GOG, Amazon Games, emulators, recompiled games and your own local games, from
@@ -86,9 +97,13 @@ moves in [design](design.md).
 
 ## Phone and TV apps
 
+- The first time you open the phone app it looks for your group or a device nearby to connect to, and shows where to get MyGS when it finds none.
+  You can skip it, and it does not come back. An app you already used does not show it.
 - The phone app works upright and sideways. A game always plays sideways.
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
   When a selected button goes away by itself, as Play does while its host is offline, the selection stays on the page and returns to the button with it.
+- The first time a TV app opens it looks for your group or device nearby, so that your games are the first thing you see. With nothing found it shows where to get MyGS.
+  MyGS Launcher then offers three of its settings: the Home button, OLED mode and turning the TV off. Every step can be skipped, and an update never shows them.
 - All three can update themselves, from a host of the group or from the public releases, whichever has the newer version.
   They look shortly after you open them, when you come back to them and while they stay open, at most every three hours (half an hour after a break) and never
   during a game, and when you ask in Settings › About. "Check for updates" turns off only the looking by itself.

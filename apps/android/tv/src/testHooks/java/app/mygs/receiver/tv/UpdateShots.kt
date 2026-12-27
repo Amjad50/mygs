@@ -16,6 +16,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.ui.node.RootForTest
 import androidx.lifecycle.lifecycleScope
 import app.mygs.core.group.GroupController
+import app.mygs.core.group.Screen
 import app.mygs.core.hosts.PairedHost
 import app.mygs.core.library.Game
 import app.mygs.core.library.HostStatus
@@ -90,7 +91,7 @@ class UpdateShots {
   val app=TvApp(ui,TvNav(),model,{ArtCache(activity,model)},{TvPlayer(HapticRouter(quiet){0L},{JSONObject()},{null})},
    GroupController(PreviewGroup("alone"),"","TV","tv",{post{it.run()}}),{_,_,_->},{},{emptyList()},LocalPadMonitor(),
    if(HOME_APP)HomeLists(activity).apply{put("apps",emptyList<HomeApp>());put("inputs",emptyList<HomeInput>())} else null,
-   LauncherReveal(cold=false),"apps",{GameStreamSettings(prefs,prefs,tv=true)},{HostGameValues(it,{_,_,_,_->null},{},{60},post)})
+   LauncherReveal(cold=false),"apps",FirstOpen(prefs,used=true,home=HOME_APP),{GameStreamSettings(prefs,prefs,tv=true)},{HostGameValues(it,{_,_,_,_->null},{},{60},post)})
   val updates=ClientUpdates(activity,activity.lifecycleScope,model,settings,null,TvNotices::update){false}
   fun part(of:String)=Class.forName("app.mygs.core.updates.$of").declaredConstructors.first{it.parameterCount in 1..3}.apply{isAccessible=true}
   if(version!=null)updates.put("published",part("ClientUpdates\$OnlineOffer").newInstance(part("ReleaseFile").newInstance(version,"","")))
@@ -242,6 +243,19 @@ class UpdateShots {
    screen.setContent{LanguageRoot("en"){TvRoot(this)}};settle();settle()
    assertEquals("Game 7",libraryShelf!!.tiles[nav.libraryShelf.firstVisibleItemIndex].title.name)
    assertEquals(0,nav.libraryShelf.firstVisibleItemScrollOffset)
+  }
+  // The pressed tile goes as its card comes: the card's button has the focus, not the tab bar, and works at once.
+  shot("devices-asking"){
+   group.start();nav.home(Tab.DEVICES);settle();settle()
+   press(KeyEvent.KEYCODE_DPAD_DOWN);assertTrue("on a nearby device: ${nav.focus["devices"]}",nav.focus["devices"]!!.startsWith("n"))
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("${group.screen}",group.screen is Screen.Asking)
+   assertEquals("asking",nav.focus["group"]);assertFalse("the bar has the focus",nav.inTabs)
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("Cancel: ${group.screen}",group.screen is Screen.Alone)
+   assertFalse("back on the page, the bar has the focus",nav.inTabs)
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("the same device: ${group.screen}",group.screen is Screen.Asking)
+   // Moved to the bar by the user, it stays there as the page changes.
+   press(KeyEvent.KEYCODE_DPAD_UP);assertTrue(nav.inTabs)
+   group.cancel();settle();assertTrue("taken off the bar",nav.inTabs)
   }
   shot("downloads-empty",jobs=false,act=downloads)
   shot("downloads-ar",language="ar",act=downloads)

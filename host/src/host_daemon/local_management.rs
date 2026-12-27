@@ -501,6 +501,27 @@ struct Media {
 }
 
 /// A file or folder that is missing, unreadable or too large (`storage`).
+/// `found` without MyGS itself and the games that the library has here already.
+fn not_listed(
+    found: Vec<super::folder_scan::Found>,
+    added: &[LocalGame],
+    listed: &[mygs_library::LibraryGame],
+) -> Vec<super::folder_scan::Found> {
+    use super::folder_scan::key;
+    let mut titles: std::collections::BTreeSet<_> = listed
+        .iter()
+        .filter(|game| game.installed)
+        .map(|game| key(&game.name))
+        .collect();
+    titles.insert("mygs".into());
+    found
+        .into_iter()
+        .filter(|game| {
+            !titles.contains(&key(&game.title))
+                && added.iter().all(|own| own.executable != game.executable)
+        })
+        .collect()
+}
 fn storage(message: impl Into<String>) -> StoreError {
     StoreError::new(ErrorCategory::Storage, codes::STORAGE, message)
 }
@@ -583,7 +604,11 @@ fn watch(shared: &Arc<Shared>, id: String) {
 }
 
 pub async fn handle(shared: &Arc<Shared>, op: &str, request: &Map<String, Value>) -> Value {
-    let _operations = operations().lock().await;
+    // A search only reads and may take half a minute: nothing waits for it.
+    let _operations = match op {
+        "local.scan" => None,
+        _ => Some(operations().lock().await),
+    };
     let result = dispatch(shared, op, request).await;
     match result {
         Ok(reply) => reply,
@@ -664,6 +689,16 @@ async fn dispatch(shared: &Arc<Shared>, op: &str, request: &Map<String, Value>) 
                 .await
                 .map_err(refused)?;
             Ok(json!({"ok":true,"inspection":inspection}))
+        }
+        // The games in a folder, for the person to pick from. `local.add` adds each one.
+        "local.scan" => {
+            let folder = path(request, "path").map_err(refused)?;
+            ensure!(folder.is_dir(), storage("The folder is missing"));
+            let added = local::load(&registry.games)?;
+            let listed = shared.library.0.lock().await.games();
+            let scan = super::blocking(move || super::folder_scan::scan(&folder)).await;
+            let games = not_listed(scan.games, &added, &listed);
+            Ok(json!({"ok":true,"games":games,"partial":scan.partial}))
         }
         "local.fix_executable" => {
             let file = path(request, "path").map_err(refused)?;
@@ -812,6 +847,54 @@ mod tests {
     }
     fn request(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+    #[test]
+    fn a_search_leaves_out_what_the_library_has_here() {
+        let found = |title: &str, file: &str| super::super::folder_scan::Found {
+            title: title.into(),
+            executable: file.into(),
+            cwd: "/g".into(),
+            platform: "windows",
+            sure: true,
+        };
+        let listed = |name: &str, installed: bool| {
+            let mut game = LocalGame {
+                key: new_id().unwrap(),
+                name: name.into(),
+                executable: "/g/own.exe".into(),
+                cwd: "/g".into(),
+                args: vec![],
+                platform: LocalPlatform::Windows,
+                environment_id: None,
+                installer_session: None,
+            }
+            .library_game();
+            game.installed = installed;
+            game
+        };
+        let own = LocalGame {
+            key: new_id().unwrap(),
+            name: "Renamed".into(),
+            executable: "/g/own.exe".into(),
+            cwd: "/g".into(),
+            args: vec![],
+            platform: LocalPlatform::Windows,
+            environment_id: None,
+            installer_session: None,
+        };
+        let games = vec![
+            found("Dark Soles", "/g/ds.exe"),
+            found("Elder Bling", "/g/eb.exe"),
+            found("Mine", "/g/own.exe"),
+            found("MyGS", "/g/MyGS.AppImage"),
+        ];
+        let library = [
+            listed("DARK SOLES\u{2122}", true),
+            listed("Elder Bling", false),
+        ];
+        let left = not_listed(games, &[own], &library);
+        let titles: Vec<_> = left.iter().map(|game| game.title.as_str()).collect();
+        assert_eq!(titles, ["Elder Bling"]);
     }
     #[test]
     fn registration_validates_native_and_windows_and_keeps_duplicate_ids_out() {

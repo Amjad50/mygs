@@ -993,7 +993,7 @@ pub fn focus_moved(app: &mut App) -> Task<Message> {
         }
         return rail;
     }
-    if about::is_update(&focused) {
+    if about::is_top(&focused) {
         return operation::scroll_to(PANE_ID, offset(0.));
     }
     if focused.starts_with(about::PREFIX) {

@@ -253,6 +253,7 @@ pub fn action_label(language: Language, action: &Action) -> String {
             return t_with(language, "notif.tryController", &[("name", name)]);
         }
         Action::SignIn(_) => return crate::i18n::tr("Sign in").to_owned(),
+        Action::SetUp(_) => return crate::i18n::tr("Set up").to_owned(),
         Action::OpenGame(_) => "notif.openGame",
         Action::OpenJob(_) => "notif.viewDownloads",
     };
@@ -587,7 +588,7 @@ impl Notices {
 /// host's entry tells the host.
 pub fn dismiss(banners: &mut Banners, id: &str, now: Duration, playing: bool) -> Option<Request> {
     let item = banners.items.iter().find(|t| t.id == id)?;
-    if item.kind == Kind::NeedsOwner {
+    if item.stays() {
         banners.hide(id, now, playing);
         return None;
     }
@@ -607,6 +608,7 @@ pub enum Open {
     Devices,
     Downloads,
     AppUpdate,
+    SetUp,
     /// An installed extension's page, checked again.
     Extension(String),
     /// A question's window.
@@ -660,7 +662,7 @@ pub fn take_action(
     }
     banners.hide(id, now, playing);
     let mut requests = Vec::new();
-    if item.kind == Kind::Event && !matches!(action, Action::ExtensionUpdate { .. }) {
+    if !item.stays() && !matches!(action, Action::ExtensionUpdate { .. }) {
         requests.extend(dismiss(banners, id, now, playing));
     }
     let open = match action {
@@ -668,6 +670,7 @@ pub fn take_action(
         Action::OpenJob(target) => Open::Job(target),
         Action::SignIn(store) => Open::SignIn(store),
         Action::AppUpdate(_) => Open::AppUpdate,
+        Action::SetUp(_) => Open::SetUp,
         Action::ExtensionUpdate {
             id, agreed: None, ..
         } => Open::Extension(id),

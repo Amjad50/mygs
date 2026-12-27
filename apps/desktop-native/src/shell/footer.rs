@@ -114,21 +114,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let mut line = hints::footer_hints(app.input.mode, &app.route, focused)
         .into_iter()
         .chain(own)
-        .fold(line, |line, (controls, key)| {
-            let glyph = |control: &hints::Control| hints::glyph(&app.family, *control, false);
-            line.push(
-                row![
-                    row(controls.iter().map(glyph)).spacing(tokens::SPACE_1),
-                    text(i18n::t(language, key))
-                        .size(tokens::TYPE_11)
-                        .line_height(iced::Pixels(tokens::CHROME_ICON))
-                        .shaping(iced::widget::text::Shaping::Advanced)
-                        .color(palette.hint),
-                ]
-                .spacing(tokens::SPACE_2)
-                .align_y(iced::Alignment::Center),
-            )
-        });
+        .fold(line, |line, hint| line.push(pad_hint(app, hint)));
     // Only what works here: a window or Notifications takes every press, and a click beside a
     // panel closes it.
     let free = app.route.modal.is_empty();
@@ -160,17 +146,53 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 .color(palette.muted),
             || app.help.clone(),
         ))
-        // The name of the app, and no button.
-        .push(
-            iced::widget::svg(crate::icons::wordmark())
-                .width(tokens::BRAND_MARK)
-                .height(tokens::BRAND_HEIGHT),
-        );
+        .push(brand());
+    bar(app, line)
+}
+
+/// The name of the app, and no button.
+fn brand<'a>() -> Element<'a, Message> {
+    iced::widget::svg(crate::icons::wordmark())
+        .width(tokens::BRAND_MARK)
+        .height(tokens::BRAND_HEIGHT)
+        .into()
+}
+
+fn bar<'a>(app: &App, line: iced::widget::Row<'a, Message>) -> Element<'a, Message> {
     container(line)
         .padding([0., tokens::gutter(app.window_size.width)])
         .center_y(tokens::FOOTER_HEIGHT)
         .width(Length::Fill)
         .into()
+}
+
+type Hint = (&'static [hints::Control], &'static str);
+
+fn pad_hint<'a>(app: &App, (controls, key): Hint) -> Element<'a, Message> {
+    let glyph = |control: &hints::Control| hints::glyph(&app.family, *control, false);
+    row![
+        row(controls.iter().map(glyph)).spacing(tokens::SPACE_1),
+        text(i18n::t(app.language, key))
+            .size(tokens::TYPE_11)
+            .line_height(iced::Pixels(tokens::CHROME_ICON))
+            .shaping(iced::widget::text::Shaping::Advanced)
+            .color(tokens::DARK.hint),
+    ]
+    .spacing(tokens::SPACE_2)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
+/// The bar of a page that has the whole window: what the pad's buttons do, and the logo.
+pub fn plain<'a>(app: &App, hints: Vec<Hint>) -> Element<'a, Message> {
+    let shown = app.input.mode == InputMode::Controller;
+    let hints = hints.into_iter().filter(|_| shown);
+    let line = row(hints.map(|hint| pad_hint(app, hint)))
+        .push(Space::new().width(Length::Fill))
+        .push(brand())
+        .spacing(tokens::FOOTER_GAP)
+        .align_y(iced::Alignment::Center);
+    bar(app, line)
 }
 
 /// Refresh and what goes on, in one place.

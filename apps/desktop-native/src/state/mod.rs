@@ -23,6 +23,7 @@ pub mod menu;
 pub mod navigation;
 pub mod notices;
 pub mod now_playing;
+pub mod onboarding;
 pub mod platforms;
 pub mod play_link;
 pub mod play_record;

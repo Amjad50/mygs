@@ -127,6 +127,11 @@ pub struct Card {
     pub answers: Vec<(String, String)>,
 }
 
+/// Which of the buttons is filled: a question's safe answer, and Set up beside Not now.
+pub fn main(action: Option<&Action>) -> usize {
+    usize::from(matches!(action, Some(Action::SetUp(_))))
+}
+
 /// The buttons of a question's toast and card; `None` for any other notification.
 pub fn buttons(action: Option<&Action>, language: Language) -> Option<Vec<String>> {
     match action? {
@@ -134,6 +139,10 @@ pub fn buttons(action: Option<&Action>, language: Language) -> Option<Vec<String
             Some(card.answers.iter().map(|(_, l)| l.clone()).collect())
         }
         Action::Ask(_) | Action::GroupJoin(_) => Some(vec![t(language, "ask.open")]),
+        Action::SetUp(_) => Some(vec![
+            crate::i18n::tr("Not now").into(),
+            crate::i18n::tr("Set up").into(),
+        ]),
         _ => None,
     }
 }

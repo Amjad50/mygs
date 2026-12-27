@@ -26,6 +26,9 @@ impl App {
         if let Some(layer) = window_view::items(self) {
             return layer;
         }
+        if onboarding_view::front(self) {
+            return onboarding_view::items(self);
+        }
         if library_view::add::active(self) {
             return library_view::add::items(self);
         }
@@ -333,6 +336,9 @@ impl App {
         // So does X: until now nothing said that it resets the row.
         if landed && action == "filters" && game_view::reset_key(self).is_some() {
             return Task::none();
+        }
+        if onboarding_view::front(self) {
+            return onboarding_view::navigate(self, action);
         }
         if let Some(task) = library_view::filters::navigate(self, action) {
             return task;
