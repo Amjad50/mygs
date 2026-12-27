@@ -338,13 +338,15 @@ struct Portal {
     started: Mutex<Vec<u32>>,
 }
 
-/// What a game's sandbox shares. The display always: only with it does Flatpak share the memory
-/// that X11 programs draw their windows in, also with the compositor's own X11. A streamed game
-/// never gets the desktop's sound.
-pub(super) fn shared(player: Player) -> u32 {
+/// What a game's sandbox shares. A streamed game never gets the desktop's display or sound. One
+/// played here gets the display unless it has a compositor of its own. Without the display Flatpak
+/// also keeps the memory apart that X11 programs may draw in, so the package's Xwayland does not
+/// offer that (packaging/flatpak/Xwayland).
+pub(super) fn shared(player: Player, own_display: bool) -> u32 {
     match player {
-        Player::Stream => SHARE_GPU | SHARE_DISPLAY,
-        _ => SHARE_GPU | SHARE_DISPLAY | SHARE_SOUND,
+        Player::Stream => SHARE_GPU,
+        _ if own_display => SHARE_GPU | SHARE_SOUND,
+        _ => SHARE_GPU | SHARE_SOUND | SHARE_DISPLAY,
     }
 }
 
@@ -391,10 +393,14 @@ impl Portal {
         let own_display = self.player == Player::Stream
             || std::env::var_os(compositor).is_some()
             || starter(compositor).is_some();
-        let display = DISPLAY
-            .iter()
-            .filter(|_| own_display)
-            .filter_map(|name| Some(((*name).to_owned(), starter(name)?)));
+        // Handed on empty where the compositor has none, or Flatpak would name the desktop's.
+        let display = DISPLAY.iter().filter(|_| own_display).filter_map(|name| {
+            let value = match starter(name) {
+                None if *name != "XDG_RUNTIME_DIR" => String::new(),
+                value => value?,
+            };
+            Some(((*name).to_owned(), value))
+        });
         let (ours, theirs) = channel::pair()?;
         let number = fds.keys().max().map_or(3, |last| (last + 1).max(3));
         let usr = options.contains_key("usr-fd");
@@ -408,7 +414,7 @@ impl Portal {
             envs.extract_if(|name, _| name.starts_with("LD_")).collect();
         handed.extend(display);
         if self.player != Player::Here {
-            self.restrict(&mut options)?;
+            self.restrict(&mut options, shared(self.player, own_display))?;
         }
         let argv: Vec<_> = front.into_iter().chain(argv).collect();
         let mut passed: HashMap<u32, zvariant::Fd> = fds
@@ -441,8 +447,8 @@ impl Portal {
         Ok(pid)
     }
 
-    /// What a stricter sandbox may use: our data, our sockets, the game folders, and what `shared` says.
-    fn restrict(&self, options: &mut HashMap<String, OwnedValue>) -> Result<()> {
+    /// What a stricter sandbox may use: our data, our sockets, the game folders, and `share`.
+    fn restrict(&self, options: &mut HashMap<String, OwnedValue>, share: u32) -> Result<()> {
         let (mut writable, mut read_only) = (vec![], vec![]);
         let info = std::fs::read_to_string(mygs_library::flatpak::INFO)?;
         let home = mygs_library::home::get().home()?;
@@ -461,10 +467,7 @@ impl Portal {
             let list = Value::from(zvariant::Array::from(list));
             options.insert(key.into(), list.try_into()?);
         }
-        options.insert(
-            "sandbox-flags".into(),
-            OwnedValue::from(shared(self.player)),
-        );
+        options.insert("sandbox-flags".into(), OwnedValue::from(share));
         Ok(())
     }
 
@@ -546,6 +549,10 @@ pub(super) fn meet(mut holder: Peer, shown: &Mutex<Shown>, start: &Message) -> R
             // It does the rest in order, before anything it is asked later.
             Err(fault) => faults.push(fault),
         }
+    }
+    if faults.contains(&Fault::Slow) {
+        // A join or leave that waited for the lock must not wait as long again.
+        shown.slow = Some(Instant::now());
     }
     shown.holders.push(holder);
     drop(shown);

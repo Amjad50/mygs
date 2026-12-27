@@ -125,6 +125,8 @@ modules:
       - type: archive
         url: https://xorg.freedesktop.org/archive/individual/xserver/xwayland-24.1.15.tar.xz
         sha256: 7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e
+    post-install:
+      - install -d /app/libexec && mv /app/bin/Xwayland /app/libexec/Xwayland
   # NVIDIA's run-time compiler, unchanged and under NVIDIA's own terms, which are installed beside
   # the other licences. GStreamer needs it to keep frames on an NVIDIA GPU and opens it by the
   # plain name.
@@ -152,6 +154,7 @@ modules:
       # Those install and update the other packages.
       - rm -r /app/lib/mygs/bin /app/lib/mygs/share/packages
       - install -Dm755 mygs /app/bin/mygs
+      - install -Dm755 Xwayland /app/bin/Xwayland
       - install -Dm644 ld.so.conf /app/etc/ld.so.conf
       - install -Dm644 app.mygamestation.MyGS.desktop -t /app/share/applications
       - install -Dm644 app.mygamestation.MyGS.metainfo.xml -t /app/share/metainfo
@@ -159,6 +162,7 @@ modules:
     sources:
       - {type: dir, path: payload, dest: payload}
       - {type: file, path: mygs}
+      - {type: file, path: Xwayland}
       - {type: file, path: icon.svg}
       - {type: file, path: app.mygamestation.MyGS.desktop}
       - {type: file, path: app.mygamestation.MyGS.metainfo.xml}

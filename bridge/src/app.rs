@@ -28,7 +28,12 @@ pub async fn app_call(
         "app.diagnostics.preview" => diagnostics::preview(view.ready, view.tray)
             .map(|preview| json!(preview))
             .map_err(str::to_owned),
-        "app.autostart" => autostart(payload.unwrap_or(json!({}))),
+        // In a Flatpak this waits until the person has answered the desktop's question.
+        "app.autostart" => {
+            tokio::task::spawn_blocking(move || autostart(payload.unwrap_or(json!({}))))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
+        }
         "app.open-url" => {
             let url = text("url", "");
             if !external_url(&url) {
@@ -270,6 +275,9 @@ fn autostart_desktop_entry(exec_target: &str, name: &str) -> String {
     )
 }
 
+/// The desktop, or the person it asked, does not let the Flatpak start at login.
+pub const AUTOSTART_NOT_ALLOWED: &str = "autostart_not_allowed";
+
 fn autostart(payload: Value) -> Result<Value, String> {
     let identity = instance().map_err(|error| error.to_string())?;
     let config = if identity.app_id == "app.mygs.steam-standalone" {
@@ -288,7 +296,7 @@ fn autostart(payload: Value) -> Result<Value, String> {
         // The entry below then only remembers the answer: no desktop reads it there.
         match crate::file_chooser::autostart(enabled) {
             Ok(true) => {}
-            Ok(false) => return Err("The desktop did not allow it".into()),
+            Ok(false) => return Err(AUTOSTART_NOT_ALLOWED.into()),
             Err(error) => return Err(format!("{error:#}")),
         }
     }

@@ -91,6 +91,14 @@ impl Drop for Inhibitor {
 
 /// A Flatpak asks the desktop. The desktop ends the block when this connection closes.
 fn portal_inhibit() -> Option<Lock> {
+    // The host's own threads run its async work, where a blocking call may not be made.
+    std::thread::spawn(portal_inhibit_blocking)
+        .join()
+        .ok()
+        .flatten()
+}
+
+fn portal_inhibit_blocking() -> Option<Lock> {
     use zbus::zvariant::Value;
     const SUSPEND: u32 = 4;
     const IDLE: u32 = 8;

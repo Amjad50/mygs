@@ -1,0 +1,4 @@
+#!/bin/sh
+# Streamscope's X11 server. A game runs in a sandbox with shared memory of its own, so pictures handed
+# over that way would be lost and the program would end. Without the extension they use the socket.
+exec /app/libexec/Xwayland "$@" -extension MIT-SHM

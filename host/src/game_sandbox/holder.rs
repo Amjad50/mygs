@@ -156,6 +156,9 @@ fn observe(pid: u32) -> Option<i32> {
 /// the game has ended, or MyGS is gone. Returns the program's exit code.
 pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result<i32> {
     ensure!(socket > 2, "invalid holder socket");
+    // When MyGS is gone this ends every process it can see. Those are the game's only in a
+    // sandbox, whose first process started this one.
+    ensure!(unsafe { libc::getppid() } == 1, "not in a sandbox");
     let socket = unsafe { OwnedFd::from_raw_fd(socket) };
     devices::check(
         unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },

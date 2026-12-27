@@ -79,10 +79,16 @@ fn the_game_cannot_steer_the_holder_with_links() {
 }
 
 #[test]
-fn a_streamed_game_never_shares_the_desktops_sound_or_devices() {
+fn a_streamed_game_never_shares_the_desktop() {
     use super::portal::shared;
-    assert_eq!(shared(Player::Stream), 4 | 1);
-    assert_eq!(shared(Player::Shared), 4 | 1 | 2);
+    assert_eq!(shared(Player::Stream, false), 4);
+    assert_eq!(shared(Player::Stream, true), 4);
+    assert_eq!(
+        shared(Player::Shared, true),
+        4 | 2,
+        "in its own window here"
+    );
+    assert_eq!(shared(Player::Shared, false), 4 | 2 | 1);
 }
 
 fn soon() -> std::time::Instant {
@@ -181,6 +187,30 @@ fn a_slow_holder_keeps_a_controller_from_counting_as_withdrawn() {
     let seen = holder.join().unwrap();
     assert_eq!(seen[..2], [hide("hidraw9"), hide("input/event1")]);
     assert_eq!(seen[4..], [hide("hidraw9"), hide("hidraw8")]);
+}
+
+#[test]
+fn a_leave_beside_a_holder_that_is_slow_at_its_start_is_answered_in_time() {
+    let real = tempfile::tempdir().unwrap();
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real.path());
+    let start = Message::Start {
+        cwd: "/".into(),
+        env: Default::default(),
+    };
+    send(&theirs, 0, &Message::Ready, None, 0).unwrap();
+    let known = shown.clone();
+    let meeting = std::thread::spawn(move || super::portal::meet(peer, &known, &start));
+    // Start was sent, so the meeting has the lock and waits for the answer.
+    assert!(matches!(
+        receive(&theirs).unwrap().unwrap().1,
+        Message::Start { .. }
+    ));
+    let began = std::time::Instant::now();
+    assert!(nodes.withdraw("hidraw9").is_err());
+    // The host gives up after 2 s.
+    assert!(began.elapsed() < std::time::Duration::from_millis(1500));
+    assert!(meeting.join().unwrap().is_err());
+    assert_eq!(shown.lock().unwrap().holders.len(), 1);
 }
 
 #[test]

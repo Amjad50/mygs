@@ -510,7 +510,7 @@ FLATHUB = 'https://dl.flathub.org/repo/flathub.flatpakrepo'
 def flatpak_sources(tree, version, work, date):
     """The folder the Flatpak is built in: its manifest and the files that manifest names."""
     shutil.copytree(tree, work / 'payload', symlinks=True)
-    for name in (f'{FLATPAK_ID}.yml', 'mygs'):
+    for name in (f'{FLATPAK_ID}.yml', 'mygs', 'Xwayland'):
         shutil.copy2(PACKAGING / 'flatpak' / name, work / name)
     shutil.copy2(ROOT / 'assets/brand/svg/app-icon-color.svg', work / 'icon.svg')
     entry = (PACKAGING / 'app.mygs.desktop.desktop').read_text().replace('app.mygs.desktop', FLATPAK_ID)
