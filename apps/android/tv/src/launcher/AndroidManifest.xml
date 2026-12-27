@@ -14,6 +14,10 @@
   <service android:name=".tv.MygsDream" android:exported="true" android:label="MyGS Launcher" android:permission="android.permission.BIND_DREAM_SERVICE">
    <intent-filter><action android:name="android.service.dreams.DreamService"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
   </service>
+  <!-- Its own update ended it: back to the front, when it was there. -->
+  <receiver android:name=".tv.BackAfterUpdate" android:exported="false">
+   <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+  </receiver>
   <!-- Turn off after: a device admin with only the force-lock policy, granted once by the owner and removed by Off. -->
   <receiver android:name=".tv.StandbyAdmin" android:exported="true" android:label="MyGS Launcher" android:permission="android.permission.BIND_DEVICE_ADMIN">
    <meta-data android:name="android.app.device_admin" android:resource="@xml/standby_admin"/>

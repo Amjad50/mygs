@@ -51,6 +51,13 @@ class ManifestReadinessTest {
   assertTrue(gradle.contains("applicationId 'app.mygs.tv'"))
  }
 
+ @Test fun only_the_launcher_comes_back_after_its_update() {
+  val back="<receiver android:name=\".tv.BackAfterUpdate\" android:exported=\"false\">\n   <intent-filter><action android:name=\"android.intent.action.MY_PACKAGE_REPLACED\"/>"
+  assertTrue(File(root,"src/launcher/AndroidManifest.xml").readText().contains(back))
+  // Android refuses it to an app that is not the TV's home screen.
+  assertFalse(app.contains("BackAfterUpdate"))
+ }
+
  @Test fun launcherIsHome() {
   val m=File(root,"src/launcher/AndroidManifest.xml").readText()
   assertTrue(m.contains(".tv.TvActivity"))

@@ -94,6 +94,7 @@ moves in [design](design.md).
 - A new version shows as one notification, again a day later while it waits, a mark on Downloads, a card at the top of Downloads with
   "Update now", and in Settings › About. What was found is kept, so it is there again at the next start. Nothing downloads before you
   press, and Android asks you before it installs anything.
+  From Android 12, MyGS Launcher as the Home app is in front again afterwards, unless you left it meanwhile.
 - An update is accepted only from this project's own releases, with the listed checksum, signed as the installed app and newer
   than it. Someone who runs a pre-release is offered the next one; everyone else only full releases.
 
