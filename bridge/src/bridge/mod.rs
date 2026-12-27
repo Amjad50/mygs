@@ -1065,6 +1065,10 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
                     json!({"games":normalize_games(&games, id, false),"online":false,"cached":true}),
                 );
             }
+            if p["fresh"] == true {
+                // Its host was heard of since a search last missed it.
+                remote::clear_absent(id);
+            }
             let started = std::time::Instant::now();
             let result =
                 feature(&json!({"hostId":id,"method":"GET","path":"/mygs/v1/library"})).await;

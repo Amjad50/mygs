@@ -171,7 +171,8 @@ fn call(op: &'static str, payload: Value, then: fn(Result<Value, Value>) -> Msg)
 }
 
 /// `group.status`: when the page opens, after each op and on host events; never on a timer.
-fn read_group(app: &App) -> Task<Message> {
+/// Who is in the group and who of them is online; `Msg::Status` takes it in.
+pub(crate) fn read_group(app: &App) -> Task<Message> {
     if !app.library.local_available {
         return Task::none();
     }
@@ -381,17 +382,12 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     let language = app.language;
     match msg {
         Msg::Status(Ok(reply)) => {
-            let was_member = app.devices.group.group.is_some();
             if let Err(error) = app.devices.group.read(&reply) {
                 mygs_library::log::line("native", &format!("group status unreadable: {error}"));
                 return Task::none();
             }
             after_read(app);
-            if was_member != app.devices.group.group.is_some() {
-                // The members are the library's hosts.
-                return Task::done(Message::Chrome(crate::shell::chrome::Chrome::Refresh));
-            }
-            Task::none()
+            crate::views::library::follow_members(app)
         }
         Msg::Status(Err(_)) => Task::none(),
         Msg::Nearby(result) => {

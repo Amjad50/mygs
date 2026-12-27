@@ -1885,6 +1885,44 @@ fn the_receiver_names_its_summary_end_reason_and_failed_stage() {
     assert_eq!(json!(ended.end_reason), json!("game-crashed"));
 }
 
+/// What the player wrote stays in the log.
+#[test]
+fn a_player_that_crashed_is_one_typed_line() {
+    let stderr = "MyGS connect stage: first-frame\nMyGS codec: h264\n\
+        Gtk:ERROR:../gtk/helper.c:495: assertion failed: /run/user/1000/x\n";
+    let mut report = ReceiverReport {
+        phase: "accepted".into(),
+        stderr: stderr.into(),
+        ..Default::default()
+    };
+    report.record_exit(None, false);
+    assert_eq!(report.phase, "failed");
+    let said = report.unexplained();
+    assert_eq!(
+        (said.code.as_str(), said.message.as_str()),
+        ("stream-failed", "The stream failed")
+    );
+    report.stderr.clear();
+    assert_eq!(report.unexplained().code, "stream-failed");
+    // The app reads this one and offers another compatibility tool.
+    report.stderr = format!("{stderr}Error: runtime-attempt-failed:{{\"kind\":\"x\"}}\n");
+    assert_eq!(
+        report.unexplained().message,
+        "runtime-attempt-failed:{\"kind\":\"x\"}"
+    );
+    // So is a refusal of an older host.
+    report.stderr = format!("{stderr}Error: host busy\n");
+    let busy = report.unexplained();
+    assert_eq!(
+        (busy.code.as_str(), busy.message.as_str()),
+        ("host-busy", "host busy")
+    );
+    report.record_exit(Some(mss_transport::REVOKED_EXIT_CODE), false);
+    let revoked = report.unexplained();
+    assert_eq!(revoked.code, "device-revoked");
+    assert!(revoked.message.starts_with("The host removed this device."));
+}
+
 #[test]
 fn continued_exit_is_a_stop_with_notice() {
     let mut report = ReceiverReport {

@@ -382,8 +382,13 @@ impl Failure {
             Some("remote-uninstall-off") => Some("failure.remoteUninstallOff"),
             _ => None,
         };
+        let said = match code.as_deref() {
+            Some("stream-failed") => tr("The stream failed").to_owned(),
+            Some("device-revoked") => tr("This device was removed from the host").to_owned(),
+            _ => message.to_owned(),
+        };
         Self {
-            message: key.map_or_else(|| message.to_owned(), |key| t(crate::i18n::current(), key)),
+            message: key.map_or(said, |key| t(crate::i18n::current(), key)),
             code,
             take_over: take_over_of(take_over),
         }
@@ -759,6 +764,17 @@ mod tests {
         let bare =
             Failure::from_error(&json!({"message": "x", "takeOver": {"game": "A", "device": "B"}}));
         assert_eq!(take_over_source(bare.take_over.as_ref()), json!({}));
+    }
+
+    #[test]
+    fn a_stream_that_failed_is_said_in_the_apps_language() {
+        crate::i18n::open(crate::i18n::Language::Ar);
+        let failure =
+            Failure::from_fields("The stream failed", &json!("stream-failed"), &Value::Null);
+        let said = failure.message;
+        assert_eq!(said, tr("The stream failed"));
+        crate::i18n::open(crate::i18n::Language::En);
+        assert_ne!(said, "The stream failed");
     }
 
     #[test]
