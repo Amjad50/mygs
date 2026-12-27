@@ -85,6 +85,10 @@ pub(crate) fn resolve(
         "The Epic account cannot name a save folder"
     );
     let mut path = PathBuf::new();
+    let (mut start, mut climbed) = (PathBuf::new(), false);
+    let inside = |path: &Path| {
+        path.starts_with(user) || install.is_some_and(|install| path.starts_with(install))
+    };
     for part in template.replace('\\', "/").split('/') {
         let base = match part.to_ascii_lowercase().as_str() {
             "{installdir}" => Some(
@@ -105,22 +109,38 @@ pub(crate) fn resolve(
                 path.as_os_str().is_empty(),
                 "The Epic save folder leaves its prefix"
             );
+            start.clone_from(&base);
             path = base;
             continue;
         }
         match part.to_ascii_lowercase().as_str() {
             "" => {}
             "{epicid}" => path.push(account_id),
-            "." | ".." => bail!("The Epic save folder leaves its prefix"),
+            "." => {}
+            // Unity's folder: `{AppData}/../LocalLow/<company>/<game>`.
+            ".." => {
+                climbed = true;
+                ensure!(
+                    path.pop() && inside(&path),
+                    "The Epic save folder leaves its prefix"
+                );
+            }
             other if other.contains(['{', '}', '\0']) => {
                 bail!("The Epic save folder uses an unknown location")
             }
             _ => path.push(part),
         }
     }
-    // Only a folder inside the user directory or the game folder is accepted.
+    // Only a folder inside the user directory or the game folder is accepted. One that all games
+    // share, such as LocalLow when no company or game is named, would hold their saves too.
+    let shared = ["LocalLow", "Local", "Roaming"].map(|name| user.join("AppData").join(name));
+    let whole = start.starts_with(&path)
+        || path.parent() == Some(user)
+        || install.is_some_and(|install| path == install)
+        || shared.contains(&path);
     ensure!(
-        (path.starts_with(user) || install.is_some_and(|install| path.starts_with(install)))
+        inside(&path)
+            && !(climbed && whole)
             && path
                 .components()
                 .all(|c| !matches!(c, Component::ParentDir)),
@@ -1320,8 +1340,26 @@ mod tests {
             resolve("{InstallDir}/Saves").unwrap(),
             install.join("Saves")
         );
+        // Unity keeps its saves beside `AppData/Local`.
+        assert_eq!(
+            resolve("{AppData}/../LocalLow/Studio/Game/").unwrap(),
+            user.join("AppData/LocalLow/Studio/Game")
+        );
+        assert_eq!(
+            resolve("{InstallDir}/bin/./../Saves").unwrap(),
+            install.join("Saves")
+        );
         for bad in [
             "{UserDir}/../../etc",
+            "{AppData}/..",
+            "{AppData}/../LocalLow",
+            "{AppData}/../LocalLow//",
+            "{UserDir}/../Saved Games",
+            "{InstallDir}/bin/..",
+            "{AppData}/../..",
+            "{AppData}/../../../other/AppData/LocalLow",
+            "{InstallDir}/../Other",
+            "../x",
             "/etc/passwd",
             "C:/Saves",
             "{Unknown}/x",
