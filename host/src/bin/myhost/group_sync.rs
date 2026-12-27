@@ -68,8 +68,12 @@ pub(crate) async fn answer(
         let host = host.clone();
         tokio::spawn(async move {
             let mut h = host.lock().await;
+            let added = changed.added.clone();
             if let Err(error) = apply(&mut h, changed).await {
                 mygs_library::log::line("group", &format!("group change not applied: {error:#}"));
+            }
+            if let Some(station) = &h.management.station {
+                station.meet(&added);
             }
         });
     }
