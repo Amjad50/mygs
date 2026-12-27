@@ -771,6 +771,7 @@ fn shut_in(name: &str, test: impl FnOnce()) {
         "MYGS_GALLERY",
         "MYGS_GALLERY_ONLY",
         "MYGS_GALLERY_SCALE",
+        "MYGS_GALLERY_RENDERER",
         "MYGS_GALLERY_GAMES",
     ];
     own.envs(

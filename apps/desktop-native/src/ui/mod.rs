@@ -47,6 +47,7 @@ pub mod page;
 pub mod progress;
 pub mod qr;
 pub mod row;
+pub mod start_picture;
 pub mod sweep;
 pub mod tile;
 

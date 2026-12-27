@@ -9,11 +9,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,7 +66,6 @@ import app.mygs.phone.Route
 import app.mygs.phone.MygsDialog
 import app.mygs.phone.phoneFocus
 import app.mygs.ui.MygsColors
-import app.mygs.ui.ArtShape
 import app.mygs.ui.BasicText
 import app.mygs.ui.Cue
 import app.mygs.ui.ProgressLine
@@ -151,12 +153,13 @@ private fun DownloadCard(app:PhoneApp,row:JobRow,name:String,game:Game?,device:S
  val job=row.job
  val outcome=if(job.isFinished())finishedParts(row).outcome else null
  val actions=if(online&&job.id.isNotEmpty())jobActions(job) else emptyList()
- Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Phone.CardRadius)).background(MygsColors.Surface).padding(end=10.dp),
+ // As high as its words: the picture fills the start of the card, round with it and straight beside them.
+ Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(Phone.CardRadius)).background(MygsColors.Surface).padding(end=10.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   // The game beside its buttons, not around them: focus does not move from an item into itself.
-  Row(entry.weight(1f).phoneFocus(open,Phone.CardRadius,grow=0f).padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+  Row(entry.weight(1f).phoneFocus(open,Phone.CardRadius,grow=0f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
   JobCover(app,job,game)
-  Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+  Column(Modifier.weight(1f).padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
    BasicText(name,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold),maxLines=1,overflow=TextOverflow.Ellipsis)
    BasicText(downloadLine(row,device,online,now),style=Phone.Caption.copy(color=if(outcome==Outcome.FAILED||job.state=="needs_owner")MygsColors.Danger else MygsColors.Muted),maxLines=2,overflow=TextOverflow.Ellipsis)
    ProgressLine(when(outcome){null->row.fraction;Outcome.DONE->1f;Outcome.FAILED->row.fraction?:0f;Outcome.CANCELLED->0f},online&&job.state=="running",
@@ -179,12 +182,12 @@ private fun RoundButton(icon:Int,label:String,press:()->Unit)=
 
 /** The game's cover, or an icon for a tool or an emulator. */
 @Composable
-private fun JobCover(app:PhoneApp,job:GameJob,game:Game?)=Box(Modifier.size(COVER,COVER*1.5f).clip(ArtShape).background(MygsColors.Raised),Alignment.Center){
+private fun JobCover(app:PhoneApp,job:GameJob,game:Game?)=Box(Modifier.width(COVER).heightIn(min=COVER*1.5f).fillMaxHeight().background(MygsColors.Raised),Alignment.Center){
  val cover=rememberArt(app.art,game,ArtKind.COVER,with(LocalDensity.current){COVER.roundToPx()},app.post)
- if(cover!=null)Image(cover,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low)
+ if(cover!=null)Image(cover,null,Modifier.matchParentSize(),contentScale=ContentScale.Crop,filterQuality=FilterQuality.Low)
  else Image(painterResource(when(job.kind){"tool_install"->R.drawable.ic_wrench;"extension-install"->R.drawable.ic_package;else->R.drawable.ic_download}),null,Modifier.size(20.dp),colorFilter=ColorFilter.tint(MygsColors.Muted))
 }
-private val COVER=48.dp
+private val COVER=60.dp
 
 /** Cancel asks first and opens on the answer that keeps the work; what was fetched stays, so neither answer is red. */
 @Composable
