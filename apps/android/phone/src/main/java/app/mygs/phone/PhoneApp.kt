@@ -67,6 +67,7 @@ import app.mygs.core.library.Title
 import app.mygs.phone.controllers.EditorScreen
 import app.mygs.phone.controllers.PadTestPage
 import app.mygs.phone.devices.DevicesScreen
+import app.mygs.phone.devices.FirstOpenScreen
 import app.mygs.phone.game.GameScreen
 import app.mygs.phone.library.LibraryScreen
 import app.mygs.phone.library.LibraryTiles
@@ -127,6 +128,9 @@ class PhoneApp(
  /** One line over the app for a moment: what an answer did. */
  private val say:(String)->Unit={},
  val tiles:LibraryTiles=LibraryTiles(model),
+ /** Nobody went through the first open yet; [firstOpenOver] is told once when it ends. */
+ firstOpen:Boolean=false,
+ private val firstOpenOver:()->Unit={},
 ){
  /** A stream or a joined controller runs: nothing is read or shown meanwhile. */
  val playing get()=player.active||joiner.active
@@ -154,7 +158,9 @@ class PhoneApp(
  var askMicrophone:()->Unit={}
  /** The playing game's values ([games]): the stream and the in-game panel read and change these. */
  var playSettings by mutableStateOf(settings)
- val nav=PhoneNav()
+ val nav=PhoneNav().apply{if(firstOpen)go(Route.FirstOpen)}
+ /** The first open ends in the Library, with or without a group. */
+ fun firstOpenDone(){if(nav.top==Route.FirstOpen){go(Route.Library);firstOpenOver()}}
  fun go(r:Route)=nav.go(r)
  fun back():Boolean=nav.back()
  var searching by nav::searching
@@ -291,6 +297,7 @@ private fun Screens(app:PhoneApp){
        is Route.Editor->{}
        Route.Playing->{}
        is Route.Join->JoinScreen(app,r.hostId)
+       Route.FirstOpen->FirstOpenScreen(app)
       }
       }
      }

@@ -41,6 +41,7 @@ import app.mygs.core.group.Screen
 import app.mygs.core.group.GroupWords
 import app.mygs.core.library.hostLine
 import app.mygs.core.library.trustState
+import app.mygs.phone.Asking
 import app.mygs.phone.EntryFocus
 import app.mygs.phone.LocalBottomRoom
 import app.mygs.phone.LocalUpright
@@ -154,7 +155,7 @@ internal fun DevicesPage(app:PhoneApp,view:GroupView?,nearby:List<NearbyRow>,me:
    if(nearby.isNotEmpty()){
     SheetSection("Nearby")
     NearbyList(nearby,member=false){n->
-     ItemRow(if(n.title.endsWith(" group"))R.drawable.ic_wifi else R.drawable.ic_monitor,"${n.title} · ${n.line}"){Action(n.action){ask(n.id)}}
+     ItemRow(if(n.title.endsWith(" group"))R.drawable.ic_wifi else R.drawable.ic_monitor,"${n.title} · ${n.line}"){Action(n.action,app.group.sending==n.id){ask(n.id)}}
     }
    }
   }
@@ -181,9 +182,9 @@ internal const val THIS_DEVICE="me"
 
 /** A page button: every one on the page is 140 by 44, its label alone, centred. */
 @Composable
-private fun Action(label:String,onClick:()->Unit){
+private fun Action(label:String,asking:Boolean,onClick:()->Unit){
  Box(Modifier.size(if(LocalUpright.current)104.dp else 140.dp,Phone.RowHeight).phoneFocus(onClick).clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Raised).padding(horizontal=8.dp),contentAlignment=Alignment.Center){
-  BasicText(label,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold),maxLines=1,overflow=TextOverflow.Ellipsis)
+  if(asking)Asking(MygsColors.Foreground) else BasicText(label,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold),maxLines=1,overflow=TextOverflow.Ellipsis)
  }
 }
 

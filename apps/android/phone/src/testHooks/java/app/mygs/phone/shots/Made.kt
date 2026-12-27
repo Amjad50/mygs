@@ -82,6 +82,8 @@ object Made {
  const val ALONE="{$ME}"
  const val GROUP="{$ME,$MEMBERS}"
  const val ASKING="""{$ME,$MEMBERS,"outgoing":{"request":"o","digits":42,"to":"denlaptop","expires_in":100}}"""
+ const val ALONE_ASKING="""{$ME,"outgoing":{"request":"o","digits":42,"to":"Den","expires_in":110}}"""
+ const val NEARBY_GROUP="""{"rows":[{"type":"group","group_id":"g2","group_name":"Home","devices":2}]}"""
  const val REFUSED="""{$ME,"outgoing":{"request":"o","digits":null,"to":"GamingPc","expires_in":0,"refused":"busy"}}"""
  const val REMOVED="""{$ME,"removed":true}"""
  const val INVITED="""{$ME,"incoming":[{"request":"r","name":"GamingPc","kind":"computer","choices":[17,42,88],"expires_in":100,"group":"Home"}]}"""

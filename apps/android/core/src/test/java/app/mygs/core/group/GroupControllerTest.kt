@@ -17,7 +17,7 @@ class GroupControllerTest {
   override fun wait(dir:String,seen:Long,timeoutMs:Long):String{if(timeoutMs>0){calls+="wait";waited()};return status.toString()}
   override fun nearby(dir:String)="""{"rows":[]}"""
   var asking:()->String={"""{"ok":true}"""}
-  override fun ask(dir:String,target:String)=asking()
+  override fun ask(dir:String,target:String)=asking().also{calls+="ask $target"}
   override fun cancel(dir:String,request:String)=true.also{calls+="cancel $request"}
   override fun decide(dir:String,request:String,pick:Int,groupName:String?)="""{"ok":true}""".also{calls+="decide $request $pick"}
   override fun leave(dir:String)="{}"
@@ -75,6 +75,21 @@ class GroupControllerTest {
   assertEquals("the same answer again","busy",(c.screen as Screen.Alone).refused)
  }
 
+ @Test fun the_same_device_is_asked_once_until_it_answers_and_another_one_is_never_lost(){
+  val native=Fake();val queue=ArrayDeque<Runnable>()
+  val c=GroupController(native,"/data/files","TV","tv",now,work=Executor{queue.addLast(it)},watch=Executor{},ticker=null)
+  c.ask("gone");c.ask("gone")
+  assertEquals("a second press on it",1,queue.size);assertEquals("gone",c.sending)
+  c.ask("den");c.ask("den")
+  assertEquals("picked while the first one hangs",2,queue.size);assertEquals("only the last one","den",c.sending)
+  // The first one's end does not free the second, which is still on its way.
+  native.asking={"""{"ok":false,"error":"unreachable"}"""}
+  queue.removeFirst().run();c.ask("den");assertEquals(1,queue.size);assertEquals("den",c.sending)
+  assertEquals("nor is its refusal shown",null,(c.screen as Screen.Alone).refused)
+  native.asking={"""{"ok":true}"""}
+  queue.removeFirst().run();assertEquals(null,c.sending);c.ask("den");assertEquals("answered, it can be asked again",1,queue.size)
+  assertEquals(listOf("gone","den"),native.calls.filter{it.startsWith("ask")}.map{it.substringAfter(' ')})
+ }
  @Test fun a_quick_switch_away_and_back_leaves_one_watch(){
   val native=Fake();val watches=ArrayDeque<Runnable>()
   val c=GroupController(native,"/data/files","TV","tv",now,now,watch=Executor{watches.addLast(it)},ticker=null)

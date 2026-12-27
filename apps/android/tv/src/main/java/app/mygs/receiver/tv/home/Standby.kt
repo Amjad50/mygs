@@ -1,5 +1,11 @@
 package app.mygs.receiver.tv
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import app.mygs.core.settings.LauncherSettings
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -25,6 +31,18 @@ object Standby {
  fun giveBackUnused(context:Context,turnOffAfter:String){if(standbyUnused(active(context),turnOffAfter,asking))remove(context)}
  /** The TV goes to standby, as with its power button. */
  fun lock(context:Context){runCatching{dpm(context).lockNow()}}
+}
+
+/** Turn off after asks to be a device admin first: the choice is saved only once that is granted, and lost when the page that asked is gone. */
+@Composable
+internal fun rememberStandbyAsk(activity:android.app.Activity,launcher:LauncherSettings):(String)->Unit{
+ val pending=remember{arrayOfNulls<String>(1)}
+ val ask=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
+  pending[0]?.let{v->if(Standby.active(activity))launcher.changeTurnOffAfter(v)};pending[0]=null
+  Standby.asking=false
+ }
+ DisposableEffect(Unit){onDispose{Standby.asking=false}}
+ return{v->pending[0]=v;Standby.asking=true;runCatching{ask.launch(Standby.ask(activity))}.onFailure{pending[0]=null;Standby.asking=false}}
 }
 
 internal fun standbyUnused(admin:Boolean,turnOffAfter:String,asking:Boolean)=admin&&turnOffAfter=="off"&&!asking

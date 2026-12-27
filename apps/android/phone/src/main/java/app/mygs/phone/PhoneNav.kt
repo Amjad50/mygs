@@ -17,6 +17,8 @@ sealed interface Route {
  data object Playing:Route
  /** Devices' Join: pick the controller, then play the game running on [hostId] as that controller. */
  data class Join(val hostId:String):Route
+ /** The first open: connect to a group or a device, or not now. */
+ data object FirstOpen:Route
 }
 
 /** The top bar's tabs, in order; LB and RB move along them. */
@@ -56,7 +58,7 @@ class PhoneNav {
  var menuClose:((Boolean)->Unit)?=null
  /** Settings, while shown: leaves an open emulator's page and returns true, or false when none is open. */
  var settingsBack:(()->Boolean)?=null
- /** Devices, while shown: closes an open join dialog or edit and returns true, or false when none is open. */
+ /** Devices or the first open, while shown: closes an open join dialog or edit and returns true, or false when none is open. */
  var devicesBack:(()->Boolean)?=null
  /** The layout editor, while shown: closes what it has open or asks about unsaved changes and returns true, or false to leave. */
  var editorBack:(()->Boolean)?=null

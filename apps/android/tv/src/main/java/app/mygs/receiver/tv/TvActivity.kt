@@ -133,12 +133,14 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   startKeys.holding=cold
   // The library follows the group's hosts.
   group.onStatus={if(!model.frozen)model.reload()}
+  // Read before the group makes this device's key: an install that has one was used before.
+  val firstOpen=FirstOpen(getSharedPreferences("first_open",MODE_PRIVATE),used=java.io.File(filesDir,"identity").exists(),home=HOME_APP)
   group.start()
   val asked=getSharedPreferences("asks",MODE_PRIVATE)
   app=TvApp(ui,TvNav(),model,makeArt,makePlayer,group,
    startGame=::play,exit={finish()},localPads={localPads().map{PadRef.Local(it.deviceId,it.name)}},
    padMonitor=LocalPadMonitor(),
-   homeLists=lists,launcherReveal=reveal,startOn=settings.launcher.startOn,makeGames=games,makeHostValues=hostValues,
+   homeLists=lists,launcherReveal=reveal,firstOpen=firstOpen,startOn=settings.launcher.startOn,makeGames=games,makeHostValues=hostValues,
    seenAsks=asked.getString("seen",null)?.split('\n').orEmpty(),keepAsks={asked.edit().putString("seen",it.joinToString("\n")).apply()})
   app.askMicrophone=::askMicrophone
   MenuKeys.bit={app.player.input.menuBit(it)}
@@ -177,7 +179,8 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(overlay!=null){
    addContentView(overlay,android.view.ViewGroup.LayoutParams(-1,-1))
    lifecycleScope.launch{
-    snapshotFlow{if(lists==null)reveal.gradient!=null&&app.snapshotReady else reveal.ready(lists.apps!=null,lists.inputs!=null,settings.launcher.showInputs)}.first{it}
+    // On a first open Home is not drawn yet, so nothing waits for its rows.
+    snapshotFlow{if(lists==null||firstOpen.step!=null)reveal.gradient!=null&&app.snapshotReady else reveal.ready(lists.apps!=null,lists.inputs!=null,settings.launcher.showInputs)}.first{it}
     StartLog.once("ready")
     StartLog.once("reveal-start")
     val logoGone=CompletableDeferred<Unit>()
@@ -186,7 +189,8 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
     reveal.showHome(reduced,appsRow=lists!=null)
     app.homePresented=true
     StartLog.once("reveal-end")
-    startKeys.release{it()}
+    // Keys pressed on the logo were for Home: on a first open they would press its first button unseen.
+    startKeys.release{if(firstOpen.step==null)it()}
     contentShown.complete(Unit)
     reveal.banners=emptyMap()
    }

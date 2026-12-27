@@ -80,15 +80,23 @@ class GroupController(
   ui.execute{dispatch(Event.Nearby(rows))}
  }}
 
- /** Pair with or ask to join the nearby [target] (a member adds a device). */
+ /** The nearby row the last ask went to, until it is answered or its digits show: many seconds for a device that is gone. Set on the UI thread. */
+ var sending by mutableStateOf<String?>(null);private set
+ /**
+  * Pair with or ask to join the nearby [target] (a member adds a device). The same one pressed again before it answered does
+  * nothing: a second ask would end the first. Another one is asked next, and takes the first one's place.
+  */
  fun ask(target:String){
-  asked++
+  if(target==sending)return
+  sending=target
+  val turn=++asked
   dispatch(Event.Asked)
-  work.execute{
+  work.execute{try{
    val reply=runCatching{JSONObject(native.ask(dir,target))}.getOrNull()
    if(reply?.optBoolean("ok")==true)apply(native.wait(dir,-1,0))
-   else ui.execute{dispatch(Event.Refused(code(reply)))}
-  }
+   // Of one another ask has replaced, a refusal is no news.
+   else ui.execute{if(turn==asked)dispatch(Event.Refused(code(reply)))}
+  }finally{ui.execute{if(turn==asked)sending=null}}}
  }
 
  /** Test hook only: ask the device [device] at [address] as Ask on a nearby row does; the digits and approval are the normal ones. A member is not asked: [address] becomes its reach hint. */
