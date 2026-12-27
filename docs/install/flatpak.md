@@ -15,6 +15,9 @@ MyGS as one package for any distribution with Flatpak, for 64-bit Linux and a pr
 
 A game runs in a sandbox of its own inside the Flatpak. When it is streamed, it sees only the controllers of the players.
 
+That sandbox keeps a game from picking up the wrong controller, keyboard or mouse. It does not protect you from a harmful game: such a
+game can still change MyGS's own data, and through MyGS reach everything the Flatpak may use. Flatpak keeps it from the rest of your device.
+
 ## Controllers
 
 A Flatpak cannot install the rule that lets MyGS create controllers for players on other devices, and use a DualSense or DualShock 4

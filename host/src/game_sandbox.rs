@@ -10,6 +10,11 @@
 //! controllers as descriptors ([`channel`]) and names them there. The game sees the holder's
 //! descriptors and no process outside its sandbox. MyGS's data and its folder of sockets are
 //! the only other things of ours it is given: a passed folder's `..` would lead to our `/dev`.
+//!
+//! This is for games that open every device they find. It is no wall against a hostile one: MyGS's
+//! data is writable there, and the host's sockets and the private buses of other games are in
+//! the shared folder. Through these such a game may get what this Flatpak may use, every input
+//! device included, and never more than that.
 mod channel;
 pub mod client;
 pub mod holder;
