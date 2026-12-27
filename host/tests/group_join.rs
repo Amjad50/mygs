@@ -988,6 +988,97 @@ async fn an_incoming_contact_makes_a_member_online() {
     assert!(online(&b.id()));
 }
 
+/// Whether `node` shows member `id` online.
+fn online(node: &Node, id: &str) -> bool {
+    node.status()["group"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == id && m["online"] == true)
+}
+
+/// The name `node` announces on the LAN as a member.
+fn announced(node: &Node) -> String {
+    let g = lock(&node.station.group);
+    let now = mss_transport::group::station::now_ms() / 1000;
+    let [name, _] = mss_transport::reach::member_find_names(&g.reach_key().unwrap(), &g.me(), now);
+    name
+}
+
+/// A laptop joined through the TV while the PC was off. The PC's announcement alone brings
+/// them together: the laptop shows it online and the PC learns the laptop.
+#[tokio::test]
+async fn a_member_that_appears_is_contacted_and_learns_who_joined() {
+    let (pc, tv, laptop) = (Node::new("PC"), Node::new("TV"), Node::new("Laptop"));
+    group(&[&pc, &tv]);
+    tv.admit(&laptop, "Laptop");
+    laptop.hint(&pc);
+    assert!(!member_ids(&pc).contains(&laptop.id()));
+    laptop.station.heard("0123456789abcdef", true);
+    laptop.station.heard(&announced(&pc), true);
+    until(|| online(&laptop, &pc.id())).await;
+    assert!(member_ids(&pc).contains(&laptop.id()));
+}
+
+/// Entries that name a new member say so, and that member is contacted.
+#[tokio::test]
+async fn a_member_a_sync_brought_in_is_contacted() {
+    let (pc, tv, laptop) = (Node::new("PC"), Node::new("TV"), Node::new("Laptop"));
+    group(&[&pc, &tv]);
+    tv.admit(&laptop, "Laptop");
+    let entries = lock(&tv.station.group).missing(&[]);
+    let changed = lock(&pc.station.group).accept(entries).unwrap();
+    assert_eq!(changed.added, vec![laptop.id()]);
+    pc.hint(&laptop);
+    pc.station.meet(&changed.added);
+    until(|| online(&pc, &laptop.id())).await;
+}
+
+/// A member whose name goes away is offline at once, but only when it does not answer, is not
+/// announced under another name and did not reach this device meanwhile.
+#[tokio::test]
+async fn a_member_that_goes_away_is_offline_at_once() {
+    let (a, mut b) = (Node::new("A"), Node::new("B"));
+    group(&[&a, &b]);
+    let (id, name) = (b.id(), announced(&b));
+    a.station.heard(&name, true);
+    until(|| online(&a, &id)).await;
+
+    a.station.heard(&name, false);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(online(&a, &id), "it still answers");
+
+    b.stop();
+    a.station.heard(&name, false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.station.seen(&id);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(online(&a, &id), "it reached this device meanwhile");
+
+    a.station.heard(&name, false);
+    until(|| !online(&a, &id)).await;
+}
+
+/// The hourly name change takes the old name away while the new one is there.
+#[tokio::test]
+async fn a_member_that_changes_its_name_stays_online() {
+    let (a, mut b) = (Node::new("A"), Node::new("B"));
+    group(&[&a, &b]);
+    let id = b.id();
+    let names = {
+        let key = lock(&b.station.group).reach_key().unwrap();
+        let now = mss_transport::group::station::now_ms() / 1000;
+        mss_transport::reach::member_find_names(&key, &id, now)
+    };
+    b.stop();
+    a.station.seen(&id);
+    a.station.heard(&names[1], true);
+    a.station.heard(&names[1], false);
+    a.station.heard(&names[0], true);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(online(&a, &id));
+}
+
 /// A leave that ends the group is acknowledged by the last host, which is alone after it.
 #[tokio::test]
 async fn leave_that_ends_the_group_is_acknowledged() {

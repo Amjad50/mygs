@@ -43,6 +43,7 @@ mod membership;
 pub use membership::CARD_PORTS;
 mod now_playing;
 mod outgoing;
+mod presence;
 
 const STEP: Duration = Duration::from_secs(10);
 /// How long the asked device waits for members to say whether they show a request.
@@ -77,6 +78,7 @@ pub struct Station {
     outgoing: Mutex<Option<Outgoing>>,
     nearby: Mutex<Vec<Nearby>>,
     seen: Mutex<HashMap<DeviceId, Instant>>,
+    presence: Mutex<presence::Presence>,
     changes: Mutex<Vec<Changed>>,
     rekeyed: AtomicBool,
     notify: watch::Sender<u64>,
@@ -261,6 +263,7 @@ impl Station {
             outgoing: Mutex::new(None),
             nearby: Mutex::new(Vec::new()),
             seen: Mutex::new(HashMap::new()),
+            presence: Mutex::default(),
             changes: Mutex::new(Vec::new()),
             rekeyed: AtomicBool::new(false),
             notify: watch::channel(0).0,
@@ -493,8 +496,10 @@ impl Station {
     /// Keep what a merge changed and wake the followers.
     fn note(&self, changed: Changed) {
         if changed != Changed::default() {
+            let added = changed.added.clone();
             self.push(changed);
             self.changed();
+            self.meet(&added);
         }
     }
 

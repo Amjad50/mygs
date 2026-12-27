@@ -722,3 +722,43 @@ fn a_tailnet_peer_is_answered_on_the_tailnet_interface() {
     assert_eq!(answer_addresses(&host, lan, ip("8.8.8.8")), None);
     assert!(tailnet(ip("100.127.0.1")) && !tailnet(ip("100.128.0.1")) && !tailnet(ip("10.0.0.1")));
 }
+
+/// A member's name is heard when it starts to announce, and again when it stops.
+#[tokio::test]
+async fn a_member_is_heard_as_it_comes_and_goes() {
+    let key: [u8; 32] = std::array::from_fn(|i| (std::process::id() as u8).wrapping_add(i as u8));
+    let mut watch = mygs_discovery::watch().unwrap();
+    let what = mygs_discovery::Announce::Member {
+        device_id: OTHER,
+        group_id: "watch-test",
+        group_name: "Watch test",
+        reach_key: &key,
+    };
+    let announcer = mygs_discovery::announce(what, "0.0.0.0".parse().unwrap(), 48189)
+        .unwrap()
+        .unwrap();
+    let instance = announcer.fullname().split('.').next().unwrap().to_owned();
+    for here in [true, false] {
+        let heard = async {
+            while watch.next().await.unwrap()
+                != (mygs_discovery::Heard {
+                    instance: instance.clone(),
+                    here,
+                })
+            {}
+        };
+        tokio::time::timeout(Duration::from_secs(10), heard)
+            .await
+            .unwrap();
+        if here {
+            announcer
+                .update(mygs_discovery::Announce::Member {
+                    device_id: OTHER,
+                    group_id: "watch-test",
+                    group_name: "Watch test",
+                    reach_key: &[9; 32],
+                })
+                .unwrap();
+        }
+    }
+}
