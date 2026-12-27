@@ -338,18 +338,18 @@ struct Portal {
     started: Mutex<Vec<u32>>,
 }
 
-/// What a game's sandbox shares. A streamed game never gets the desktop's display or sound. One
-/// played here gets its display unless it has a compositor of its own.
-pub(super) fn shared(player: Player, own_display: bool) -> u32 {
+/// What a game's sandbox shares. The display always: only with it does Flatpak share the memory
+/// that X11 programs draw their windows in, also with the compositor's own X11. A streamed game
+/// never gets the desktop's sound.
+pub(super) fn shared(player: Player) -> u32 {
     match player {
-        Player::Stream => SHARE_GPU,
-        _ if own_display => SHARE_GPU | SHARE_SOUND,
-        _ => SHARE_GPU | SHARE_SOUND | SHARE_DISPLAY,
+        Player::Stream => SHARE_GPU | SHARE_DISPLAY,
+        _ => SHARE_GPU | SHARE_DISPLAY | SHARE_SOUND,
     }
 }
 
-/// Flatpak drops these for a sandbox without the desktop's display; the game needs its
-/// compositor's.
+/// Flatpak names the desktop's display in these. A game with a compositor of its own needs that
+/// one's.
 const DISPLAY: &[&str] = &["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"];
 
 /// The command in front of a program of the new sandbox. In Proton's container (`usr`) our
@@ -386,14 +386,14 @@ impl Portal {
     ) -> Result<u32> {
         envs.insert(super::OWNER.into(), std::process::id().to_string());
         // This helper runs inside the compositor too. Only a game with every device can have one
-        // that it started itself, and its sandbox's limits are not ours.
+        // that it started itself.
         let compositor = "GAMESCOPE_WAYLAND_DISPLAY";
-        let own_display = std::env::var_os(compositor).is_some()
-            || self.player == Player::Here && starter(compositor).is_some();
-        let share = shared(self.player, own_display);
+        let own_display = self.player == Player::Stream
+            || std::env::var_os(compositor).is_some()
+            || starter(compositor).is_some();
         let display = DISPLAY
             .iter()
-            .filter(|_| share & SHARE_DISPLAY == 0)
+            .filter(|_| own_display)
             .filter_map(|name| Some(((*name).to_owned(), starter(name)?)));
         let (ours, theirs) = channel::pair()?;
         let number = fds.keys().max().map_or(3, |last| (last + 1).max(3));
@@ -408,7 +408,7 @@ impl Portal {
             envs.extract_if(|name, _| name.starts_with("LD_")).collect();
         handed.extend(display);
         if self.player != Player::Here {
-            self.restrict(&mut options, share)?;
+            self.restrict(&mut options)?;
         }
         let argv: Vec<_> = front.into_iter().chain(argv).collect();
         let mut passed: HashMap<u32, zvariant::Fd> = fds
@@ -441,8 +441,8 @@ impl Portal {
         Ok(pid)
     }
 
-    /// What a stricter sandbox may use: our data, our sockets, the game folders, and `share`.
-    fn restrict(&self, options: &mut HashMap<String, OwnedValue>, share: u32) -> Result<()> {
+    /// What a stricter sandbox may use: our data, our sockets, the game folders, and what `shared` says.
+    fn restrict(&self, options: &mut HashMap<String, OwnedValue>) -> Result<()> {
         let (mut writable, mut read_only) = (vec![], vec![]);
         let info = std::fs::read_to_string(mygs_library::flatpak::INFO)?;
         let home = mygs_library::home::get().home()?;
@@ -461,7 +461,10 @@ impl Portal {
             let list = Value::from(zvariant::Array::from(list));
             options.insert(key.into(), list.try_into()?);
         }
-        options.insert("sandbox-flags".into(), OwnedValue::from(share));
+        options.insert(
+            "sandbox-flags".into(),
+            OwnedValue::from(shared(self.player)),
+        );
         Ok(())
     }
 

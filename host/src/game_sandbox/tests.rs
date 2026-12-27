@@ -79,16 +79,10 @@ fn the_game_cannot_steer_the_holder_with_links() {
 }
 
 #[test]
-fn a_streamed_game_never_shares_the_desktop() {
+fn a_streamed_game_never_shares_the_desktops_sound_or_devices() {
     use super::portal::shared;
-    assert_eq!(shared(Player::Stream, false), 4);
-    assert_eq!(shared(Player::Stream, true), 4);
-    assert_eq!(
-        shared(Player::Shared, true),
-        4 | 2,
-        "in its own window here"
-    );
-    assert_eq!(shared(Player::Shared, false), 4 | 2 | 1);
+    assert_eq!(shared(Player::Stream), 4 | 1);
+    assert_eq!(shared(Player::Shared), 4 | 1 | 2);
 }
 
 fn soon() -> std::time::Instant {

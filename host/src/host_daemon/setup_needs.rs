@@ -16,7 +16,7 @@ pub(super) async fn handle(shared: &Arc<Shared>, request: &Map<String, Value>) -
     let ports = [prefs.port, prefs.effective_media_port()];
     let info = std::fs::read_to_string(mygs_library::flatpak::INFO).unwrap_or_default();
     let items = match mygs_library::flatpak::inside() {
-        true => flatpak(Path::new("/dev"), &info, ports, folder),
+        true => flatpak(Path::new("/dev"), &info, ports, folder, Path::new("/")),
         false => vec![],
     };
     json!({"ok": true, "items": items})
@@ -34,8 +34,14 @@ fn item(id: &str, state: &str, commands: &[(Option<&str>, String)], after: &str)
 }
 
 /// The Flatpak installs neither the controller rule nor the firewall service, and sees only the
-/// folders it was given. `info`: its `.flatpak-info`.
-fn flatpak(dev: &Path, info: &str, ports: [i64; 2], folder: Option<&str>) -> Vec<Value> {
+/// folders it was given. `info`: its `.flatpak-info`. `root`: the sandbox's own file system.
+fn flatpak(
+    dev: &Path,
+    info: &str,
+    ports: [i64; 2],
+    folder: Option<&str>,
+    root: &Path,
+) -> Vec<Value> {
     let files = info.lines().find_map(|line| line.strip_prefix("app-path="));
     let state = |done: bool| if done { "done" } else { "needed" };
     let opened = ["uinput", "uhid"].map(|node| {
@@ -94,7 +100,7 @@ fn flatpak(dev: &Path, info: &str, ports: [i64; 2], folder: Option<&str>) -> Vec
     if let Some(folder) = folder {
         items.push(item(
             "folder",
-            state(writable(Path::new(folder))),
+            state(given(Path::new(folder), root)),
             &[(
                 None,
                 format!(
@@ -114,9 +120,13 @@ fn quoted(argument: &str) -> String {
     format!("'{}'", argument.replace('\'', r"'\''"))
 }
 
-fn writable(folder: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
+/// Whether the sandbox was given `folder`, to write in. Above a folder it was given it has empty
+/// ones of its own with the same names, which are on its own file system.
+fn given(folder: &Path, root: &Path) -> bool {
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    let system = |path: &Path| std::fs::metadata(path).ok().map(|meta| meta.dev());
     folder.is_dir()
+        && system(folder) != system(root)
         && std::ffi::CString::new(folder.as_os_str().as_bytes())
             .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0)
 }
@@ -136,7 +146,7 @@ mod tests {
     fn a_missing_driver_is_told_from_a_missing_rule() {
         use std::os::unix::fs::PermissionsExt;
         let dev = tempfile::tempdir().unwrap();
-        let read = |folder| flatpak(dev.path(), INFO, [48189, 48190], folder);
+        let read = |folder| flatpak(dev.path(), INFO, [48189, 48190], folder, Path::new("/proc"));
         assert_eq!(
             states(&read(None)),
             [
@@ -168,7 +178,13 @@ mod tests {
         let dev = tempfile::tempdir().unwrap();
         let folder = dev.path().join("it's games");
         let named = folder.to_str().unwrap();
-        let items = flatpak(dev.path(), INFO, [5000, 5007], Some(named));
+        let items = flatpak(
+            dev.path(),
+            INFO,
+            [5000, 5007],
+            Some(named),
+            Path::new("/proc"),
+        );
         let command =
             |item: usize, which: usize| items[item]["commands"][which]["command"].as_str().unwrap();
         assert!(command(1, 0).starts_with(
@@ -182,9 +198,9 @@ mod tests {
         );
         assert!(command(3, 0).contains(r"it'\''s games' app.mygamestation.MyGS"));
         std::fs::create_dir(&folder).unwrap();
-        assert_eq!(
-            flatpak(dev.path(), INFO, [1, 2], Some(named))[3]["state"],
-            "done"
-        );
+        let state =
+            |root: &Path| flatpak(dev.path(), INFO, [1, 2], Some(named), root)[3]["state"].clone();
+        assert_eq!(state(Path::new("/proc")), "done");
+        assert_eq!(state(dev.path()), "needed", "a folder of the sandbox's own");
     }
 }
