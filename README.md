@@ -50,8 +50,8 @@ Windows or macOS.
 
 ## Install
 
-On Linux, one command finds the right version for your system, installs it with what it needs, and later updates it. It says
-what it will do first, and asks:
+On Linux, one command finds the right version for your system, installs it with what it needs, and later updates it. On
+Fedora, Ubuntu and Arch, new versions then come with the updates of the system. It says what it will do first, and asks:
 
 ```sh
 curl -fsSL https://install.mygamestation.app | sh

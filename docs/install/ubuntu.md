@@ -40,7 +40,18 @@ Open MyGS from the menu. Sign in to your stores in Settings, and add your other 
 
 ## Update
 
-MyGS tells you about a new version, and installs it when you say so. Or install the newer package the same way.
+New versions come with the updates of your system, once it knows the MyGS repository. The one-line installer adds that, also
+where MyGS is installed already. MyGS itself also tells you about a new version, and installs it when you say so.
+
+To add the repository by hand:
+
+```sh
+sudo curl -fsSLo /etc/apt/keyrings/mygs.asc --create-dirs https://repo.mygamestation.app/mygs.asc
+sudo curl -fsSLo /etc/apt/sources.list.d/mygs.sources https://repo.mygamestation.app/ubuntu/mygs.sources
+sudo apt update && sudo apt install mygs
+```
+
+The key that signs the packages is `2855 4F8C 21F1 A748 4904  658C B672 E5EC 14CD 890B`.
 
 ## Remove
 
