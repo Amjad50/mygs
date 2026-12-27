@@ -44,6 +44,8 @@ pub struct GroupOwner {
 pub struct Changed {
     /// Members removed (or gone) by these entries: their connections close.
     pub removed_now: Vec<DeviceId>,
+    /// Other devices these entries made members.
+    pub added: Vec<DeviceId>,
     /// This device's counted `remove`: the caller makes it alone with a new key.
     pub me_removed: Option<Entry>,
     /// Every other member left: this device is alone again.
@@ -405,6 +407,13 @@ impl GroupOwner {
             .filter(|id| **id != me && !self.state.members.contains_key(*id))
             .cloned()
             .collect();
+        let added: Vec<DeviceId> = self
+            .state
+            .members
+            .keys()
+            .filter(|id| **id != me && !before.contains(*id))
+            .cloned()
+            .collect();
         let me_removed = self.my_removal();
         let ended = me_removed.is_none()
             && before.iter().any(|id| *id != me)
@@ -418,6 +427,7 @@ impl GroupOwner {
         }
         Ok(Changed {
             removed_now,
+            added,
             me_removed,
             ended,
             members: self.state.members != before_members,

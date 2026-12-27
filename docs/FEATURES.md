@@ -74,6 +74,7 @@ moves in [design](design.md).
 - A device is alone or in one group. Devices in a group trust each other fully: they share the library, play, downloads and controllers.
 - Joining takes one approval and a two-digit check. Any device can leave, and any member can remove another.
 - A device is found on the home network, over a VPN such as Tailscale, or through another member that saw it last.
+- On the home network, a host notices by itself when a device of the group comes on or shuts down. One that loses power shows as offline within 90 seconds.
 - A sleeping host can be woken. The owner of a host decides whether others may install or remove games on it.
 
 ## Controllers
