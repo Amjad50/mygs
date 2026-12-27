@@ -1,6 +1,6 @@
 //! The games in a folder the owner picked, for them to choose from. Only names and headers are
 //! read: nothing is run, moved or changed, and links are not followed.
-use crate::inspect::{self, Inspection};
+use mygs_library::inspect::{self, Inspection};
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::os::unix::fs::PermissionsExt;
