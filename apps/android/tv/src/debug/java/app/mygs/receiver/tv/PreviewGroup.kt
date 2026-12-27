@@ -56,7 +56,12 @@ internal class PreviewGroup(private val scene:String):GroupNative{
   JSONObject().put("type","device").put("device_id","1".repeat(64)).put("name","Willow").put("kind","computer"),
   JSONObject().put("type","device").put("device_id","2".repeat(64)).put("name","The tablet that lives in the kitchen").put("kind","tablet"),
   JSONObject().put("type","group").put("group_id","g2").put("group_name","Cabin").put("devices",3)))).toString()
- override fun ask(dir:String,target:String)=change{outgoing=asking(when(target){"g2"->"Cabin";"1".repeat(64)->"Willow";else->"The tablet that lives in the kitchen"})}
+ override fun ask(dir:String,target:String):String{
+  // The tablet is slow to answer.
+  if(target=="2".repeat(64))Thread.sleep(12_000)
+  return asked(target)
+ }
+ private fun asked(target:String)=change{outgoing=asking(when(target){"g2"->"Cabin";"1".repeat(64)->"Willow";else->"The tablet that lives in the kitchen"})}
  override fun cancel(dir:String,request:String):Boolean{change{outgoing=null};return true}
  override fun decide(dir:String,request:String,pick:Int,groupName:String?)=change{incoming=null;if(pick>=0&&!grouped){grouped=true;groupName?.let{group=it}}}
  override fun leave(dir:String)=change{grouped=false}
