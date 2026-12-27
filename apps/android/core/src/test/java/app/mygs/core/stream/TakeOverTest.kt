@@ -179,13 +179,12 @@ class TakeOverTest {
  }
 
  @Test fun an_end_without_a_host_reason_keeps_the_old_words(){
-  // During the start: the step it failed at, as before.
+  // During the start: no word of the step it failed at.
   for(action in listOf("connection_error","session_ended")){
    val player=starting()
    player.control("""{"ok":false,"mygs_action":"$action","message":"session setup failed","end_reason":"connection-ended"}""")
    val ended=player.phase as Phase.Ended
-   assertTrue(ended.message!!,ended.message!!.startsWith("The connection to ")&&" was lost. " in ended.message!!)
-   assertTrue(ended.message!!,ConnectStage.entries.any{ended.message!!.endsWith(it.failure())})
+   assertTrue(ended.message!!,ended.message!!.startsWith("The connection to ")&&ended.message!!.endsWith(" was lost"))
    assertEquals(EndTone.ERROR,ended.tone)
   }
   // While playing: the connection-lost line, in the error tone.
