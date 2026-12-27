@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod install;
+#[cfg(test)]
+pub(crate) use install::Package;
 pub(crate) use install::restart_waits;
 pub(crate) use install::{Kind, current as current_kind, exclusive};
 pub use install::{fetch_components, install, restart, status};

@@ -1,7 +1,6 @@
-//! What is still to set up after a download that no package manager installed: `setup.needs`
-//! lists it and `setup.apply` does it. The AppImage goes to a fixed place and into the app menu;
-//! it and the tar add the controller rule and open the firewall, with one question for the
-//! password. A Flatpak cannot do any of this: its host lists commands to copy.
+//! What an install leaves to set up: `setup.needs` lists it and `setup.apply` does it. The
+//! AppImage goes to a fixed place and into the app menu; it and the tar add the controller rule;
+//! these and the packages open the firewall, all with one question for the password. A Flatpak cannot do any of this: its host lists commands to copy.
 use crate::bridge::{home, quote, repoint_entries, write_entry};
 use crate::update::{Kind, current_kind, exclusive};
 use anyhow::{Context, Result, bail, ensure};
@@ -163,8 +162,8 @@ fn items(kind: &Kind, seen: &Seen, home: &Path, tree: &Path) -> Vec<Value> {
     let mut items = Vec::new();
     match kind {
         Kind::AppImage(image) => items.push(item("menu", state(in_menu(image, home)), &[], "none")),
-        Kind::Tar(_) => {}
-        Kind::Package(_) | Kind::Other => return items,
+        Kind::Tar(_) | Kind::Package(_) => {}
+        Kind::Other => return items,
     }
     let rule = tree.join("share/70-mygs-controllers.rules");
     let rule = rule.to_string_lossy().replace('\'', r"'\''");
@@ -174,12 +173,15 @@ fn items(kind: &Kind, seen: &Seen, home: &Path, tree: &Path) -> Vec<Value> {
          sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc"
     );
     let controllers = state(seen.controllers);
-    items.push(item(
-        "controller-rule",
-        controllers,
-        &[("", command)],
-        "none",
-    ));
+    // A package brings the rule.
+    if !matches!(kind, Kind::Package(_)) {
+        items.push(item(
+            "controller-rule",
+            controllers,
+            &[("", command)],
+            "none",
+        ));
+    }
     let [port, media] = seen.ports;
     if let Some((wall, open)) = seen.wall {
         let command = match wall {
@@ -362,6 +364,7 @@ fn as_root(pkexec: &Path, rule: bool, wall: Option<Wall>, ports: [u16; 2]) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update::Package;
 
     fn states(items: &[Value]) -> Vec<String> {
         let words = |item: &Value| format!("{} {}", item["id"], item["state"]).replace('"', "");
@@ -400,6 +403,10 @@ mod tests {
         seen.wall = None;
         assert_eq!(states(&list(&tar, &seen)), ["controller-rule done"]);
         assert_eq!(list(&Kind::Other, &seen), [] as [Value; 0]);
+        let package = Kind::Package(Package::Deb);
+        assert_eq!(list(&package, &seen), [] as [Value; 0]);
+        (seen.controllers, seen.wall) = (false, Some((Wall::Firewalld, Some(false))));
+        assert_eq!(states(&list(&package, &seen)), ["firewall needed"]);
     }
 
     /// `body` as pkexec, with `$0`'s folder to write to.
