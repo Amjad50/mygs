@@ -177,7 +177,7 @@ impl PrivateGraphOwner {
         write_private_runtime(
             &runtime,
             &socket,
-            std::path::Path::new("/usr/share/wireplumber/wireplumber.conf"),
+            &mygs_library::flatpak::share("wireplumber/wireplumber.conf"),
         )?;
         let mut daemon_command = Command::new("pipewire");
         super::owned_target::sanitize(&mut daemon_command);
@@ -256,7 +256,10 @@ impl PrivateGraphOwner {
             policy_command
                 .args(["--profile", "policy"])
                 .env("WIREPLUMBER_CONFIG_DIR", &owned.runtime)
-                .env("WIREPLUMBER_DATA_DIR", "/usr/share/wireplumber")
+                .env(
+                    "WIREPLUMBER_DATA_DIR",
+                    mygs_library::flatpak::share("wireplumber"),
+                )
                 // sanitize removed user module overrides. Use the distribution’s compiled module directory.
                 .env("XDG_STATE_HOME", &owned.runtime)
                 .env("XDG_CONFIG_HOME", &owned.runtime)

@@ -5,6 +5,7 @@ pub mod content_lease;
 pub mod controllers;
 pub mod exclusive_lock;
 pub mod extension_source;
+pub mod flatpak;
 pub mod home;
 pub mod inspect;
 pub mod launch_link;

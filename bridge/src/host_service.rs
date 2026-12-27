@@ -81,7 +81,8 @@ impl Systemd {
         let systemctl = match std::env::var_os("MYGS_SYSTEMCTL") {
             Some(path) if path.is_empty() => None,
             Some(path) => Some(PathBuf::from(path)),
-            None if cfg!(test) => None,
+            // A Flatpak reaches no user manager.
+            None if cfg!(test) || mygs_library::flatpak::inside() => None,
             None => Some(PathBuf::from("systemctl")),
         }
         .filter(|_| std::env::var_os("MYGS_INSTANCE").is_none());

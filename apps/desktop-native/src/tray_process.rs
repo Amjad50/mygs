@@ -74,6 +74,8 @@ async fn serve(cli: Cli, rx: UnboundedReceiver<Command>) -> anyhow::Result<()> {
     let icon = async {
         let handle = tray
             .assume_sni_available(true)
+            // Its bus name carries the process id, which a Flatpak may not own.
+            .disable_dbus_name(mygs_library::flatpak::inside())
             .spawn()
             .await
             .inspect_err(|e| line("tray", &format!("tray unavailable: {e}")))
