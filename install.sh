@@ -7,7 +7,7 @@ set -eu
 links=https://get.mygamestation.app/info
 # The package repository, and the SHA-256 of the key that signs it. Without one there is no repository yet.
 repo=https://repo.mygamestation.app
-key=
+key=a59175d9a833a1b5034ea21c1254b24884c5829b7942302efffba51ee9a23933
 work=
 # "installed", or "updated" once a MyGS is found here.
 done=installed

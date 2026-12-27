@@ -456,9 +456,13 @@ def build_tar(tree, version, dist):
                      f'| zstd -q -T0 -15 -o /out/{name}-linux-x86_64.tar.zst', image=ARCH_IMAGE)
 
 
+def release_cache():
+    return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'mygs-release'
+
+
 def appimage_runtime():
     url, digest = APPIMAGE_RUNTIME
-    cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'mygs-release'
+    cache = release_cache()
     path = cache / f'appimage-runtime-{digest[:16]}'
     if not path.is_file():
         cache.mkdir(parents=True, exist_ok=True)
@@ -484,9 +488,11 @@ def build_appimage(tree, version, dist):
         shutil.copy2(PACKAGING / 'app.mygs.desktop.desktop', appdir / 'app.mygs.desktop.desktop')
         shutil.copy2(tree / 'icon.png', appdir / 'app.mygs.desktop.png')
         (appdir / '.DirIcon').symlink_to('app.mygs.desktop.png')
+        # One file with everything: the other downloads leave the store parts to MyGS.
+        components.lay_out(components.entries(ROOT / 'stores/components.json'), appdir / 'store-content', release_cache() / 'components')
         normalize(appdir)
         in_container([(work, '/work', 'rw')],
-                     'mksquashfs /work/AppDir /work/image.squashfs -all-root -noappend -comp zstd -quiet -no-progress')
+                     'mksquashfs /work/AppDir /work/image.squashfs -all-root -noappend -comp zstd -Xcompression-level 22 -b 1M -quiet -no-progress')
         target = dist / f'MyGS-{version}-x86_64.AppImage'
         with target.open('wb') as stream:
             stream.write(runtime)
@@ -540,8 +546,8 @@ Install one file:
   `sudo pacman -Sy`, then `sudo pacman -U ./{arch}`.
 - Ubuntu 26.10 or newer (not Debian 13 or Ubuntu 26.04, their glibc is older): `sudo dpkg --add-architecture i386 && sudo apt update`,
   then `sudo apt install ./{deb}`.
-- Any other Linux: `chmod +x MyGS-{version}-x86_64.AppImage` and run it. The first run copies
-  MyGS to `~/.local/opt/mygs-appimage/`, because the host keeps running after the window closes.
+- Any other Linux: `chmod +x MyGS-{version}-x86_64.AppImage` and run it. It has the parts for Steam, Epic, GOG and
+  Amazon in it; the other downloads fetch them when you sign in. The first run copies MyGS to `~/.local/opt/mygs-appimage/`, because the host keeps running after the window closes.
 - Without a package or an AppImage: `tar xf mygs-{version}-linux-x86_64.tar.zst`, then
   `./mygs-{version}/install.sh`. It installs for your user only, into `~/.local/opt/mygs-desktop/`.
   Do the same with a newer download to update, or press Update in MyGS. `install.sh --uninstall` removes it.

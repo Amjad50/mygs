@@ -302,7 +302,7 @@ pub async fn fetch_components() {
     ask_for_components(list, Duration::from_secs(5)).await;
 }
 
-/// The new version's list. An AppImage shows its files only once it runs.
+/// The new version's list. An AppImage brings its parts itself.
 fn component_list(kind: &Kind, unpacked: Option<&Path>) -> Option<PathBuf> {
     match kind {
         Kind::Tar(_) => unpacked.map(|new| new.join(COMPONENTS)),

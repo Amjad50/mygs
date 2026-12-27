@@ -1,4 +1,5 @@
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,26 @@ class ComponentsTests(unittest.TestCase):
             for broken in ({'sha256': 'b' * 64}, {'url': part.with_name('gone').as_uri()}):
                 with self.assertRaisesRegex(SystemExit, 'nile 1'):
                     components.refuse_unpublished([entry | broken])
+
+    def test_the_appimage_gets_each_checked_part_as_mygs_would_unpack_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'core').mkdir()
+            (root / 'core/run').write_text('program')
+            components.pack(root / 'core', 'inside', root / 'core.tar.zst')
+            for name in ('tool', 'LICENSE', 'provenance.json'):
+                (root / name).write_text(name)
+            listed = [{'store': store, 'name': name, 'version': '1', 'url': (root / file).as_uri(), 'sha256': components.digest(root / file)}
+                      for store, name, file in (('steam', 'core', 'core.tar.zst'), ('gog', 'tool', 'tool'))]
+            listed[0]['unpacked'] = 1
+            components.lay_out(listed, root / 'out', root / 'cache')
+            self.assertEqual({str(p.relative_to(root / 'out')) for p in (root / 'out').rglob('*') if p.is_file()},
+                             {'steam/core-1/inside/run', 'gog/tool-1/tool', 'gog/tool-1/LICENSE', 'gog/tool-1/provenance.json'})
+            self.assertTrue((root / 'out/gog/tool-1/tool').stat().st_mode & 0o100)
+            (root / 'tool').write_text('changed')
+            shutil.rmtree(root / 'cache')
+            with self.assertRaisesRegex(SystemExit, 'does not match'):
+                components.lay_out(listed[1:], root / 'again', root / 'cache')
 
     def test_a_published_part_is_never_built_again(self):
         entry = {'name': 'steam-core', 'version': '1', 'sha256': 'a' * 64}
