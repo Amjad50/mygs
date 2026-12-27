@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,6 +93,7 @@ fun DevicesScreen(app:TvApp){
  var now by remember{mutableStateOf(System.currentTimeMillis())}
  LaunchedEffect(Unit){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(true){now=System.currentTimeMillis();delay(3000)}}}
  val start=TAB_START
+ FocusStaysInPage(listOf(edit!=null,screen::class,refused!=null&&refused!=closedRefusal,leaving,adding))
  edit?.let{prompt->return EditPrompt(prompt,start){edit=null}}
  when(screen){
   is Screen.Asking->return AskingCard(pickLine(screen.digits,screen.to),screen.digits,screen.secondsLeft,start){group.cancel()}
@@ -122,7 +124,8 @@ fun DevicesScreen(app:TvApp){
     item(key="nearby",span={GridItemSpan(maxLineSpan)}){SectionTitle("Nearby")}
     if(items.isEmpty())item(key="none",span={GridItemSpan(maxLineSpan)}){Txt("No devices nearby",Tv.Caption)}
     items(items,key={"n${it.id}"}){n->
-     Tile(Glyph.PLUS,n.title,"${n.line} · ${n.action}",Modifier.remembered("devices","n${n.id}")){group.ask(n.id)}
+     val asking=group.sending==n.id
+     Tile(Glyph.PLUS,n.title,if(asking)n.line else "${n.line} · ${n.action}",Modifier.remembered("devices","n${n.id}"),asking=asking){group.ask(n.id)}
     }
     item(key="find"){Tile(Glyph.RETRY,"Find devices","",Modifier.remembered("devices","find")){group.nearby()}}
     return@LazyVerticalGrid
@@ -143,6 +146,19 @@ fun DevicesScreen(app:TvApp){
    }
   }
  }
+}
+
+/**
+ * One card or list takes another's place as [shown] changes. The focused item goes with it and Compose puts focus on the tab
+ * bar by itself, which is not the user's move there: what comes takes the focus, as on a page just opened.
+ */
+@Composable
+private fun FocusStaysInPage(shown:Any){
+ val nav=LocalNav.current
+ // Read as the change is composed: the old item still has its focus.
+ val inPage=remember(shown){!nav.inTabs}
+ val last=remember{arrayOf(shown)}
+ LaunchedEffect(shown){if(last[0]!=shown){last[0]=shown;if(inPage){withFrameNanos{};nav.inTabs=false}}}
 }
 
 /** A member's status word when the library does not follow it (a phone or a TV). */
@@ -258,13 +274,22 @@ private val RAW_ID=Regex("[a-z0-9]+(_[a-z0-9]+)+")
 /** A device's icon in its group's colour for it, the same on every device; [plain] when it is the only one of its kind. */
 private fun deviceInk(color:Int?,plain:androidx.compose.ui.graphics.Color)=color?.let{androidx.compose.ui.graphics.Color(it)}?:plain
 
+/** In place of a nearby device's action from the press until it answers, refuses or its number shows: a gone one takes many seconds. */
+@Composable
+internal fun Asking(style:androidx.compose.ui.text.TextStyle)=Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+ Spinner(12.dp,style.color)
+ Txt("Asking",style)
+}
+
 /** One device or controller: icon, name and one status line. */
 @Composable
 internal fun Tile(glyph:Glyph,title:String,line:String,modifier:Modifier,status:String?=null,pad:String?=null,
  /** A Lucide drawable in place of [glyph]. */
  @androidx.annotation.DrawableRes icon:Int?=null,danger:Boolean=false,
  /** The device's colour in its group ([Member.color]); null draws it as every other tile. */
- color:Int?=null,onClick:(()->Unit)?){
+ color:Int?=null,
+ /** It is being asked: the sign stands after [line], in the action's place. */
+ asking:Boolean=false,onClick:(()->Unit)?){
  val ink=if(danger)Tv.Danger else deviceInk(color,Tv.Accent)
  Column(modifier.tvFocus(onClick,radius=Tv.TileRadius,grow=0.04f,kind=FocusLook.TILE).clip(RoundedCornerShape(Tv.TileRadius)).background(Tv.Surface).padding(18.dp).height(112.dp)){
   when{
@@ -277,7 +302,8 @@ internal fun Tile(glyph:Glyph,title:String,line:String,modifier:Modifier,status:
   Spacer(Modifier.height(4.dp))
   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
    status?.let{StatusDot(it)}
-   if(line.isNotEmpty())Txt(line,Tv.Caption)
+   if(line.isNotEmpty())Txt(line,Tv.Caption,if(asking)Modifier.weight(1f,fill=false) else Modifier)
+   if(asking){Txt("·",Tv.Caption);Asking(Tv.Caption)}
   }
  }
 }

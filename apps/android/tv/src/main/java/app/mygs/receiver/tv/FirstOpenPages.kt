@@ -115,7 +115,7 @@ private fun ConnectStep(app:TvApp){
  LaunchedEffect(Unit){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(true){group.nearby();delay(LOOK_MS)}}}
  var none by remember{mutableStateOf(false)}
  LaunchedEffect(Unit){snapshotFlow{app.homePresented}.first{it};delay(NONE_AFTER_MS);none=true}
- if(!joined)ConnectPage(nearbyItems((screen as? Screen.Alone)?.nearby.orEmpty(),member=false),none,{app.firstOpen.next()}){group.ask(it)}
+ if(!joined)ConnectPage(nearbyItems((screen as? Screen.Alone)?.nearby.orEmpty(),member=false),none,{app.firstOpen.next()},group.sending){group.ask(it)}
 }
 
 /** One page: its title over [content], centred on the screen. */
@@ -129,7 +129,7 @@ private fun FirstPage(title:String,content:@Composable ColumnScope.()->Unit){
 
 /** What is near to connect to; with [none] and nothing there, where to get MyGS. It opens on the first one found, else on Not now. */
 @Composable
-internal fun ConnectPage(items:List<NearbyItem>,none:Boolean,skip:()->Unit,ask:(String)->Unit){
+internal fun ConnectPage(items:List<NearbyItem>,none:Boolean,skip:()->Unit,asking:String?=null,ask:(String)->Unit){
  val first=remember{FocusRequester()};val later=remember{FocusRequester()}
  val ids=items.map{it.id}
  // Focus moves on when the focused device is gone, and to the first one found, never from one device to another.
@@ -141,7 +141,7 @@ internal fun ConnectPage(items:List<NearbyItem>,none:Boolean,skip:()->Unit,ask:(
  FirstPage(if(items.isEmpty()&&none)"No device found" else "Connect to your games"){
   if(items.isNotEmpty())Column(Modifier.width(PAGE_WIDTH).heightIn(max=212.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
    // Keyed: a device found or gone above the focused one never leaves focus on another.
-   items.forEachIndexed{i,n->key(n.id){DeviceRow(n,Modifier.holds(n.id).then(if(i==0)Modifier.focusRequester(first) else Modifier)){ask(n.id)}}}
+   items.forEachIndexed{i,n->key(n.id){DeviceRow(n,n.id==asking,Modifier.holds(n.id).then(if(i==0)Modifier.focusRequester(first) else Modifier)){ask(n.id)}}}
   }
   else if(none)GetMygsCard()
   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -155,7 +155,7 @@ private const val NOT_NOW="not-now"
 
 /** A group or a device to connect to, with what A does at its end. */
 @Composable
-private fun DeviceRow(item:NearbyItem,modifier:Modifier,onClick:()->Unit)=Row(modifier.fillMaxWidth().height(64.dp)
+private fun DeviceRow(item:NearbyItem,asking:Boolean,modifier:Modifier,onClick:()->Unit)=Row(modifier.fillMaxWidth().height(64.dp)
  .tvFocus(onClick,radius=Tv.ControlRadius,grow=TvControls.rowGrow,kind=FocusLook.ROW)
  .clip(RoundedCornerShape(Tv.ControlRadius)).background(Tv.Surface).padding(horizontal=18.dp),
  verticalAlignment=Alignment.CenterVertically){
@@ -163,7 +163,7 @@ private fun DeviceRow(item:NearbyItem,modifier:Modifier,onClick:()->Unit)=Row(mo
  Spacer(Modifier.width(14.dp))
  Column(Modifier.weight(1f)){Txt(item.title,Tv.Row.copy(fontWeight=FontWeight.SemiBold));Txt(item.line,Tv.Caption)}
  Spacer(Modifier.width(14.dp))
- Txt(item.action,Tv.Row.copy(fontWeight=FontWeight.SemiBold))
+ if(asking)Asking(Tv.Row.copy(fontWeight=FontWeight.SemiBold)) else Txt(item.action,Tv.Row.copy(fontWeight=FontWeight.SemiBold))
 }
 
 /** Where to get MyGS for the device the games are on: the address and its code. */

@@ -16,6 +16,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.ui.node.RootForTest
 import androidx.lifecycle.lifecycleScope
 import app.mygs.core.group.GroupController
+import app.mygs.core.group.Screen
 import app.mygs.core.hosts.PairedHost
 import app.mygs.core.library.Game
 import app.mygs.core.library.HostStatus
@@ -39,6 +40,8 @@ import app.mygs.ui.Sounds
 import org.json.JSONObject
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -170,6 +173,19 @@ class UpdateShots {
    screen.setContent{LanguageRoot("en"){TvRoot(this)}};settle();settle()
    assertEquals("Game 7",libraryShelf!!.tiles[nav.libraryShelf.firstVisibleItemIndex].title.name)
    assertEquals(0,nav.libraryShelf.firstVisibleItemScrollOffset)
+  }
+  // The pressed tile goes as its card comes: the card's button has the focus, not the tab bar, and works at once.
+  shot("devices-asking"){
+   group.start();nav.home(Tab.DEVICES);settle();settle()
+   press(KeyEvent.KEYCODE_DPAD_DOWN);assertTrue("on a nearby device: ${nav.focus["devices"]}",nav.focus["devices"]!!.startsWith("n"))
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("${group.screen}",group.screen is Screen.Asking)
+   assertEquals("asking",nav.focus["group"]);assertFalse("the bar has the focus",nav.inTabs)
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("Cancel: ${group.screen}",group.screen is Screen.Alone)
+   assertFalse("back on the page, the bar has the focus",nav.inTabs)
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("the same device: ${group.screen}",group.screen is Screen.Asking)
+   // Moved to the bar by the user, it stays there as the page changes.
+   press(KeyEvent.KEYCODE_DPAD_UP);assertTrue(nav.inTabs)
+   group.cancel();settle();assertTrue("taken off the bar",nav.inTabs)
   }
   shot("downloads-empty",jobs=false,act=downloads)
   shot("downloads-ar",language="ar",act=downloads)
