@@ -46,6 +46,31 @@ pub(super) fn exit_code(status: i32) -> i32 {
     }
 }
 
+/// `myguardian --sandbox-owner`: a game played here, with every device. Flatpak starts Proton's
+/// container outside this process's tree; through a bus of ours it still ends with this process,
+/// and `super::owner` finds it.
+pub fn own(program: &OsString, args: &[OsString]) -> Result<i32> {
+    use crate::stream_controller_devices as devices;
+    let sandbox = super::Sandbox::start(super::Player::Here)?;
+    devices::check(
+        unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
+        "own the game's processes",
+    )?;
+    devices::prepare_signals();
+    let child = std::process::Command::new(program)
+        .args(args)
+        .env("DBUS_SESSION_BUS_ADDRESS", sandbox.address())
+        .spawn()
+        .context("start the game")?;
+    let pid = child.id() as i32;
+    devices::forward_signals(pid);
+    let mut code = 1;
+    while !devices::reap(pid, &mut code) && !devices::only_child(sandbox.bus()) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(code)
+}
+
 static SIGNAL: AtomicU32 = AtomicU32::new(0);
 extern "C" fn note(signal: libc::c_int) {
     SIGNAL.store(signal as u32, Ordering::Relaxed);

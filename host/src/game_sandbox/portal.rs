@@ -2,7 +2,7 @@
 //! and folders every sandbox started through it is given.
 use super::channel::{self, Answer, Message};
 use super::client::{FlatpakProxy, FlatpakProxyBlocking, bytes};
-use super::{BUS, HOLDER_FLAG};
+use super::{BUS, HOLDER_FLAG, Player};
 use crate::stream_controller_devices::{self as devices, Nodes};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, HashMap};
@@ -161,7 +161,7 @@ impl Drop for Sandbox {
     }
 }
 impl Sandbox {
-    pub fn start() -> Result<Self> {
+    pub fn start(player: Player) -> Result<Self> {
         let folder = tempfile::Builder::new().prefix("mygs-view-").tempdir()?;
         let socket = folder.path().join("bus");
         let config = folder.path().join("bus.conf");
@@ -191,7 +191,7 @@ impl Sandbox {
         let mut bus = daemon.spawn().context("start the game's own bus")?;
         let shown = Arc::new(Mutex::new(Shown::default()));
         let address = format!("unix:path={}", socket.display());
-        match Self::serve(&socket, &address, shown.clone()) {
+        match Self::serve(&socket, &address, player, shown.clone()) {
             Ok(connection) => Ok(Self {
                 address,
                 shown,
@@ -210,6 +210,7 @@ impl Sandbox {
     fn serve(
         socket: &Path,
         address: &str,
+        player: Player,
         shown: Arc<Mutex<Shown>>,
     ) -> Result<zbus::blocking::Connection> {
         let started = std::time::Instant::now();
@@ -226,6 +227,7 @@ impl Sandbox {
             version: proxy.version().context("reach Flatpak's portal")?,
             supports: proxy.supports()?,
             real: real.inner().clone(),
+            player,
             shown,
         };
         ensure!(
@@ -266,6 +268,10 @@ impl Sandbox {
         self.bus.id() as i32
     }
 
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
     /// The variable that leads the client to this bus.
     pub fn variable(&self) -> (&'static str, &str) {
         (BUS, &self.address)
@@ -277,17 +283,19 @@ struct Portal {
     real: zbus::Connection,
     version: u32,
     supports: u32,
+    player: Player,
     shown: Arc<Mutex<Shown>>,
 }
 
-/// What a game shares: its compositor's display and its stream's sound when it has them, else the
-/// desktop's.
-pub(super) fn shared(var: impl Fn(&str) -> Option<String>) -> u32 {
-    let own_display = var("GAMESCOPE_WAYLAND_DISPLAY").is_some();
-    let own_sound = var("MYGS_RESOURCE_ROOT")
-        .is_some_and(|root| var("PULSE_SERVER").is_some_and(|server| server.contains(&root)));
-    let desktop = |own: bool, flag: u32| if own { 0 } else { flag };
-    SHARE_GPU | desktop(own_display, SHARE_DISPLAY) | desktop(own_sound, SHARE_SOUND)
+/// What a game's sandbox shares. A streamed game never gets the desktop's display or sound. One
+/// played here gets its display unless `starter` runs in a compositor of its own.
+pub(super) fn shared(player: Player, starter: impl Fn(&str) -> Option<String>) -> u32 {
+    let own_display = starter("GAMESCOPE_WAYLAND_DISPLAY").is_some();
+    match player {
+        Player::Stream => SHARE_GPU,
+        _ if own_display => SHARE_GPU | SHARE_SOUND,
+        _ => SHARE_GPU | SHARE_SOUND | SHARE_DISPLAY,
+    }
 }
 
 /// Flatpak drops these for a sandbox without the desktop's display; the game needs its
@@ -314,8 +322,11 @@ pub(super) fn holder_command(own: &Path, socket: u32, usr: bool) -> Vec<PathBuf>
 }
 
 impl Portal {
+    /// `starter`: a variable of the process that asks.
+    #[allow(clippy::too_many_arguments)]
     async fn forward(
         &self,
+        starter: impl Fn(&str) -> Option<String>,
         cwd: Vec<u8>,
         argv: Vec<Vec<u8>>,
         fds: HashMap<u32, zvariant::OwnedFd>,
@@ -323,6 +334,29 @@ impl Portal {
         flags: u32,
         mut options: HashMap<String, OwnedValue>,
     ) -> Result<u32> {
+        envs.insert(super::OWNER.into(), std::process::id().to_string());
+        let share = shared(self.player, &starter);
+        let display = DISPLAY
+            .iter()
+            .filter(|_| share & SHARE_DISPLAY == 0)
+            .filter_map(|name| Some(((*name).to_owned(), starter(name)?)));
+        if self.player == Player::Here {
+            let front = std::iter::once("/usr/bin/env".to_owned())
+                .chain(display.map(|(name, value)| format!("{name}={value}")))
+                .map(|part| bytes(OsStr::new(&part)));
+            let argv: Vec<_> = front.chain(argv).collect();
+            let fds = fds.iter().map(|(to, fd)| (*to, fd.as_fd().into()));
+            return self
+                .spawn_real(
+                    &cwd,
+                    &argv,
+                    fds.collect(),
+                    &envs,
+                    flags | WATCH_BUS,
+                    &options,
+                )
+                .await;
+        }
         let (ours, theirs) = channel::pair()?;
         channel::limit(&ours, Duration::from_secs(10))?;
         let number = fds.keys().max().map_or(3, |last| (last + 1).max(3));
@@ -335,14 +369,7 @@ impl Portal {
         // The holder starts without the game's libraries and hands these on.
         let mut handed: BTreeMap<String, String> =
             envs.extract_if(|name, _| name.starts_with("LD_")).collect();
-        let share = shared(|name| std::env::var(name).ok());
-        for name in DISPLAY {
-            if share & SHARE_DISPLAY == 0
-                && let Ok(value) = std::env::var(name)
-            {
-                handed.insert((*name).into(), value);
-            }
-        }
+        handed.extend(display);
         let (mut writable, mut read_only) = (vec![], vec![]);
         let info = std::fs::read_to_string(mygs_library::flatpak::INFO)?;
         let home = mygs_library::home::get().home()?;
@@ -364,25 +391,14 @@ impl Portal {
             );
         }
         options.insert("sandbox-flags".into(), OwnedValue::from(share));
-        let argv: Vec<&[u8]> = front.iter().chain(&argv).map(Vec::as_slice).collect();
+        let argv: Vec<_> = front.into_iter().chain(argv).collect();
         let mut passed: HashMap<u32, zvariant::Fd> = fds
             .iter()
             .map(|(to, fd)| (*to, fd.as_fd().into()))
             .collect();
         passed.insert(number, theirs.as_fd().into());
-        let pid = FlatpakProxy::new(&self.real)
-            .await?
-            .spawn(
-                &bytes(OsStr::new("/")),
-                &argv,
-                passed,
-                envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
-                limited(flags),
-                options
-                    .iter()
-                    .map(|(k, v)| Ok((k.as_str(), v.try_clone()?.into())))
-                    .collect::<zvariant::Result<_>>()?,
-            )
+        let pid = self
+            .spawn_real(b"/\0", &argv, passed, &envs, limited(flags), &options)
             .await?;
         let cwd = String::from_utf8(cwd).unwrap_or_default();
         let start = Message::Start {
@@ -398,6 +414,43 @@ impl Portal {
         });
         Ok(pid)
     }
+
+    async fn spawn_real(
+        &self,
+        cwd: &[u8],
+        argv: &[Vec<u8>],
+        fds: HashMap<u32, zvariant::Fd<'_>>,
+        envs: &HashMap<String, String>,
+        flags: u32,
+        options: &HashMap<String, OwnedValue>,
+    ) -> Result<u32> {
+        let options = options
+            .iter()
+            .map(|(k, v)| Ok((k.as_str(), v.try_clone()?.into())))
+            .collect::<zvariant::Result<_>>()?;
+        let argv: Vec<&[u8]> = argv.iter().map(Vec::as_slice).collect();
+        let envs = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let real = FlatpakProxy::new(&self.real).await?;
+        Ok(real.spawn(cwd, &argv, fds, envs, flags, options).await?)
+    }
+}
+
+/// The variable `name` of the process behind `sender`, which starts the game: its display and
+/// sound are the game's, not those of this helper.
+async fn environment(bus: &zbus::Connection, sender: Option<&str>) -> Result<Vec<u8>> {
+    let sender = zbus::names::BusName::try_from(sender.context("no sender")?)?;
+    let pid = zbus::fdo::DBusProxy::new(bus)
+        .await?
+        .get_connection_unix_process_id(sender)
+        .await?;
+    Ok(std::fs::read(format!("/proc/{pid}/environ"))?)
+}
+
+pub(super) fn variable(environ: &[u8], name: &str) -> Option<String> {
+    environ.split(|byte| *byte == 0).find_map(|entry| {
+        let value = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+        String::from_utf8(value.to_vec()).ok()
+    })
 }
 
 /// The owner's home folder outside the sandbox. HOME is the Flatpak's own folder.
@@ -433,6 +486,7 @@ fn meet(holder: OwnedFd, shown: &Mutex<Shown>, start: &Message) -> Result<()> {
 
 #[zbus::interface(name = "org.freedesktop.portal.Flatpak")]
 impl Portal {
+    #[allow(clippy::too_many_arguments)]
     async fn spawn(
         &self,
         cwd_path: Vec<u8>,
@@ -441,13 +495,19 @@ impl Portal {
         envs: HashMap<String, String>,
         flags: u32,
         options: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] bus: &zbus::Connection,
     ) -> zbus::fdo::Result<u32> {
-        self.forward(cwd_path, argv, fds, envs, flags, options)
-            .await
-            .map_err(|error| {
-                mygs_library::log::line("host", &format!("MyGS game sandbox: {error:#}"));
-                zbus::fdo::Error::Failed(format!("{error:#}"))
-            })
+        let started = async {
+            let environ = environment(bus, header.sender().map(|name| name.as_str())).await?;
+            let starter = |name: &str| variable(&environ, name);
+            self.forward(starter, cwd_path, argv, fds, envs, flags, options)
+                .await
+        };
+        started.await.map_err(|error| {
+            mygs_library::log::line("host", &format!("MyGS game sandbox: {error:#}"));
+            zbus::fdo::Error::Failed(format!("{error:#}"))
+        })
     }
     async fn spawn_signal(
         &self,

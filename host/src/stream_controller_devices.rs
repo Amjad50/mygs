@@ -315,7 +315,7 @@ pub(crate) fn reap(pid: i32, code: &mut i32) -> bool {
 }
 
 /// Whether `pid` is the last child of this process.
-fn only_child(pid: i32) -> bool {
+pub(crate) fn only_child(pid: i32) -> bool {
     let threads = std::fs::read_dir("/proc/self/task").into_iter().flatten();
     let lists: Vec<String> = threads
         .flatten()
@@ -368,7 +368,13 @@ fn serve_view(
         let namespace = cover_dev().map_err(failed)?;
         return serve_nodes(stream, namespace, command, local, None, started);
     }
-    let sandbox = crate::game_sandbox::Sandbox::start().map_err(&mut failed)?;
+    use crate::game_sandbox::{Player, Sandbox};
+    let player = if local {
+        Player::Shared
+    } else {
+        Player::Stream
+    };
+    let sandbox = Sandbox::start(player).map_err(&mut failed)?;
     let nodes = sandbox.nodes().map_err(&mut failed)?;
     if local {
         // A streamed game's command enters the sandbox by itself, after the launch guard.

@@ -77,27 +77,18 @@ fn the_game_cannot_steer_the_holder_with_links() {
 }
 
 #[test]
-fn a_game_shares_the_desktop_only_where_it_has_nothing_of_its_own() {
-    let shared = |vars: &[(&str, &str)]| {
-        super::portal::shared(|name| {
-            let found = vars.iter().find(|(n, _)| *n == name);
-            found.map(|(_, value)| (*value).to_owned())
-        })
-    };
-    let compositor = ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0");
-    let root = ("MYGS_RESOURCE_ROOT", "/run/user/1/mygs/mygs-guard-1");
-    let own = (
-        "PULSE_SERVER",
-        "unix:/run/user/1/mygs/mygs-guard-1/a/pulse/native",
-    );
-    let desktop = ("PULSE_SERVER", "unix:/run/flatpak/pulse/native");
-    assert_eq!(shared(&[compositor, root, own]), 4, "streamed");
+fn a_streamed_game_never_shares_the_desktop_whatever_its_environment_says() {
+    use super::portal::shared;
+    let plain = |_: &str| None;
+    let compositor = |name: &str| (name == "GAMESCOPE_WAYLAND_DISPLAY").then(|| "g".to_owned());
+    assert_eq!(shared(Player::Stream, plain), 4);
+    assert_eq!(shared(Player::Stream, compositor), 4);
     assert_eq!(
-        shared(&[compositor, desktop]),
+        shared(Player::Shared, compositor),
         4 | 2,
-        "in a compositor's window here"
+        "in its own window here"
     );
-    assert_eq!(shared(&[desktop]), 4 | 2 | 1, "played here");
+    assert_eq!(shared(Player::Shared, plain), 4 | 2 | 1);
 }
 
 #[test]
@@ -172,8 +163,9 @@ fn the_holder_brings_its_own_libraries_into_protons_container() {
 
 #[test]
 fn the_wrapped_game_keeps_every_argument() {
-    let (program, args) = wrapped(
+    let (program, args) = with_helper(
         Path::new("/x/myguardian"),
+        CLIENT_FLAG,
         "/g/run".into(),
         vec!["--".into(), "a b".into()],
     );
@@ -188,4 +180,40 @@ fn the_wrapped_game_keeps_every_argument() {
 fn a_sandboxs_end_reads_as_a_shells_exit_code() {
     assert_eq!(super::client::exit_code(3 << 8), 3);
     assert_eq!(super::client::exit_code(libc::SIGSEGV), 139);
+}
+
+#[test]
+fn a_sandbox_without_a_parent_belongs_to_the_process_it_names() {
+    let proc = tempfile::tempdir().unwrap();
+    let process = |pid: u32, parent: u32, children: &str, environ: &str| {
+        let folder = proc.path().join(pid.to_string());
+        std::fs::create_dir_all(folder.join(format!("task/{pid}"))).unwrap();
+        std::fs::write(folder.join("stat"), format!("{pid} (x) S {parent} 0")).unwrap();
+        std::fs::write(folder.join(format!("task/{pid}/children")), children).unwrap();
+        std::fs::write(folder.join("environ"), environ).unwrap();
+    };
+    process(1, 0, "10 ", "MYGS_SANDBOX_OWNER=20\0");
+    process(10, 1, "20 ", "");
+    process(20, 10, "", "");
+    process(30, 0, "31 ", "");
+    process(31, 30, "32 ", "A=1\0MYGS_SANDBOX_OWNER=20\0");
+    process(32, 31, "", "A=1\0MYGS_SANDBOX_OWNER=20\0");
+    // Another game's, and one that names nobody.
+    process(40, 0, "41 ", "");
+    process(41, 40, "", "MYGS_SANDBOX_OWNER=99\0");
+    process(50, 0, "", "");
+    assert_eq!(owner(proc.path(), 30), Some(20));
+    assert_eq!(owner(proc.path(), 1), None);
+    assert_eq!(owner(proc.path(), 50), None);
+    let tree = crate::game_program::descendants(proc.path(), 10);
+    assert_eq!(tree, [10, 20, 30, 31, 32]);
+}
+
+#[test]
+fn a_variable_is_read_whole_and_by_its_whole_name() {
+    let environ = b"XDISPLAY=:1\0DISPLAY=:7\0DISPLAY_X=3\0EMPTY=\0";
+    let read = |name| super::portal::variable(environ, name);
+    assert_eq!(read("DISPLAY").as_deref(), Some(":7"));
+    assert_eq!(read("EMPTY").as_deref(), Some(""));
+    assert_eq!(read("DISP"), None);
 }

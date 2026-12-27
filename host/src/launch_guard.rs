@@ -197,7 +197,7 @@ pub(super) fn local_command(
         .to_str()
         .context("invalid game executable encoding")?;
     let (program, args) = match view {
-        None => (program.to_owned(), game.args.clone()),
+        None => crate::game_sandbox::local_command(program.to_owned(), game.args.clone())?,
         Some((helper, socket, ViewAt::Game)) => wrap(program, game.args.clone(), helper, socket),
         Some((helper, socket, ViewAt::AfterCompositor)) => {
             let at = game
