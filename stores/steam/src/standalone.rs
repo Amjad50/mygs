@@ -215,19 +215,34 @@ fn isolated_command(
     if !plan.is_isolated() {
         return Ok(None);
     }
-    // Where the core cannot reach it.
-    let games = mygs_library::flatpak::games(unsafe { libc::getuid() });
-    let socket = games.join("steam-core.sock");
+    let socket = core_socket();
     let view = plan.sandbox(&socket)?;
+    Ok(Some((sandboxed(&view, binary)?, socket)))
+}
+/// The Flatpak's core that a game plays with when there is no Cloud: it sees no saves.
+fn serving_command(config: &RuntimeConfig) -> Result<(Command, PathBuf)> {
+    let socket = core_socket();
+    let view = crate::core_reference::isolated::without_saves(config, runtime()?, &socket)?;
+    let mut command = sandboxed(&view, &config.binary)?;
+    command.arg("--without-saves");
+    Ok((command, socket))
+}
+/// Where the game's helper asks to join the core: a folder that the core is not given.
+fn core_socket() -> PathBuf {
+    mygs_library::flatpak::games(unsafe { libc::geteuid() }).join("steam-core.sock")
+}
+fn runtime() -> Result<&'static Path> {
+    let runtime = mygs_library::home::get().runtime.as_deref();
+    runtime.context("No runtime directory")
+}
+fn sandboxed(view: &Path, binary: &Path) -> Result<Command> {
     let guardian = mygs_library::programs::beside_self(mygs_library::programs::GUARDIAN)?;
     let mut command = Command::new(guardian);
     command.arg("--steam-core").arg(view).arg("--").arg(binary);
-    Ok(Some((command, socket)))
+    Ok(command)
 }
 fn clear_index(config: &RuntimeConfig) -> Result<()> {
-    let runtime = &mygs_library::home::get().runtime;
-    let runtime = runtime.as_ref().context("No runtime directory")?;
-    crate::core_reference::isolated::clear_index(&config.root, &config.home, runtime)
+    crate::core_reference::isolated::clear_index(&config.root, &config.home, runtime()?)
 }
 
 /// A core without a reference or baseline view (sign-in, downloads, syncs) still gets a
@@ -374,14 +389,14 @@ impl Runtime {
         Ok(())
     }
     async fn spawn_mode(config: &RuntimeConfig, attached: bool) -> Result<Self> {
-        Self::spawn_mode_with_reference(config, attached, None, None, None).await
+        Self::spawn_mode_with_reference(config, attached, None, None, None, false).await
     }
     async fn spawn_reference(
         config: &RuntimeConfig,
         plan: &crate::core_reference::ReferencePlan,
         startup: &cloud::StartupProof,
     ) -> Result<Self> {
-        Self::spawn_mode_with_reference(config, false, Some(plan), Some(startup), None).await
+        Self::spawn_mode_with_reference(config, false, Some(plan), Some(startup), None, false).await
     }
     async fn spawn_mode_with_reference(
         config: &RuntimeConfig,
@@ -389,6 +404,7 @@ impl Runtime {
         reference: Option<&crate::core_reference::ReferencePlan>,
         startup: Option<&cloud::StartupProof>,
         baseline_mounts: Option<Vec<std::ffi::OsString>>,
+        without_saves: bool,
     ) -> Result<Self> {
         Self::validate_binary(config).map_err(|_| anyhow::Error::new(NoProcessStarted))?;
         let plan_path = reference
@@ -406,9 +422,8 @@ impl Runtime {
             })?;
         let sandbox = match reference {
             Some(plan) => isolated_command(plan, &config.binary),
-            None if !attached && mygs_library::flatpak::inside() => {
-                clear_index(config).map(|()| None)
-            }
+            None if !attached && mygs_library::flatpak::inside() => clear_index(config)
+                .and_then(|()| without_saves.then(|| serving_command(config)).transpose()),
             None => Ok(None),
         }
         .map_err(|error| {
@@ -1454,17 +1469,26 @@ pub async fn check_registration(
     verdict
 }
 
-/// Whether the Flatpak can protect this game's saves while it plays. Local reads only. What
-/// cannot be told yet (a save folder the game has not made, rules not read) is the start's to say.
+/// Whether the Flatpak can protect this game's saves while it plays. Local reads, and the empty
+/// save folders a start would make. `offline`: the core has no more to learn about the game.
 pub fn flatpak_protects(
     app: &str,
     mapping: &crate::core_reference::ReferenceMapping,
+    offline: bool,
 ) -> Result<bool> {
     let root = crate::default_root()?;
     let account = crate::credentials::read_metadata(&root)?
         .context("Connect Steam in Accounts first")?
         .steam_id;
-    crate::session_coordinator::flatpak_protects(&root, app, &account, mapping)
+    if mapping.compat_data_path.is_none() {
+        // A Linux game's progress lies in the home of the account that played it first.
+        let recorded = crate::client::recorded_native_home(&crate::progress::host_store()?, app)?;
+        let home = RuntimeConfig::from_env()?.for_account(&account)?.home;
+        if recorded.is_some_and(|roots| roots.home != home) {
+            return Ok(false);
+        }
+    }
+    crate::session_coordinator::flatpak_protects(&root, app, &account, mapping, offline)
 }
 pub async fn prepare(app_id: &str) -> Result<Runtime> {
     let mut runtime = None;
@@ -1664,6 +1688,7 @@ async fn start_and_sign_in(
     .await
     .map_err(|error| crate::session_coordinator::preparation_error("signin", error))
 }
+#[cfg(test)]
 pub(crate) async fn start_owned_for_app(
     config: &RuntimeConfig,
     root: &Path,
@@ -1671,7 +1696,8 @@ pub(crate) async fn start_owned_for_app(
     target: &mut Option<Runtime>,
     app: Option<&str>,
 ) -> Result<()> {
-    start_owned_for_app_with_reference(config, root, session, target, app, None, None, None).await
+    start_owned_for_app_with_reference(config, root, session, target, app, None, None, None, false)
+        .await
 }
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn start_owned_for_app_with_reference(
@@ -1684,6 +1710,8 @@ pub(crate) async fn start_owned_for_app_with_reference(
     startup: Option<&cloud::StartupProof>,
     // `ReferencePlan::baseline_bubblewrap_args` of a baseline start; `None` otherwise.
     baseline_mounts: Option<Vec<std::ffi::OsString>>,
+    // A game plays with this core, without Cloud. Only the Flatpak needs to know.
+    without_saves: bool,
 ) -> Result<()> {
     Runtime::validate_binary(config)?;
     ensure!(
@@ -1740,6 +1768,7 @@ pub(crate) async fn start_owned_for_app_with_reference(
                     None,
                     None,
                     baseline_mounts.clone(),
+                    without_saves,
                 )
                 .await
                 .map_err(|error| {
@@ -2255,6 +2284,7 @@ print(json.dumps({{'ok':False,'error':'runtime_start_failed'}}),flush=True)
             None,
             None,
             Some(mounts),
+            false,
         )
         .await
         .unwrap_err();
@@ -2385,7 +2415,7 @@ for line in sys.stdin:
         for mounts in [Some(mounts), None] {
             std::fs::write(&log, "").unwrap();
             let mut runtime =
-                Runtime::spawn_mode_with_reference(&config, false, None, None, mounts)
+                Runtime::spawn_mode_with_reference(&config, false, None, None, mounts, false)
                     .await
                     .unwrap();
             runtime.request("status", json!({})).await.unwrap();

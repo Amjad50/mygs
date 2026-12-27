@@ -1596,13 +1596,14 @@ async fn prepare_steam_once(
         &launch.game.args,
     );
     let flatpak = mygs_library::flatpak::inside();
+    let flatpak_protects =
+        |offline| mygs_store_steam::standalone::flatpak_protects(&app, &mapping, offline);
     let unsupported = || launch_resolver::refusal(mygs_store_contract::codes::PACKAGE_UNSUPPORTED);
     // Before saves or the prefix are touched.
     if flatpak {
         let protected = backend == mygs_store_steam::policy::Backend::Standalone
-            && matches!(budget, PreparationBudget::Managed)
-            && action != CloudAction::Local;
-        if !protected || !mygs_store_steam::standalone::flatpak_protects(&app, &mapping)? {
+            && matches!(budget, PreparationBudget::Managed);
+        if !protected || !flatpak_protects(false)? {
             return Err(unsupported());
         }
     }
@@ -1707,7 +1708,7 @@ async fn prepare_steam_once(
         let reference = if action != mygs_store_steam::standalone::cloud::CloudAction::Local
             && !matches!(budget, PreparationBudget::Legacy)
         {
-            let mut mapping = mapping;
+            let mut mapping = mapping.clone();
             if let Some(setup) = launch.session.applied.get(STEAM_INSTALL_SCRIPTS) {
                 let setup: mygs_store_steam::install_script::Setup =
                     serde_json::from_value(setup.clone())
@@ -1732,6 +1733,13 @@ async fn prepare_steam_once(
             reference.as_ref(),
         )
         .await?;
+        // Before anything is noted about saves. A core in MyGS's own sandbox cannot be reached from
+        // the game's, and the first sign-in may have brought the game's Cloud rules.
+        let core = mygs_library::flatpak::STEAM_CORE;
+        let offline = client.runtime.as_ref().is_some_and(|r| r.is_offline());
+        if flatpak && (!client.environment.contains_key(core) || !flatpak_protects(offline)?) {
+            return Err(unsupported());
+        }
         client
             .installation
             .as_ref()
@@ -1810,16 +1818,6 @@ async fn prepare_steam_once(
         };
         client.ready()?;
         client.apply_environment(&mut launch.game.env);
-        // Offline, or without Cloud rules, the core runs outside the protected view, and a game
-        // in its own sandbox cannot reach it.
-        if flatpak
-            && !launch
-                .game
-                .env
-                .contains_key(mygs_library::flatpak::STEAM_CORE)
-        {
-            return Err(unsupported());
-        }
         if let Some((executable, args)) =
             client.wrap_game(&launch.game.executable, &launch.game.args)
         {

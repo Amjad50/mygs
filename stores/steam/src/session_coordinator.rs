@@ -374,16 +374,46 @@ fn plan_reference(
         crate::core_reference::ReferencePlan::inspect(root, config, app, account, mapping).map(Some)
     }
 }
+/// Asked with every folder made that the start would make a moment later. Whatever else stands in
+/// the way of a plan refuses the game: started without Cloud it would play once, and never again
+/// when its save folders exist and prove to be out of reach.
 pub(crate) fn flatpak_protects(
     root: &Path,
     app: &str,
     account: &str,
     mapping: &crate::core_reference::ReferenceMapping,
+    offline: bool,
 ) -> Result<bool> {
     let config = crate::standalone::RuntimeConfig::from_env()?.for_account_for_app(account, app)?;
-    let plan = plan_reference(root, &config, app, account, mapping, false);
-    Ok(mapping.compat_data_path.is_some()
-        && !plan.is_err_and(|error| crate::core_reference::isolated::refused(&error)))
+    if offline && !rules_known(&config.root, app)? {
+        return Ok(false);
+    }
+    let plan = flatpak_plan(root, &config, app, account, mapping);
+    if let Err(error) = &plan {
+        let text = format!("the Flatpak cannot protect app={app}: {error:#}");
+        mygs_library::log::line("steam", &text);
+    }
+    Ok(plan.is_ok())
+}
+/// Whether Steam ever told this core about the game. One it never saw may well have Cloud.
+fn rules_known(runtime: &Path, app: &str) -> Result<bool> {
+    let id = app.parse()?;
+    let apps = crate::appinfo::read_apps(runtime, &std::collections::BTreeSet::from([id]));
+    Ok(apps.is_ok_and(|apps| apps.contains_key(&id)))
+}
+/// `Ok(None)` for a game without Cloud rules: the core that plays it is shown no saves.
+fn flatpak_plan(
+    root: &Path,
+    config: &crate::standalone::RuntimeConfig,
+    app: &str,
+    account: &str,
+    mapping: &crate::core_reference::ReferenceMapping,
+) -> Result<Option<crate::core_reference::ReferencePlan>> {
+    let mut plan = plan_reference(root, config, app, account, mapping, true)?;
+    if let Some(plan) = plan.as_mut() {
+        plan.isolate()?;
+    }
+    Ok(plan)
 }
 struct AccountStarter(PathBuf);
 impl Starter for AccountStarter {
@@ -442,17 +472,7 @@ impl Starter for AccountStarter {
                 "Steam account changed during preparation"
             );
             let Some(initial) = reference.clone() else {
-                return crate::standalone::start_owned_for_app_with_reference(
-                    &config,
-                    &self.0,
-                    &session,
-                    target,
-                    Some(app),
-                    None,
-                    None,
-                    None,
-                )
-                .await;
+                return start_without_cloud(&config, &self.0, &session, target, app).await;
             };
             let binding = reference_binding(&initial)?;
             let recorded = crate::standalone::cloud::recorded_startup(
@@ -493,7 +513,29 @@ impl Starter for AccountStarter {
                 target,
                 reference,
             };
-            start_reference_stages(&mut stages, recorded).await
+            start_reference_stages(&mut stages, recorded).await?;
+            // Steam is offline, and the baseline core is the session. In the Flatpak that one is
+            // in our own sandbox, where no game can join it: one that a game can takes its place.
+            // A warm-up only drops it.
+            if mygs_library::flatpak::inside() && reference.is_none() && !in_warmup() {
+                ensure!(
+                    target
+                        .as_mut()
+                        .context("Steam core unavailable")?
+                        .stop()
+                        .await,
+                    "Owned Steam baseline cleanup is unverified"
+                );
+                target.take();
+                clear_fence(&self.0)?;
+                start_without_cloud(&config, &self.0, &session, target, app).await?;
+                // Steam came back meanwhile: the launch asks again, with Cloud or without.
+                ensure!(
+                    target.as_ref().is_some_and(Runtime::is_offline),
+                    crate::standalone::cloud::setup_unavailable()
+                );
+            }
+            Ok(())
         })
     }
     fn start<'a>(
@@ -520,10 +562,30 @@ impl Starter for AccountStarter {
             );
             let config =
                 crate::standalone::RuntimeConfig::from_env()?.for_account_for_app(account, app)?;
-            crate::standalone::start_owned_for_app(&config, &self.0, &session, target, Some(app))
-                .await
+            start_without_cloud(&config, &self.0, &session, target, app).await
         })
     }
+}
+/// A core that a game plays with and that syncs nothing.
+async fn start_without_cloud(
+    config: &crate::standalone::RuntimeConfig,
+    root: &Path,
+    session: &crate::credentials::Session,
+    target: &mut Option<Runtime>,
+    app: &str,
+) -> Result<()> {
+    crate::standalone::start_owned_for_app_with_reference(
+        config,
+        root,
+        session,
+        target,
+        Some(app),
+        None,
+        None,
+        None,
+        true,
+    )
+    .await
 }
 /// Whether the next launch of this mapping would still record its Cloud baseline (the
 /// two-start path). Local reads only; `false` when the game has no protected Cloud view.
@@ -640,6 +702,7 @@ impl ReferenceStages for AccountStages<'_> {
                 None,
                 None,
                 mounts,
+                false,
             )
             .await?;
             if self.target.as_ref().is_some_and(Runtime::is_offline) {
@@ -748,6 +811,7 @@ impl ReferenceStages for AccountStages<'_> {
                 self.reference.as_ref(),
                 Some(&startup),
                 None,
+                false,
             )
             .await
         })

@@ -218,6 +218,8 @@ internal static class Program
                             ExistingClientAttachment.CheckOperation(operation);
                             if (operation != "quit") attached.CheckStillCurrent();
                         }
+                        if (args.Contains("--without-saves") && ProtocolSafety.NeedsSaves(operation))
+                            throw new RuntimeFailure("content_not_registered");
                         switch (operation)
                         {
                             case "status":

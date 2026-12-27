@@ -22,6 +22,14 @@ internal static class CloudTests
         async Task Check(string name, Func<Task> test) { await test(); Console.WriteLine($"PASS {name}"); passed++; }
         void Equal(object? expected, object? actual) { if (!Equals(expected, actual)) throw new Exception($"Expected {expected}, got {actual}"); }
 
+        await Check("a core that was shown no saves refuses to list or move any", () =>
+        {
+            foreach (string operation in new[] { "cloud.archive", "cloud.compare", "cloud.sync", "cloud.resolve" })
+                Equal(true, ProtocolSafety.NeedsSaves(operation));
+            foreach (string operation in new[] { "status", "login", "cloud.capability", "cloud.status", "app.running", "quit" })
+                Equal(false, ProtocolSafety.NeedsSaves(operation));
+            return Task.CompletedTask;
+        });
         await Check("downloads Steam switched back on are switched off again; only ones that stay on refuse", () =>
         {
             bool on = true; int disabled = 0;

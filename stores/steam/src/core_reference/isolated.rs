@@ -49,14 +49,9 @@ fn unsupported(why: &str) -> anyhow::Error {
     .into()
 }
 
-pub(crate) fn refused(error: &anyhow::Error) -> bool {
-    let store = error.downcast_ref::<StoreError>();
-    store.is_some_and(|error| error.code == codes::PACKAGE_UNSUPPORTED)
-}
-
 impl ReferencePlan {
     /// Turns the plan into one for the Flatpak's sandbox, or refuses the game.
-    pub(super) fn isolate(&mut self) -> Result<()> {
+    pub(crate) fn isolate(&mut self) -> Result<()> {
         if self.isolated.is_some() {
             return Ok(());
         }
@@ -195,6 +190,27 @@ impl ReferencePlan {
         retire()?;
         empty_index(&self.steam_root, &self.home)
     }
+}
+
+/// The view of a core that plays without Cloud: offline, or for a game that has none. It has no
+/// game registered and only serves Steam to the one that joins it, so it is shown no saves, no
+/// prefix and no game files. It refuses to list or move saves (`--without-saves`).
+pub(crate) fn without_saves(
+    config: &RuntimeConfig,
+    runtime: &Path,
+    socket: &Path,
+) -> Result<PathBuf> {
+    let program = config.binary.parent().context("cloud_path_unverified")?;
+    let shown = SteamView {
+        writable: vec![config.root.clone(), config.home.clone(), runtime.into()],
+        read_only: vec![program.into()],
+        socket: socket.into(),
+        ..Default::default()
+    };
+    let references = owned_child(&config.root, ".mygs-references")?;
+    let path = references.join("without-saves.json");
+    atomic(&path, &serde_json::to_vec(&shown)?)?;
+    Ok(path)
 }
 
 /// The links the core meets in the sandbox's memory. Wine's are planned the usual way even where
@@ -485,6 +501,24 @@ mod tests {
             plan.revalidate().is_err(),
             "another game's folder is not scratch"
         );
+    }
+    #[test]
+    fn a_core_that_plays_without_cloud_is_shown_no_saves() {
+        let (f, prefix, _alone) = fixture();
+        let runtime = f.config.root.with_file_name("run");
+        let path = without_saves(&f.config, &runtime, &runtime.join("x.sock")).unwrap();
+        let view: SteamView = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let shown: Vec<_> = view.writable.iter().chain(&view.read_only).collect();
+        for hidden in [&prefix, &f.mapping.content_path, &f.source] {
+            let apart = |p: &&PathBuf| !p.starts_with(hidden) && !hidden.starts_with(p);
+            assert!(shown.iter().all(apart), "{hidden:?}");
+        }
+        assert!(view.folders.is_empty() && view.links.is_empty());
+        assert!(shown.contains(&&f.config.home) && shown.contains(&&f.config.root));
+        // Clearing the index passes over it.
+        let plan = isolated(&f).unwrap();
+        plan.clear_index().unwrap();
+        assert!(path.is_file());
     }
     #[test]
     fn a_running_core_keeps_its_index() {
