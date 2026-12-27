@@ -100,6 +100,7 @@ import app.mygs.ui.lockedForPage
 import app.mygs.ui.onlineHosts
 import app.mygs.ui.rememberPageAssets
 import app.mygs.ui.res
+import app.mygs.ui.tr
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import app.mygs.phone.BuildConfig
@@ -311,7 +312,7 @@ private fun RailItem(c:Cat,selected:Boolean,open:()->Unit){
 private fun UprightInfo(hint:androidx.compose.runtime.State<String?>,info:Map<String,SettingInfo>,about:String,note:String?)=
  Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal=12.dp),contentAlignment=Alignment.CenterStart){
   val row=info[hint.value]
-  BasicText(note?:row?.let{r->(listOf(r.text)+r.facts.map{(name,value)->"$name: $value"}).filter{it.isNotEmpty()}.joinToString(" · ")}?.ifEmpty{null}?:about,style=Phone.Caption,maxLines=3,overflow=TextOverflow.Ellipsis)
+  BasicText(note?:row?.let{r->(listOf(tr(r.text))+r.facts.map{(name,value)->"${tr(name)}: ${tr(value)}"}).filter{it.isNotEmpty()}.joinToString(" · ")}?.ifEmpty{null}?:about,style=Phone.Caption,maxLines=3,overflow=TextOverflow.Ellipsis)
  }
 
 /** The information column for the row in [hint], else [fallback]; reading [hint] here keeps a focus move to this column. */
