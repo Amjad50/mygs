@@ -1,6 +1,6 @@
 use super::channel::{Fault, Message, Peer, pair, receive, send};
 use super::holder::Held;
-use super::portal::{folders, holder_command, limited, named, needed};
+use super::portal::{folders, holder_command, limited, named, needed, own_data};
 use super::*;
 use crate::stream_controller_devices::Nodes;
 use std::os::fd::{AsFd, OwnedFd};
@@ -435,6 +435,14 @@ fn a_game_gets_the_folders_the_flatpak_may_use() {
 }
 
 #[test]
+fn our_data_is_where_flatpak_says_and_not_a_games_home() {
+    let info = "[Application]\nname=app.x\n\n[Instance]\ninstance-id=1\ninstance-path=/home/u/.var/app/app.x\napp-path=/a\n";
+    assert_eq!(own_data(info), Some("/home/u/.var/app/app.x".into()));
+    assert_eq!(own_data("[Instance]\ninstance-path=\n"), None);
+    assert_eq!(own_data("[Application]\n"), None);
+}
+
+#[test]
 fn a_start_gets_the_folders_it_names_and_no_others() {
     let start = [
         "/mnt/drive/Games/One\0",
@@ -646,4 +654,37 @@ fn a_program_kept_apart_looks_into_no_other_and_still_moves_files() {
     assert_eq!(run(true), "own\nx\n");
     other.kill().unwrap();
     other.wait().unwrap();
+}
+
+/// A controller is a link to a descriptor of the holder. The game may open it only if the holder
+/// is in its domain.
+#[test]
+fn a_game_kept_apart_opens_what_its_holder_holds_and_nothing_of_others() {
+    use std::os::unix::process::CommandExt;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("pad");
+    std::fs::write(&file, "motion").unwrap();
+    let outside = std::fs::File::open(&file).unwrap();
+    let other = format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        std::os::fd::AsRawFd::as_raw_fd(&outside)
+    );
+    // The first shell stands for the holder, the second for the game.
+    let game = "cat /proc/$PPID/fd/9 && echo; cat \"$1\" 2>/dev/null || echo refused";
+    let holder = format!("exec 9<\"$1\"; sh -c '{game}' sh \"$2\"; true");
+    let mut shell = std::process::Command::new("sh");
+    shell.args(["-c", &holder, "sh"]).arg(&file).arg(&other);
+    unsafe { shell.pre_exec(steam::apart) };
+    let said = String::from_utf8(shell.output().unwrap().stdout).unwrap();
+    assert_eq!(said, "motion\nrefused\n");
+}
+
+#[test]
+fn a_flatpak_without_shared_memory_is_known() {
+    assert!(steam::shares_memory(
+        "[Context]\nshared=ipc;\ndevices=all;shm;\n"
+    ));
+    assert!(!steam::shares_memory("[Context]\ndevices=all;\n"));
+    assert!(!steam::shares_memory("[Context]\nfeatures=shm;\n"));
 }

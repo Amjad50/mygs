@@ -165,6 +165,8 @@ pub enum Fault {
     /// No answer yet. It still has the message, and does it when it runs again.
     Slow,
     Refused(String),
+    /// The socket failed, so whether it was done is not known.
+    Broken(String),
 }
 
 /// A holder as the outer helper sees it.
@@ -207,7 +209,7 @@ impl Peer {
                 Some((other, ..)) if other < number => {}
                 Some((_, Message::Done | Message::Ready, _)) => return Ok(()),
                 Some((_, Message::Failed { error }, _)) => return Err(Fault::Refused(error)),
-                Some(_) => return Err(Fault::Refused("an answer of another kind".into())),
+                Some(_) => return Err(Fault::Broken("an answer of another kind".into())),
             }
         }
     }
@@ -222,6 +224,6 @@ fn fault(error: std::io::Error) -> Fault {
     match error.raw_os_error() {
         Some(libc::EPIPE | libc::ECONNRESET) => Fault::Gone,
         Some(libc::EAGAIN) => Fault::Slow,
-        _ => Fault::Refused(error.to_string()),
+        _ => Fault::Broken(error.to_string()),
     }
 }

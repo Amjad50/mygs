@@ -69,6 +69,13 @@ pub(super) fn folders(info: &str, home: &Path) -> Vec<(PathBuf, bool)> {
         .collect()
 }
 
+/// This Flatpak's own data, from its `.flatpak-info`. HOME may be a game's: a game played here
+/// has its variables set for this helper too.
+pub(super) fn own_data(info: &str) -> Option<PathBuf> {
+    let line = info.lines().find_map(|l| l.strip_prefix("instance-path="));
+    line.map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
 /// The absolute paths a start names, in Windows' spelling too: its folder, its arguments and the
 /// values of its variables, which may be lists.
 pub(super) fn named<'a>(texts: impl IntoIterator<Item = &'a str>) -> BTreeSet<PathBuf> {
@@ -209,7 +216,7 @@ impl Shown {
                     failure = Some("a game's sandbox has not answered yet".to_owned());
                     true
                 }
-                Err(Fault::Refused(error)) => {
+                Err(Fault::Refused(error) | Fault::Broken(error)) => {
                     failure = Some(error);
                     true
                 }
@@ -304,7 +311,10 @@ impl Drop for Sandbox {
 }
 impl Sandbox {
     pub fn start(player: Player) -> Result<Self> {
-        let folder = tempfile::Builder::new().prefix("mygs-view-").tempdir()?;
+        let games = mygs_library::flatpak::games(unsafe { libc::getuid() });
+        let folder = tempfile::Builder::new()
+            .prefix("mygs-view-")
+            .tempdir_in(games)?;
         let socket = folder.path().join("bus");
         let config = folder.path().join("bus.conf");
         std::fs::write(
@@ -394,6 +404,7 @@ impl Sandbox {
             real: real.inner().clone(),
             player,
             steam: Arc::default(),
+            folder: socket.parent().unwrap_or(socket).to_path_buf(),
             started: Mutex::default(),
             shown,
         };
@@ -436,6 +447,8 @@ struct Portal {
     player: Player,
     /// The Steam core this game plays with, from its first start that names one.
     steam: Arc<Mutex<Option<super::steam::Joined>>>,
+    /// The private bus's folder, which this game's sandboxes get and no other game's.
+    folder: PathBuf,
     shown: Arc<Mutex<Shown>>,
     /// The portal's process id of each sandbox, in the order of their numbers.
     started: Mutex<Vec<u32>>,
@@ -608,7 +621,7 @@ impl Portal {
         room: usize,
     ) -> Result<()> {
         let info = std::fs::read_to_string(mygs_library::flatpak::INFO)?;
-        let home = mygs_library::home::get().home()?;
+        let own = own_data(&info).context("this Flatpak names no data folder")?;
         let session = mygs_library::flatpak::session(unsafe { libc::getuid() });
         let allowed = folders(&info, &account_home());
         let read_only: Vec<_> = allowed
@@ -617,7 +630,7 @@ impl Portal {
             .filter_map(|(path, _)| opath(path).ok())
             .collect();
         let needed = needed(&allowed, named, writable_folder);
-        let mut folders = vec![home.to_path_buf(), session];
+        let mut folders = vec![own, session, self.folder.clone()];
         folders.extend(needed);
         let certain = folders.len();
         for other in others(&allowed, writable_folder) {
@@ -787,15 +800,32 @@ impl Portal {
                 unsafe { libc::kill(sandbox.program as i32, signal as i32) };
                 return Ok(());
             }
-            // Its first process takes the others along, but not beside a Steam core.
-            let all = crate::game_program::descendants(Path::new("/proc"), sandbox.first);
-            for pid in all {
+            // Its first process takes the others along, but not beside a Steam core. So that one
+            // and the holder, which every orphan goes to, are the last.
+            let kept = [sandbox.first, sandbox.program];
+            for _ in 0..100 {
+                let mut all = crate::game_program::descendants(Path::new("/proc"), sandbox.first);
+                all.retain(|pid| !kept.contains(pid));
+                if all.is_empty() {
+                    break;
+                }
+                for pid in all {
+                    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            for pid in kept {
                 unsafe { libc::kill(pid as i32, libc::SIGKILL) };
             }
             return Ok(());
         }
+        // Flatpak takes a signal only over the connection that started the sandbox.
+        let bus = {
+            let steam = self.steam.lock().unwrap_or_else(PoisonError::into_inner);
+            steam.as_ref().map(|joined| joined.bus.inner().clone())
+        };
         let send = async {
-            let real = FlatpakProxy::new(&self.real).await?;
+            let real = FlatpakProxy::new(bus.as_ref().unwrap_or(&self.real)).await?;
             real.spawn_signal(pid, signal, to_process_group).await
         };
         send.await

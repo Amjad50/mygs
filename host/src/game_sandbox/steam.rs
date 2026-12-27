@@ -114,6 +114,15 @@ pub(super) fn apart() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether the package or the user gave this Flatpak `--device=shm`, without which a game and its
+/// core each have a `/dev/shm` of their own and the game finds no Steam.
+pub(super) fn shares_memory(info: &str) -> bool {
+    let mut devices = info
+        .lines()
+        .filter_map(|line| line.strip_prefix("devices="));
+    devices.any(|list| list.split(';').any(|device| device == "shm"))
+}
+
 /// Whether the kernel has it, tried in a process that ends at once.
 fn apart_works() -> Result<()> {
     use std::os::unix::process::CommandExt;
@@ -135,6 +144,8 @@ struct Link {
 impl Link {
     /// Starts it over our own connection, which it needs only until it runs.
     fn new(real: &Connection) -> Result<Self> {
+        let info = std::fs::read_to_string(mygs_library::flatpak::INFO)?;
+        ensure!(shares_memory(&info), "this Flatpak may not share memory");
         let (socket, theirs) = channel::pair()?;
         let own = std::env::current_exe()?;
         // It can hand on only what it has itself.
@@ -172,10 +183,14 @@ impl Link {
     fn connect(&mut self) -> Result<OwnedFd> {
         self.asked += 1;
         channel::send(&self.socket, self.asked, &Message::Connect, None, 0)?;
-        ensure!(readable(&self.socket, START), "the starter does not answer");
-        match channel::receive(&self.socket)? {
-            Some((number, Message::Done, Some(bus))) if number == self.asked => Ok(bus),
-            _ => bail!("the starter gave no connection"),
+        loop {
+            ensure!(readable(&self.socket, START), "the starter does not answer");
+            match channel::receive(&self.socket)? {
+                // One that came too late for its question.
+                Some((number, ..)) if number < self.asked => {}
+                Some((number, Message::Done, Some(bus))) if number == self.asked => return Ok(bus),
+                _ => bail!("the starter gave no connection"),
+            }
         }
     }
 }
@@ -202,7 +217,13 @@ pub(super) struct Joined {
 
 /// Joins the core that listens at `path`.
 pub(super) fn join(path: &Path) -> Result<Joined> {
-    let socket = OwnedFd::from(UnixStream::connect(path).context("reach the Steam core")?);
+    let socket = UnixStream::connect(path).context("reach the Steam core")?;
+    let status = std::fs::read_to_string(format!("/proc/{}/status", peer(&socket)?))?;
+    ensure!(
+        beside_us(&status),
+        "something else answers for the Steam core"
+    );
+    let socket = OwnedFd::from(socket);
     let mut given = [1, 2].into_iter().map(|number| {
         channel::send(&socket, number, &Message::Connect, None, 0)?;
         ensure!(readable(&socket, START), "the Steam core does not answer");
@@ -556,6 +577,7 @@ pub fn hold(args: &[OsString]) -> Result<i32> {
         dashes == "--" && Path::new(mygs_library::flatpak::INFO).is_file(),
         "not in a sandbox"
     );
+    apart().context("keep the core apart from the game")?;
     let socket = socket()?;
     channel::send(&socket, 0, &Message::Ready, None, 0)?;
     let next = || channel::receive(&socket)?.context("MyGS is gone");
@@ -607,7 +629,6 @@ pub fn hold(args: &[OsString]) -> Result<i32> {
         .envs(env)
         // Flatpak names one that is not in this sandbox.
         .env_remove("DBUS_SESSION_BUS_ADDRESS");
-    unsafe { std::os::unix::process::CommandExt::pre_exec(&mut command, apart) };
     let started = command.spawn();
     let mut core = match started {
         Ok(core) => core,
@@ -616,7 +637,8 @@ pub fn hold(args: &[OsString]) -> Result<i32> {
             return Ok(STEAM_VIEW_REFUSED);
         }
     };
-    answer(number, &Ok(()))?;
+    // If MyGS went meanwhile, the loop sees it and ends the core.
+    let _ = answer(number, &Ok(()));
     let status = loop {
         if let Some(status) = core.try_wait()? {
             break status;

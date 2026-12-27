@@ -163,6 +163,10 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
         alone || std::env::var_os(mygs_library::flatpak::STEAM_CORE).is_some(),
         "not in a sandbox"
     );
+    if std::env::var_os(mygs_library::flatpak::STEAM_CORE).is_some() {
+        // With the game in one domain: it opens its controllers through this process.
+        super::steam::apart().context("keep the game apart from the Steam core")?;
+    }
     let socket = unsafe { OwnedFd::from_raw_fd(socket) };
     devices::check(
         unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },
@@ -191,10 +195,6 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
     if Path::new(&cwd).is_dir() {
         command.current_dir(cwd);
     }
-    if std::env::var_os(mygs_library::flatpak::STEAM_CORE).is_some() {
-        use std::os::unix::process::CommandExt;
-        unsafe { command.pre_exec(super::steam::apart) };
-    }
     devices::prepare_signals();
     let child = match command.spawn() {
         Ok(child) => child,
@@ -209,7 +209,8 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
     };
     let pid = child.id() as i32;
     devices::forward_signals(pid);
-    channel::send(&socket, number, &Message::Done, None, 0)?;
+    // If MyGS went meanwhile, the loop below sees it and ends the program.
+    let _ = channel::send(&socket, number, &Message::Done, None, 0);
     let observer = (container && crate::mynav::wanted())
         .then(|| observe(child.id()))
         .flatten();

@@ -2,7 +2,7 @@
 
 MyGS as one package for any distribution with Flatpak, for 64-bit Linux and a processor with AVX2. The runtime and the graphics parts come from Flathub.
 
-**Not every Steam game starts in the Flatpak.** A Windows game starts when Steam Cloud keeps its saves and they are in its Proton prefix. A Linux game, a game that saves in its own folder, a game without Steam Cloud and play without a connection need another package. Signing in, the library and downloads work for all of them.
+**Steam games do not start in the Flatpak yet.** Signing in, the library and downloads are there. To play Steam games on this device, use another package.
 
 1. Download `MyGS-<version>-x86_64.flatpak` from the [releases](https://github.com/my-game-station/mygs/releases).
 2. Install it:

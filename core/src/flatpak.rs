@@ -14,6 +14,12 @@ pub fn session(user: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{user}/mygs"))
 }
 
+/// Beside `session`: the private bus of each game, and where a game's helper joins the Steam core. The
+/// core is given `session`, so what could start programs for it lies here.
+pub fn games(user: u32) -> PathBuf {
+    PathBuf::from(format!("/run/user/{user}/mygs-games"))
+}
+
 /// What the Steam core sees in the Flatpak, for `myguardian --steam-core FILE -- CORE ARGS`.
 /// Every path is absolute, and none of `writable` and `read_only` is inside another.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -41,6 +47,19 @@ pub const STEAM_VIEW_REFUSED: i32 = 125;
 /// Something was left in the sandbox's memory, so what the core reports as saved may be lost.
 pub const STEAM_VIEW_CHANGED: i32 = 124;
 
+/// Turns Steam game starts on in the Flatpak, where they are off until a real cloud save has been
+/// tried: `--env=MYGS_FLATPAK_STEAM_GAMES=1`, in the package or in an override of one user.
+const STEAM_GAMES: &str = "MYGS_FLATPAK_STEAM_GAMES";
+
+/// Whether this is a Flatpak that refuses to start Steam games.
+pub fn steam_games_off() -> bool {
+    refuses_steam(inside(), std::env::var(STEAM_GAMES).ok().as_deref())
+}
+
+fn refuses_steam(flatpak: bool, switch: Option<&str>) -> bool {
+    flatpak && switch != Some("1")
+}
+
 pub fn inside() -> bool {
     static INSIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *INSIDE.get_or_init(|| Path::new(INFO).is_file())
@@ -58,6 +77,15 @@ fn share_in(flatpak: bool, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steam_games_start_in_the_flatpak_only_when_turned_on() {
+        for off in [None, Some(""), Some("0"), Some("true")] {
+            assert!(refuses_steam(true, off), "{off:?}");
+        }
+        assert!(!refuses_steam(true, Some("1")));
+        assert!(!refuses_steam(false, None), "never in another package");
+    }
 
     #[test]
     fn the_flatpak_reads_its_own_copies() {

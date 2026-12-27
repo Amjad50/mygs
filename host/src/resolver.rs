@@ -1398,6 +1398,12 @@ pub async fn prepare_steam_launch_with_budget(
     context: Option<&launch_resolver::RuntimeContext>,
 ) -> Result<Option<mygs_store_steam::standalone::cloud::CloudSession>> {
     use crate::steam_cloud::Next;
+    // Before saves or the prefix are touched.
+    if mygs_library::flatpak::steam_games_off() {
+        return Err(launch_resolver::refusal(
+            mygs_store_contract::codes::PACKAGE_UNSUPPORTED,
+        ));
+    }
     let started = std::time::Instant::now();
     let legacy = matches!(budget, PreparationBudget::Legacy);
     let app = launch

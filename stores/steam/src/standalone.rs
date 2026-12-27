@@ -215,9 +215,9 @@ fn isolated_command(
     if !plan.is_isolated() {
         return Ok(None);
     }
-    let runtime = &mygs_library::home::get().runtime;
-    let runtime = runtime.as_ref().context("No runtime directory")?;
-    let socket = runtime.join("steam-core.sock");
+    // Where the core cannot reach it.
+    let games = mygs_library::flatpak::games(unsafe { libc::getuid() });
+    let socket = games.join("steam-core.sock");
     let view = plan.sandbox(&socket)?;
     let guardian = mygs_library::programs::beside_self(mygs_library::programs::GUARDIAN)?;
     let mut command = Command::new(guardian);
