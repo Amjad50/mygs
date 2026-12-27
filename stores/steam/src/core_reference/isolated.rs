@@ -186,7 +186,16 @@ impl ReferencePlan {
     }
     /// `retire_aliases` in the Flatpak: no link goes while a core may still use it.
     pub(super) fn retire_index(&self, retire: impl FnOnce() -> Result<()>) -> Result<()> {
-        let _alone = no_core_runs(self.runtime()?)?;
+        // A core that had to be ended holds its lock a moment longer.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let _alone = loop {
+            match no_core_runs(self.runtime()?) {
+                Err(_) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                alone => break alone?,
+            }
+        };
         retire()?;
         empty_index(&self.steam_root, &self.home)
     }
