@@ -112,14 +112,45 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 
 static STEP: Mutex<Value> = Mutex::new(Value::Null);
 
-/// `{step: "download", percent?}`, `{step: "install"}`, `{step: "restart"}` when a new version is
-/// in place and MyGS must restart to use it, or null.
+/// `{step: "download", percent?}`, `{step: "install"}`, `{step: "restart", version?}` when a new
+/// version is in place and MyGS must restart to use it, or null. `version`: the one that
+/// something else, such as the package manager, installed under the running app.
 pub fn status() -> Value {
     let step = lock(&STEP).clone();
-    if step.is_null() && (lock(&READY).is_some() || WAITS.load(Ordering::SeqCst)) {
+    if !step.is_null() {
+        return step;
+    }
+    if let Some(version) = replaced() {
+        return json!({"step": "restart", "version": version});
+    }
+    if lock(&READY).is_some() || WAITS.load(Ordering::SeqCst) {
         return json!({"step": "restart"});
     }
     step
+}
+
+/// The build that is installed where this app runs from: `<version>-<commit>`.
+fn build_on_disk(exe: &Path) -> Option<String> {
+    let build = std::fs::read_to_string(exe.parent()?.join("BUILD_ID")).ok()?;
+    let build = build.trim();
+    (build.len() <= 80 && build.contains('-') && plain(build, b"-.")).then(|| build.to_owned())
+}
+
+/// The version now installed in place of the one that runs. The build is first read when the app
+/// asks at its start; a developer's build has none.
+fn replaced() -> Option<String> {
+    static STARTED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let now = build_on_disk(&crate::app::own_exe().ok()?);
+    newer_build(
+        STARTED.get_or_init(|| now.clone()).as_deref(),
+        now.as_deref(),
+    )
+}
+
+/// While a package is being replaced its file can be missing for a moment: that says nothing.
+fn newer_build(started: Option<&str>, now: Option<&str>) -> Option<String> {
+    let (started, now) = started.zip(now)?;
+    (started != now).then(|| now.rsplit_once('-').map(|(version, _)| version.to_owned()))?
 }
 
 /// A package manager installed a version whose host could not take over yet.
@@ -328,7 +359,7 @@ async fn ask_for_components(list: Option<PathBuf>, limit: Duration) {
 /// Quits MyGS with its tray and host and starts the new version, from a process of its own.
 /// Refused with the reason while a game or a download runs.
 pub async fn restart() -> Result<Value> {
-    let waits = WAITS.load(Ordering::SeqCst).then_some(None);
+    let waits = (WAITS.load(Ordering::SeqCst) || replaced().is_some()).then_some(None);
     let ready = lock(&READY).clone().or(waits);
     let unpacked = ready.context("update-restart-failed")?;
     let blocked = crate::bridge::restart_blocked().await;
@@ -364,6 +395,35 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_build_installed_under_the_running_app_asks_for_the_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let exe = folder.path().join("mygs");
+        assert_eq!(build_on_disk(&exe), None, "a developer's build");
+        let write = |build: &str| std::fs::write(folder.path().join("BUILD_ID"), build).unwrap();
+        write("0.55.0-5c852f5f123b\n");
+        let started = build_on_disk(&exe);
+        assert_eq!(started.as_deref(), Some("0.55.0-5c852f5f123b"));
+        let newer = |now: Option<String>| newer_build(started.as_deref(), now.as_deref());
+        assert_eq!(newer(build_on_disk(&exe)), None);
+        write("0.56.0-testing.1-9a8b7c6d5e4f\n");
+        assert_eq!(
+            newer(build_on_disk(&exe)).as_deref(),
+            Some("0.56.0-testing.1")
+        );
+        write("0.55.0-000000000000\n");
+        assert_eq!(
+            newer(build_on_disk(&exe)).as_deref(),
+            Some("0.55.0"),
+            "another build of it"
+        );
+        // In the middle of an install, or not one of ours.
+        write("../../x-y");
+        assert_eq!(newer(build_on_disk(&exe)), None);
+        assert_eq!(newer(None), None);
+        assert_eq!(newer_build(None, Some("0.56.0-9a8b7c6d5e4f")), None);
     }
 
     #[test]
