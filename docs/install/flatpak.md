@@ -4,14 +4,14 @@ MyGS as one package for any distribution with Flatpak, for 64-bit Linux and a pr
 
 **Steam games do not start in the Flatpak yet.** Signing in, the library and downloads are there. To play Steam games on this device, use another package.
 
-1. Download `MyGS-<version>-x86_64.flatpak` from the [releases](https://github.com/my-game-station/mygs/releases).
-2. Install it:
+```sh
+flatpak install --user https://repo.mygamestation.app/flatpak/MyGS.flatpakref
+```
 
-   ```sh
-   flatpak install --user ./MyGS-*-x86_64.flatpak
-   ```
+Then open MyGS from the menu. If it is not there yet, sign out and in once.
 
-3. Open MyGS from the menu.
+Without the repository, download `MyGS-<version>-x86_64.flatpak` from the [releases](https://github.com/my-game-station/mygs/releases)
+and install that file: `flatpak install --user ./MyGS-*-x86_64.flatpak`. It does not get new versions by itself.
 
 A game runs in a sandbox of its own inside the Flatpak. When it is streamed, it sees only the controllers of the players.
 
@@ -59,7 +59,13 @@ sudo ufw allow 48189:48190/udp
 
 ## Update
 
-Install the newer file the same way. MyGS itself does not look for updates in the Flatpak.
+Your software center updates MyGS with your other Flatpaks, or:
+
+```sh
+flatpak update app.mygamestation.MyGS
+```
+
+MyGS itself does not look for updates in the Flatpak.
 
 ## Remove
 
