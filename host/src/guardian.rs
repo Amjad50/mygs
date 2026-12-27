@@ -88,7 +88,7 @@ pub async fn supervise(program: &Path, args: &[OsString]) -> Result<i32> {
     let (read, write) = pipe()?;
     let monitor = read.as_raw_fd();
     let resource =
-        std::env::temp_dir().join(format!("mygs-guard-{}", &crate::random_token()?[..32]));
+        std::env::temp_dir().join(format!("mygs-guard-{}", &crate::random_token()?[..12]));
     let mut command = tokio::process::Command::new(guardian);
     command
         .arg("--monitor-fd")

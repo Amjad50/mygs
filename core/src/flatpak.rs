@@ -8,6 +8,12 @@ pub const TRAY_ID: &str = "app.mygamestation.MyGS.tray";
 /// Flatpak puts this file at the root of every sandbox.
 pub const INFO: &str = "/.flatpak-info";
 
+/// MyGS's sockets and temporary files there (packaging/flatpak/mygs). The package asks for this
+/// folder, so it has the same path outside, and a game's stricter sandbox can be given it.
+pub fn session(user: u32) -> PathBuf {
+    PathBuf::from(format!("/run/user/{user}/mygs"))
+}
+
 pub fn inside() -> bool {
     static INSIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *INSIDE.get_or_init(|| Path::new(INFO).is_file())

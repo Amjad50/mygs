@@ -613,9 +613,11 @@ fn stream_game_argv(
         if mynav.is_some() {
             crate::launch_resolver::validate_executable(game).context("launch owned game child")?;
         }
-        std::iter::once(guest.executable.to_string_lossy().into_owned())
-            .chain(guest.args.iter().cloned())
-            .collect()
+        let (program, args) = crate::game_sandbox::command(
+            guest.executable.to_string_lossy().into_owned(),
+            guest.args.clone(),
+        )?;
+        std::iter::once(program).chain(args).collect()
     };
     // Streamscope consumes its copy. Only the guardian or the launch guard
     // deciding whether to start it needs the address in the controller view.

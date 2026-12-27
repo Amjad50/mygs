@@ -377,6 +377,14 @@ pub fn isolate_audio_command_with_host_pid_visibility(
     if program.is_empty() {
         bail!("game executable required");
     }
+    if mygs_library::flatpak::inside() {
+        // The game's own sandbox there has no sound devices at all.
+        return Ok(CommandPlan {
+            pipewire: None,
+            program: program.into(),
+            args: args.to_vec(),
+        });
+    }
     let mut flags = [
         "--die-with-parent",
         "--bind",
@@ -406,6 +414,9 @@ pub fn isolate_audio_command_with_host_pid_visibility(
 }
 /// Verify namespace permission before reporting a private game as launched.
 pub fn verify_audio_isolation() -> Result<()> {
+    if mygs_library::flatpak::inside() {
+        return Ok(());
+    }
     let plan = isolate_audio_command("/usr/bin/test", &["-d".into(), "/dev/snd".into()])?;
     let mut c = plan.command()?;
     c.stdin(Stdio::null())

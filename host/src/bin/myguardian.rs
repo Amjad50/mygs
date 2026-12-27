@@ -24,6 +24,20 @@ fn main() -> Result<()> {
         )?;
         std::process::exit(code);
     }
+    // A game in the Flatpak's stricter sandbox (`mygs_host::game_sandbox`).
+    use mygs_host::game_sandbox::{CLIENT_FLAG, HOLDER_FLAG, client, holder};
+    if args.first().is_some_and(|a| a == CLIENT_FLAG) {
+        if args.len() < 3 || args[1] != "--" {
+            bail!("usage: myguardian --sandbox-game -- PROGRAM [ARGS]")
+        }
+        std::process::exit(client::run(&args[2], &args[3..])?);
+    }
+    if args.first().is_some_and(|a| a == HOLDER_FLAG) {
+        if args.len() < 4 || args[2] != "--" {
+            bail!("usage: myguardian --sandbox-holder FD -- PROGRAM [ARGS]")
+        }
+        std::process::exit(holder::run(descriptor(&args[1])?, &args[3], &args[4..])?);
+    }
     if args.first().is_some_and(|a| {
         a == "--job" || a == "--job-cleanup" || a == "--job-lines" || a == "--job-cleanup-lines"
     }) {

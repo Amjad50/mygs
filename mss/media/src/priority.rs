@@ -73,17 +73,34 @@ fn ladder(
 }
 
 fn rtkit(pid: u32) -> Result<(), String> {
-    let mut command = std::process::Command::new("busctl");
-    // `--` keeps the negative nice level from being read as an option.
+    let mut command = if mygs_library::flatpak::inside() {
+        // The desktop asks RTKit there, which would not know this sandbox's process ids.
+        let mut command = std::process::Command::new("gdbus");
+        command
+            .args(["call", "--session", "--timeout=1"])
+            .args(["--dest", "org.freedesktop.portal.Desktop"])
+            .args(["--object-path", "/org/freedesktop/portal/desktop"])
+            .args([
+                "--method",
+                "org.freedesktop.portal.Realtime.MakeThreadHighPriorityWithPID",
+                "--",
+            ]);
+        command
+    } else {
+        let mut command = std::process::Command::new("busctl");
+        // `--` keeps the negative nice level from being read as an option.
+        command
+            .args(["--system", "--timeout=1", "--", "call"])
+            .args([
+                "org.freedesktop.RealtimeKit1",
+                "/org/freedesktop/RealtimeKit1",
+                "org.freedesktop.RealtimeKit1",
+                "MakeThreadHighPriorityWithPID",
+                "tti",
+            ]);
+        command
+    };
     command
-        .args(["--system", "--timeout=1", "--", "call"])
-        .args([
-            "org.freedesktop.RealtimeKit1",
-            "/org/freedesktop/RealtimeKit1",
-            "org.freedesktop.RealtimeKit1",
-            "MakeThreadHighPriorityWithPID",
-            "tti",
-        ])
         .args([pid.to_string(), pid.to_string(), NICE.to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
