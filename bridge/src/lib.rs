@@ -72,7 +72,17 @@ pub fn instance_for(value: Option<&std::ffi::OsStr>) -> anyhow::Result<Instance>
 }
 
 pub fn instance() -> anyhow::Result<Instance> {
-    instance_for(std::env::var_os("MYGS_INSTANCE").as_deref())
+    let instance = instance_for(std::env::var_os("MYGS_INSTANCE").as_deref())?;
+    Ok(named(instance, mygs_library::flatpak::inside()))
+}
+
+/// The Flatpak has its own application ID, which its window, tray, icon and bus names carry.
+fn named(mut instance: Instance, flatpak: bool) -> Instance {
+    if flatpak {
+        instance.app_id = mygs_library::flatpak::APP_ID;
+        instance.tray_id = mygs_library::flatpak::TRAY_ID;
+    }
+    instance
 }
 
 /// The one list of action names. The desktop app refuses any operation not listed here.

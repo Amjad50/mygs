@@ -188,6 +188,10 @@ pub fn notification_icon() -> String {
     let Ok(instance) = crate::instance() else {
         return String::new();
     };
+    if mygs_library::flatpak::inside() {
+        // The desktop finds the Flatpak's icon by its name, and no file inside the sandbox.
+        return instance.app_id.into();
+    }
     let path = crate::bridge::home()
         .join(".local/share/icons/hicolor/256x256/apps")
         .join(format!("{}.png", instance.app_id));

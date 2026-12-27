@@ -837,6 +837,46 @@ class AppRun(unittest.TestCase):
                 (self.bin / command).unlink()
 
 
+class Flatpak(unittest.TestCase):
+    manifest = (release.PACKAGING / 'flatpak' / f'{release.FLATPAK_ID}.yml').read_text()
+
+    def test_its_folder_holds_every_file_the_manifest_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tree, work = Path(folder) / 'tree', Path(folder) / 'work'
+            tree.mkdir()
+            work.mkdir()
+            (tree / 'mygs').write_text('app')
+            release.flatpak_sources(tree, '0.60.0-testing.1', work, '2026-01-02')
+            for name in re.findall(r'type: (?:file|dir), path: ([^,}]+)', self.manifest):
+                self.assertTrue((work / name).exists(), name)
+            self.assertTrue(os.access(work / 'mygs', os.X_OK))
+            info = ElementTree.parse(work / f'{release.FLATPAK_ID}.metainfo.xml').getroot()
+            self.assertEqual(info.findtext('id'), release.FLATPAK_ID)
+            self.assertEqual(info.find('releases/release').attrib, {'version': '0.60.0~testing.1', 'date': '2026-01-02'})
+            entry = (work / f'{release.FLATPAK_ID}.desktop').read_text()
+            self.assertIn(f'Icon={release.FLATPAK_ID}\n', entry)
+            self.assertIn(f'StartupWMClass={release.FLATPAK_ID}\n', entry)
+            self.assertNotIn('app.mygs.desktop', entry)
+
+    def test_the_app_and_the_package_agree_on_the_id(self):
+        self.assertIn(f'APP_ID: &str = "{release.FLATPAK_ID}"', (release.ROOT / 'core/src/flatpak.rs').read_text())
+        self.assertIn(f'id: {release.FLATPAK_ID}\n', self.manifest)
+
+    def test_every_download_is_pinned_and_no_module_builds_with_network(self):
+        for source in re.split(r'\n      - ', self.manifest)[1:]:
+            if 'url:' in source:
+                self.assertRegex(source, r'(sha256: [0-9a-f]{64}|commit: [0-9a-f]{40})')
+        self.assertNotIn('build-args', self.manifest)
+
+    def test_the_launcher_and_the_host_use_the_folder_the_package_asks_for(self):
+        self.assertIn('--filesystem=xdg-run/mygs:create', self.manifest)
+        self.assertIn('run=$session/mygs\n', (release.PACKAGING / 'flatpak/mygs').read_text())
+        self.assertIn('/run/user/{user}/mygs', (release.ROOT / 'core/src/flatpak.rs').read_text())
+
+    def test_it_never_asks_to_run_commands_outside(self):
+        self.assertNotIn('org.freedesktop.Flatpak', self.manifest)
+
+
 class UpdateList(unittest.TestCase):
     def test_the_update_list_keeps_only_what_the_app_reads(self):
         asset = {'name': 'MyGS-0.60.0-x86_64.AppImage', 'browser_download_url': 'https://github.com/x', 'digest': 'sha256:ab'}

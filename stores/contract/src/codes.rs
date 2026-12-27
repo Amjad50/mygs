@@ -123,6 +123,7 @@
 //! | `choice-not-offered` | internal | The answer is not a choice this device was offered. |
 //! | `game-running` | conflict | The game is running; settings change after it closes. |
 //! | `layout-limit` | conflict | The game has as many controller layouts as the host keeps; delete one first. |
+//! | `package-unsupported` | unsupported | The package MyGS was installed from cannot do this. |
 //! | `owner-only` | unsupported | Only the host's owner can change this. |
 //! | `device-not-allowed` | unsupported | The owner does not allow this device to do that here. |
 //! | `removed` | unsupported | This device was removed from the group; it is alone again. |
@@ -286,6 +287,7 @@ codes! {
     CHOICE_NOT_OFFERED = "choice-not-offered", Internal;
     GAME_RUNNING = "game-running", Conflict;
     LAYOUT_LIMIT = "layout-limit", Conflict;
+    PACKAGE_UNSUPPORTED = "package-unsupported", Unsupported;
     OWNER_ONLY = "owner-only", Unsupported;
     DEVICE_NOT_ALLOWED = "device-not-allowed", Unsupported;
     REMOVED = "removed", Unsupported;

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build the MyGS release files for the version in this tree: an RPM, a deb, an Arch package,
-an AppImage, a tar and the phone and TV APKs, with SHA256SUMS, in local/dist/release-<version>/, and the AUR package
+an AppImage, a Flatpak, a tar and the phone and TV APKs, with SHA256SUMS, in local/dist/release-<version>/, and the AUR package
 that downloads the Arch package in its aur/ folder. --publish attaches the files to a
 new draft GitHub release (no tag is made until the draft is published)."""
 import argparse
 import base64
+import datetime
 import hashlib
 import io
 import json
@@ -502,6 +503,50 @@ def build_appimage(tree, version, dist):
     return target
 
 
+FLATPAK_ID = 'app.mygamestation.MyGS'
+FLATHUB = 'https://dl.flathub.org/repo/flathub.flatpakrepo'
+
+
+def flatpak_sources(tree, version, work, date):
+    """The folder the Flatpak is built in: its manifest and the files that manifest names."""
+    shutil.copytree(tree, work / 'payload', symlinks=True)
+    for name in (f'{FLATPAK_ID}.yml', 'mygs', 'Xwayland'):
+        shutil.copy2(PACKAGING / 'flatpak' / name, work / name)
+    shutil.copy2(ROOT / 'assets/brand/svg/app-icon-color.svg', work / 'icon.svg')
+    entry = (PACKAGING / 'app.mygs.desktop.desktop').read_text().replace('app.mygs.desktop', FLATPAK_ID)
+    (work / f'{FLATPAK_ID}.desktop').write_text(entry)
+    info = (PACKAGING / 'flatpak' / f'{FLATPAK_ID}.metainfo.xml').read_text()
+    (work / f'{FLATPAK_ID}.metainfo.xml').write_text(info.replace('@VERSION@', rpm_version(version)).replace('@DATE@', date))
+
+
+def build_flatpak(tree, version, dist):
+    """The Flatpak as one file. The runtime, the SDK and Flatpak's builder live in an installation of
+    their own in the release cache: the first build downloads several gigabytes, and the user's own
+    Flatpaks stay untouched."""
+    home = release_cache() / 'flatpak'
+    installation = home / '.local/share/flatpak'  # Where the builder looks for it.
+    installation.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, HOME=str(home), FLATPAK_USER_DIR=str(installation))
+    for name in ('XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME'):
+        env.pop(name, None)
+    # A session bus of its own: over the user's, the builder would start commands in their session.
+    flatpak = ['dbus-run-session', '--', 'flatpak', '--user']
+    run([*flatpak, 'remote-add', '--if-not-exists', 'flathub', FLATHUB], dist, env)
+    manifest = (PACKAGING / 'flatpak' / f'{FLATPAK_ID}.yml').read_text()
+    branch = re.search(r"^runtime-version: '(.+)'$", manifest, re.M).group(1)
+    run([*flatpak, 'install', '-y', '--noninteractive', '--or-update', 'flathub', f'org.gnome.Platform//{branch}',
+         f'org.gnome.Sdk//{branch}', 'org.flatpak.Builder//stable'], dist, env)
+    with tempfile.TemporaryDirectory(prefix='.flatpak-', dir=dist) as work:
+        work = Path(work)
+        flatpak_sources(tree, version, work, datetime.date.today().isoformat())
+        run([*flatpak, 'run', f'--filesystem={work}', f'--filesystem={home}', 'org.flatpak.Builder', '--user', '--disable-rofiles-fuse',
+             f'--state-dir={home / "builder"}', '--default-branch=stable', f'--repo={work / "repo"}', work / 'app',
+             f'{FLATPAK_ID}.yml'], work, env)
+        target = dist / f'MyGS-{version}-x86_64.flatpak'
+        run(['flatpak', 'build-bundle', f'--runtime-repo={FLATHUB}', work / 'repo', target, FLATPAK_ID, 'stable'], work, env)
+    return target
+
+
 def launcher_apk(root):
     return root / 'apps/android/tv/build/outputs/apk/launcher/release/tv-launcher-release.apk'
 
@@ -548,6 +593,8 @@ Install one file:
   then `sudo apt install ./{deb}`.
 - Any other Linux: `chmod +x MyGS-{version}-x86_64.AppImage` and run it. It has the parts for Steam, Epic, GOG and
   Amazon in it; the other downloads fetch them when you sign in. The first run copies MyGS to `~/.local/opt/mygs-appimage/`, because the host keeps running after the window closes.
+- As a Flatpak: `flatpak install --user ./MyGS-{version}-x86_64.flatpak`. Flatpak fetches the runtime from Flathub. Hosting players on
+  other devices needs the rule `packaging/udev/70-mygs-controllers.rules` in `/etc/udev/rules.d/`.
 - Without a package or an AppImage: `tar xf mygs-{version}-linux-x86_64.tar.zst`, then
   `./mygs-{version}/install.sh`. It installs for your user only, into `~/.local/opt/mygs-desktop/`.
   Do the same with a newer download to update, or press Update in MyGS. `install.sh --uninstall` removes it.
@@ -621,7 +668,7 @@ def main():
             parser.error(f'{runtime}: {error}. Pass --gamescope-runtime with the pinned Streamscope build')
     if args.build:
         build(ROOT, args.android_rustup)
-    for tool in ('docker', 'git'):
+    for tool in ('docker', 'git', 'flatpak', 'dbus-run-session'):
         if not shutil.which(tool):
             parser.error(f'{tool} is required')
     try:
@@ -643,6 +690,7 @@ def main():
             build_deb(tree, version, dist)
             build_arch(tree, version, dist)
             build_appimage(tree, version, dist)
+            build_flatpak(tree, version, dist)
             build_tar(tree, version, dist)
         build_aur(version, dist)
         copy_apks(ROOT, version, dist)

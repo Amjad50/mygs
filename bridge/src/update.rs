@@ -165,12 +165,16 @@ fn releases() -> Result<Value> {
     serde_json::from_slice(&fetch(RELEASES, MAX_LIST)?).context("Could not check for updates.")
 }
 
-/// `{version, page, inPlace}` when a newer release exists, else `{}`.
+/// `{version, page, inPlace}` when a newer release exists that MyGS can point to, else `{}`.
 pub fn check(channel: &str) -> Result<Value> {
     let Some(current) = crate::app_version() else {
         mygs_library::log::line("update", "update check: app version not set");
         bail!("Could not check for updates.");
     };
+    if mygs_library::flatpak::inside() {
+        // The software center updates a Flatpak, and no file of a release fits one.
+        return Ok(json!({}));
+    }
     let list = releases()?;
     offer(&list, current, channel == "testing", &current_kind())
 }

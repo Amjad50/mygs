@@ -38,6 +38,7 @@ uuid = { version = "=1.29.0", features = ["v4"] }
 
 libc = "0.2"
 libloading = "0.8.9"
+zbus = "5.19"
 sdl3 = { version = "0.20", default-features = false, features = ["use-pkg-config", "hidapi"] }
 
 [dev-dependencies]

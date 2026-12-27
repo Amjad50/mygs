@@ -88,7 +88,7 @@ pub async fn supervise(program: &Path, args: &[OsString]) -> Result<i32> {
     let (read, write) = pipe()?;
     let monitor = read.as_raw_fd();
     let resource =
-        std::env::temp_dir().join(format!("mygs-guard-{}", &crate::random_token()?[..32]));
+        std::env::temp_dir().join(format!("mygs-guard-{}", &crate::random_token()?[..12]));
     let mut command = tokio::process::Command::new(guardian);
     command
         .arg("--monitor-fd")
@@ -132,9 +132,14 @@ fn process(pid: i32) -> Option<Process> {
         .1
         .split_whitespace()
         .collect::<Vec<_>>();
+    let parent = match rest.get(1)?.parse().ok()? {
+        // A Flatpak's sandbox has no parent here, but an owner.
+        0 => crate::game_sandbox::owner(Path::new("/proc"), pid as u32).map_or(0, |pid| pid as i32),
+        parent => parent,
+    };
     Some(Process {
         pid,
-        parent: rest.get(1)?.parse().ok()?,
+        parent,
         start: rest.get(19)?.parse().ok()?,
     })
 }

@@ -197,7 +197,7 @@ pub(super) fn local_command(
         .to_str()
         .context("invalid game executable encoding")?;
     let (program, args) = match view {
-        None => (program.to_owned(), game.args.clone()),
+        None => crate::game_sandbox::local_command(program.to_owned(), game.args.clone())?,
         Some((helper, socket, ViewAt::Game)) => wrap(program, game.args.clone(), helper, socket),
         Some((helper, socket, ViewAt::AfterCompositor)) => {
             let at = game
@@ -1061,12 +1061,17 @@ fn game_command(
         // A local takeover's device view wraps the MyNav-prepared game.
         Presentation::Local => local_command(&guest, view)?,
         Presentation::Streaming => {
-            let isolated = mss_media::isolate_audio_command_with_host_pid_visibility(
+            let (program, args) = crate::game_sandbox::command(
                 guest
                     .executable
                     .to_str()
-                    .context("invalid game executable encoding")?,
-                &guest.args,
+                    .context("invalid game executable encoding")?
+                    .to_owned(),
+                guest.args.clone(),
+            )?;
+            let isolated = mss_media::isolate_audio_command_with_host_pid_visibility(
+                &program,
+                &args,
                 guest.process_visibility == mss_session::ProcessVisibility::HostSteam,
             )?;
             tokio::process::Command::from(isolated.command()?)

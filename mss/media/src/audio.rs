@@ -177,7 +177,7 @@ impl PrivateGraphOwner {
         write_private_runtime(
             &runtime,
             &socket,
-            std::path::Path::new("/usr/share/wireplumber/wireplumber.conf"),
+            &mygs_library::flatpak::share("wireplumber/wireplumber.conf"),
         )?;
         let mut daemon_command = Command::new("pipewire");
         super::owned_target::sanitize(&mut daemon_command);
@@ -256,7 +256,10 @@ impl PrivateGraphOwner {
             policy_command
                 .args(["--profile", "policy"])
                 .env("WIREPLUMBER_CONFIG_DIR", &owned.runtime)
-                .env("WIREPLUMBER_DATA_DIR", "/usr/share/wireplumber")
+                .env(
+                    "WIREPLUMBER_DATA_DIR",
+                    mygs_library::flatpak::share("wireplumber"),
+                )
                 // sanitize removed user module overrides. Use the distribution’s compiled module directory.
                 .env("XDG_STATE_HOME", &owned.runtime)
                 .env("XDG_CONFIG_HOME", &owned.runtime)
@@ -374,6 +377,14 @@ pub fn isolate_audio_command_with_host_pid_visibility(
     if program.is_empty() {
         bail!("game executable required");
     }
+    if mygs_library::flatpak::inside() {
+        // The game's own sandbox there has no sound devices at all.
+        return Ok(CommandPlan {
+            pipewire: None,
+            program: program.into(),
+            args: args.to_vec(),
+        });
+    }
     let mut flags = [
         "--die-with-parent",
         "--bind",
@@ -403,6 +414,9 @@ pub fn isolate_audio_command_with_host_pid_visibility(
 }
 /// Verify namespace permission before reporting a private game as launched.
 pub fn verify_audio_isolation() -> Result<()> {
+    if mygs_library::flatpak::inside() {
+        return Ok(());
+    }
     let plan = isolate_audio_command("/usr/bin/test", &["-d".into(), "/dev/snd".into()])?;
     let mut c = plan.command()?;
     c.stdin(Stdio::null())

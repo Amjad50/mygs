@@ -86,6 +86,7 @@ pub mod settings_control;
 mod settings_pages;
 mod setup_control;
 mod setup_copies;
+mod setup_needs;
 mod steam_app_restore;
 mod steam_control;
 mod steam_core_update;

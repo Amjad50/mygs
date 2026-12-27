@@ -665,6 +665,12 @@ mod tests {
             bus_name(&hybrid(), Role::Tray),
             "app.mygs.desktop.tray.Instance"
         );
+        // A sandbox may own its application's ID and names below it only.
+        let flatpak = crate::named(hybrid(), true);
+        for role in [Role::App, Role::Tray] {
+            let name = bus_name(&flatpak, role);
+            assert!(name.starts_with("app.mygamestation.MyGS."), "{name}");
+        }
         let names = [
             bus_name(&hybrid(), Role::App),
             bus_name(&hybrid(), Role::Tray),
