@@ -1,0 +1,10 @@
+#!/bin/sh
+# Starts MyGS in its Flatpak. A game runs there in a stricter sandbox of its own, which sees two
+# of our folders, at the paths they have outside: the application's data, and `run` for sockets
+# and temporary files (`mygs_library::flatpak::session`). So HOME, XDG_RUNTIME_DIR and TMPDIR
+# lead there. Socket paths are limited in length, so `run` is a short one.
+session=$XDG_RUNTIME_DIR
+run=$session/mygs
+case ${WAYLAND_DISPLAY:-/} in /*) ;; *) export WAYLAND_DISPLAY="$session/$WAYLAND_DISPLAY" ;; esac
+export HOME="$HOME/.var/app/$FLATPAK_ID" PIPEWIRE_RUNTIME_DIR="$session" XDG_RUNTIME_DIR="$run" TMPDIR="$run"
+exec /app/lib/mygs/mygs "$@"

@@ -1,0 +1,169 @@
+# The Flatpak of MyGS. tools/release.py puts the staged release (payload/), the icon and these
+# files into one folder and builds there. Everything else comes from the pinned sources below.
+id: app.mygamestation.MyGS
+runtime: org.gnome.Platform   # WebKitGTK for the sign-in window
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: mygs
+finish-args:
+  - --share=network                   # other devices, stores, downloads
+  - --share=ipc
+  - --socket=wayland
+  - --socket=x11
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/mygs:create  # MyGS's own sockets, which each game's sandbox gets too
+  - --filesystem=xdg-run/pipewire-0   # the picture of the private compositor
+  - --device=all                      # the GPU, controllers, and /dev/uinput and /dev/uhid for joined players
+  - --filesystem=/run/udev:ro         # which input device is a controller
+  - --allow=devel                     # Wine
+  - --allow=multiarch                 # 32-bit games
+  - --allow=per-app-dev-shm           # Proton's container
+  - --filesystem=/mnt                 # games on other drives
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=~/.local/share/Steam # games that Steam installed
+  - --filesystem=~/.steam
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --env=WLR_XWAYLAND=/app/bin/Xwayland   # Streamscope looks in /usr only
+add-extensions:
+  org.freedesktop.Platform.Compat.i386:
+    directory: lib/i386-linux-gnu
+    version: '26.08'
+  org.freedesktop.Platform.GL32:
+    directory: lib/i386-linux-gnu/GL
+    versions: 26.08;26.08-extra;1.4
+    version: '1.4'
+    subdirectories: true
+    no-autodownload: true
+    autodelete: false
+    add-ld-path: lib
+    merge-dirs: vulkan/icd.d;glvnd/egl_vendor.d;OpenCL/vendors;lib/dri;lib/d3d;lib/gbm;vulkan/explicit_layer.d;vulkan/implicit_layer.d
+    download-if: active-gl-driver
+    enable-if: active-gl-driver
+build-options:
+  no-debuginfo: true
+cleanup: [/include, /lib/pkgconfig, /share/man, /share/aclocal, '*.la', '*.a']
+modules:
+  # A private PipeWire and WirePlumber carry each game's sound; the runtime has the client only.
+  # flatpak=disabled: the private graph would hold its own clients for sandboxed strangers.
+  - name: pipewire
+    buildsystem: meson
+    config-opts: [-Dsession-managers=, -Dflatpak=disabled, -Dexamples=disabled, -Dtests=disabled, -Dman=disabled, -Ddocs=disabled,
+      -Dlibsystemd=disabled, -Dlogind=disabled, -Dsystemd-user-service=disabled, -Dudev=disabled, -Dalsa=disabled, -Dbluez5=disabled,
+      -Dv4l2=disabled, -Dlibcamera=disabled, -Djack=disabled, -Dgstreamer=disabled, -Dvulkan=disabled, -Dffmpeg=disabled,
+      -Droc=disabled, -Dlv2=disabled, -Dx11=disabled, -Davahi=disabled, -Decho-cancel-webrtc=disabled]
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/pipewire/pipewire.git
+        tag: 1.6.11
+        commit: 4287f31510771fc999f8a58a024c81ca10b8d55f
+  - name: wireplumber
+    buildsystem: meson
+    config-opts: [-Dsystem-lua=false, -Dsystemd=disabled, -Delogind=disabled, -Dtests=false, -Ddoc=disabled, -Dintrospection=disabled,
+      --wrap-mode=default]
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/pipewire/wireplumber.git
+        tag: 0.5.21
+        commit: e1517228aba0b604bfdc410e4ae58a5faee1deba
+      # What its lua.wrap would download, so the build needs no network.
+      - type: file
+        url: https://www.lua.org/ftp/lua-5.5.0.tar.gz
+        sha256: 57ccc32bbbd005cab75bcc52444052535af691789dba2b9016d5c50640d68b3d
+        dest: subprojects/packagecache
+      - type: file
+        url: https://github.com/mesonbuild/wrapdb/releases/download/lua_5.5.0-1/lua_5.5.0-1_patch.zip
+        sha256: 69ec4a2dd99ecf8e84830093d418f3a5be1202f16ba8d636b3008b67506e5cca
+        dest: subprojects/packagecache
+  # Xwayland for Streamscope, and the X libraries that the runtime lacks.
+  - name: font-util
+    buildsystem: autotools
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/releases/individual/font/font-util-1.4.2.tar.xz
+        sha256: 02e4f8afdcf03cc8372ca9c37aa104b1e36b47722dbc79531be08f0a4c622999
+  - name: libXres
+    buildsystem: autotools
+    config-opts: [--disable-static]
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/releases/individual/lib/libXres-1.2.3.tar.gz
+        sha256: e1ee4845aa6a59e6ba7145422279ffc7da521b4d3dd302c0b1febdf45d06d093
+  - name: libXmu
+    buildsystem: autotools
+    config-opts: [--disable-static]
+    sources:
+      - type: archive
+        url: https://www.x.org/archive/individual/lib/libXmu-1.3.1.tar.xz
+        sha256: 81a99e94c4501e81c427cbaa4a11748b584933e94b7a156830c3621256857bc4
+  - name: libxcvt
+    buildsystem: meson
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/releases/individual/lib/libxcvt-0.1.3.tar.xz
+        sha256: a929998a8767de7dfa36d6da4751cdbeef34ed630714f2f4a767b351f2442e01
+  - name: libfontenc
+    buildsystem: autotools
+    config-opts: [--disable-static]
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/releases/individual/lib/libfontenc-1.1.10.tar.xz
+        sha256: daa186a49e3cc2b6fc585ca09971351e6f010f618abc6a164eda82e42e4aa4d6
+  - name: libXfont2
+    buildsystem: autotools
+    config-opts: [--disable-static]
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/releases/individual/lib/libXfont2-2.0.10.tar.xz
+        sha256: cef1f4ad9cd69f439bb1ac484bdc8f9d7f8e70215b92d8ca86b96e31513e5f9c
+  - name: xwayland
+    buildsystem: meson
+    config-opts: [-Dsecure-rpc=false]
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/archive/individual/xserver/xwayland-24.1.15.tar.xz
+        sha256: 7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e
+  # NVIDIA's run-time compiler, unchanged and under NVIDIA's own terms, which are installed beside
+  # the other licences. GStreamer needs it to keep frames on an NVIDIA GPU and opens it by the
+  # plain name.
+  - name: nvrtc
+    buildsystem: simple
+    build-options:
+      strip: false
+    build-commands:
+      - install -Dm755 -t /app/lib lib/libnvrtc.so.13.5.79 lib/libnvrtc-builtins.so.13.5.79
+      - ln -s libnvrtc.so.13.5.79 /app/lib/libnvrtc.so
+      - ln -s libnvrtc.so.13.5.79 /app/lib/libnvrtc.so.13
+      - ln -s libnvrtc-builtins.so.13.5.79 /app/lib/libnvrtc-builtins.so.13.5
+      - install -Dm644 LICENSE* -t /app/share/licenses/app.mygamestation.MyGS/nvrtc
+    sources:
+      - type: archive
+        url: https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/cuda_nvrtc-linux-x86_64-13.5.79-archive.tar.xz
+        sha256: cbca98465aca0b57ff78c9c0020143dea77aa49d948f889a7bc5917470e65613
+  - name: mygs
+    buildsystem: simple
+    build-options:
+      strip: false
+    build-commands:
+      - install -d /app/lib/mygs /app/lib/i386-linux-gnu/GL
+      - cp -a payload/. /app/lib/mygs/
+      # Those install and update the other packages.
+      - rm -r /app/lib/mygs/bin /app/lib/mygs/share/packages
+      - install -Dm755 mygs /app/bin/mygs
+      - install -Dm644 ld.so.conf /app/etc/ld.so.conf
+      - install -Dm644 app.mygamestation.MyGS.desktop -t /app/share/applications
+      - install -Dm644 app.mygamestation.MyGS.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/app.mygamestation.MyGS.svg
+    sources:
+      - {type: dir, path: payload, dest: payload}
+      - {type: file, path: mygs}
+      - {type: file, path: icon.svg}
+      - {type: file, path: app.mygamestation.MyGS.desktop}
+      - {type: file, path: app.mygamestation.MyGS.metainfo.xml}
+      - type: inline
+        dest-filename: ld.so.conf
+        contents: |
+          /app/lib/i386-linux-gnu
+          /app/lib/i386-linux-gnu/GL/lib
