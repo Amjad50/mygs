@@ -269,6 +269,7 @@ pub async fn handle(shared: &Arc<Shared>, request: Value) -> Value {
         kind if kind.starts_with("store.") => {
             super::store_ops::handle(shared, kind, &request).await
         }
+        "setup.needs" => super::setup_needs::handle(shared, &request).await,
         "setup.step" => super::setup_control::handle(shared, &request).await,
         "stores.available" | "stores.update-components" => {
             super::store_content::handle(shared, &kind, &request).await

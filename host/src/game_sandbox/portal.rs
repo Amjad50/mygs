@@ -162,10 +162,12 @@ impl Nodes for SandboxNodes {
         let node = node.to_owned();
         let mut shown = self.shown();
         if let Err(error) = shown.tell(&Message::Show { node: node.clone() }, Some(&fd)) {
-            // In order after the first, also where that is still waiting.
-            for holder in &mut shown.holders {
-                let _ = holder.ask(&Message::Hide { node: node.clone() }, None);
-            }
+            // In order after the first, also where that is still waiting. A holder that cannot even
+            // be told is let go, which ends its sandbox: it might keep the device.
+            let hide = Message::Hide { node };
+            shown
+                .holders
+                .retain_mut(|holder| holder.ask(&hide, None).is_ok());
             return Err(error);
         }
         shown.nodes.insert(node, fd);

@@ -362,6 +362,9 @@ pub(crate) fn launch_refusal(code: &str) -> Option<mygs_store_contract::StoreErr
         codes::HOST_RESTART_REQUIRED => {
             "Restart the host to finish its system update, then play again."
         }
+        codes::PACKAGE_UNSUPPORTED => {
+            "Steam games cannot start in the Flatpak of MyGS yet. Use another MyGS package on the host."
+        }
         // Also what a receiver that does not know the code shows.
         codes::UPDATE_STILL_RUNNING => "Still updating. Play again when it finishes.",
         _ => return None,
