@@ -61,6 +61,7 @@ Or take the file yourself:
 
 | For | Newest version | Instructions |
 | --- | --- | --- |
+| Flatpak, any Linux; no Steam games yet | [Add](https://repo.mygamestation.app/flatpak/MyGS.flatpakref) | [How to install](docs/install/flatpak.md) |
 | AppImage, any Linux | [Download](https://get.mygamestation.app/appimage) | [How to install](docs/install/appimage.md) |
 | Fedora | [Download](https://get.mygamestation.app/fedora) | [How to install](docs/install/fedora.md) |
 | Arch, CachyOS | [Download](https://get.mygamestation.app/arch) | [How to install](docs/install/arch.md) |

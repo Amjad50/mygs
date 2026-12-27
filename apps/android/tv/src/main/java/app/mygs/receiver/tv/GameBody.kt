@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import app.mygs.core.art.*
@@ -137,6 +138,8 @@ class GameBodyState internal constructor(
 
 /** How long a game's info has shown before its host's values are read ahead of More. */
 private const val HOST_VALUES_REST_MS=1000L
+/** How long a game page says how its game ended. */
+private const val ENDED_NOTE_MS=60_000L
 /** The game that ended is the one of page [key]: only that page clears its note and question as it goes. */
 internal fun endedOn(phase:Phase,key:String)=(phase as? Phase.Ended)?.title?.key==key
 
@@ -161,6 +164,13 @@ fun rememberGameBody(app:TvApp,key:String,active:Boolean=true,opened:()->Boolean
  val note=remember(target){mutableStateOf(ended?.endedNote(key))}
  val install=remember(target){InstallTracker()}
  val prompt=remember(target,game.running){mutableStateOf<String?>(null)}
+ // How it ended is news for a moment; a question stays until it is answered.
+ if(active)LaunchedEffect(ended){
+  val told=ended?.takeIf{it.question==null}?.endedNote(key)?:return@LaunchedEffect
+  delay(ENDED_NOTE_MS)
+  if(note.value==told)note.value=null
+  if(app.player.phase===ended)app.player.acknowledge()
+ }
  DisposableEffect(panel){onDispose{panel.close()}}
  if(active)DisposableEffect(key){onDispose{if(endedOn(app.player.phase,key))app.player.acknowledge()}}
  val host=model.host(game.hostId)

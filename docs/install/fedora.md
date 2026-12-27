@@ -47,6 +47,8 @@ sudo dnf install mygs
 
 dnf shows the fingerprint of the key and asks once.
 
+dnf looks for new versions at most every six hours. To look now: `sudo dnf upgrade --refresh mygs`.
+
 The key that signs the packages is `2855 4F8C 21F1 A748 4904  658C B672 E5EC 14CD 890B`.
 
 ## Remove

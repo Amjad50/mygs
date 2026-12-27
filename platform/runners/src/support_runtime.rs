@@ -181,6 +181,15 @@ pub fn umu_support_requirement(runner: &Runner) -> Result<Option<String>> {
     Ok(required_runtime(runner)?.map(str::to_owned))
 }
 
+/// Whether a start finds a support runtime of this kind: MyGS's own, or the one UMU keeps itself.
+pub(crate) fn support_present(manager: &RuntimeManager, kind: &str, data: &Path) -> Result<bool> {
+    Ok(manager
+        .installed()?
+        .iter()
+        .any(|package| package.kind == kind)
+        || support_ready(&data.join("umu").join(kind)))
+}
+
 pub(crate) fn prepare_umu_support(
     runner: &Runner,
     env: &mut BTreeMap<String, String>,

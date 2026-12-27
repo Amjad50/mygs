@@ -37,6 +37,7 @@ import app.mygs.ui.LanguageRoot
 import app.mygs.ui.LocalPadMonitor
 import app.mygs.ui.Sounds
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +60,7 @@ class UpdateShots {
   @Suppress("UNCHECKED_CAST") (javaClass.getDeclaredField("$name\$delegate").apply{isAccessible=true}.get(this) as MutableState<Any?>).value=value
  }
  private var window:View?=null
+ private var screenActivity:ComponentActivity?=null
  private fun roots(v:View?):List<RootForTest> = listOfNotNull(v as? RootForTest)+((v as? ViewGroup)?.let{g->(0 until g.childCount).flatMap{roots(g.getChildAt(it))}}?:emptyList())
  /** Nothing draws this window, so each round lays it out: a list's rows are made only then. */
  private fun settle(){repeat(12){Thread.sleep(40);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(150));roots(window).forEach{it.measureAndLayoutForTest()}}}
@@ -91,7 +93,7 @@ class UpdateShots {
   updates.put(if(version==null)"answer" else "status",status);updates.put("working",working);updates.put("percent",percent);updates.put("sessionId",session)
   app.updates=updates;app.homePresented=true;app.snapshotReady=true
   activity.setContent{LanguageRoot(language){TvRoot(app)}}
-  controller.windowFocusChanged(true);window=activity.window.decorView
+  controller.windowFocusChanged(true);window=activity.window.decorView;screenActivity=activity
   settle();app.act();settle()
   val view=activity.window.decorView
   val bitmap=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888);view.draw(Canvas(bitmap))
@@ -153,6 +155,21 @@ class UpdateShots {
     press(KeyEvent.KEYCODE_DPAD_UP);assertEquals(status,"update",nav.focus["downloads"])
    }
    press(KeyEvent.KEYCODE_DPAD_DOWN)
+  }
+  // MyGS TV opens on its games. The game just played comes first, and the row shows it whole, not from the one that was first.
+  if(!HOME_APP)shot("row-after-game",jobs=false){
+   val screen=screenActivity!!
+   fun library(first:Int)=model.preview(model.views.map{v->v.copy(games=(0 until 20).map{Game("den","%064d".format(it),"Game $it","game $it",true,true,false,"local",false,lastPlayed=if(it==first)100 else 50L-it)})})
+   screen.lifecycleScope.launch{watchShelf()}
+   library(0);settle();settle()
+   assertEquals("Game 0",libraryShelf!!.tiles.first().title.name)
+   // While the game plays Home is gone; it lands on that game.
+   screen.setContent{};settle()
+   library(7);settle()
+   nav.landAfterGame(libraryShelf!!.tiles.first().title.key,libraryShelf!!.tiles.map{it.title.key})
+   screen.setContent{LanguageRoot("en"){TvRoot(this)}};settle();settle()
+   assertEquals("Game 7",libraryShelf!!.tiles[nav.libraryShelf.firstVisibleItemIndex].title.name)
+   assertEquals(0,nav.libraryShelf.firstVisibleItemScrollOffset)
   }
   shot("downloads-empty",jobs=false,act=downloads)
   shot("downloads-ar",language="ar",act=downloads)

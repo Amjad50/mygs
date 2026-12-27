@@ -290,6 +290,7 @@ async fn a_missing_store_program_is_a_set_up_step() {
     let target = |support| CheckTarget::Plain {
         entry: Box::new(entry(&f.library, "beta")),
         support,
+        windows: false,
     };
     assert_eq!(check(target(None)).setup, None);
     let checked = check(target(Some(("epic".into(), "Epic Games".into()))));
@@ -304,6 +305,28 @@ async fn a_missing_store_program_is_a_set_up_step() {
         (StepKind::Support, "epic")
     );
     assert_eq!(step.label, "Set up Epic Games support");
+}
+
+/// A new device has no compatibility tools: the check names them as the first step, and the game
+/// can start after it.
+#[tokio::test]
+async fn a_windows_game_without_its_tools_sets_them_up_first() {
+    use crate::host_library::setup_plan::StepKind;
+    let f = library(Options::default()).await;
+    let target = |support, windows| CheckTarget::Plain {
+        entry: Box::new(entry(&f.library, "beta")),
+        support,
+        windows,
+    };
+    assert_eq!(check(target(None, false)).setup, None);
+    let checked = check(target(Some(("epic".into(), "Epic Games".into())), true));
+    assert_eq!(checked.route, Some("local"));
+    let plan = checked.setup.unwrap();
+    assert!(plan.actionable);
+    let stores: Vec<_> = plan.steps.iter().map(|step| step.store.as_str()).collect();
+    let tools = crate::host_daemon::windows_tools::step_store(&id("beta"));
+    assert_eq!(stores, [tools.as_str(), "epic"]);
+    assert_eq!(plan.steps[0].kind, StepKind::Support);
 }
 
 #[tokio::test]

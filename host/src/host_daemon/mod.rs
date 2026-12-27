@@ -107,6 +107,7 @@ pub(crate) mod uninstall_saves;
 mod uninstall_upload;
 pub mod update_play;
 pub mod usb_forward;
+pub(crate) mod windows_tools;
 pub mod wire;
 
 use crate::admission::{Admission, AdmissionConfig, LocalOwner};

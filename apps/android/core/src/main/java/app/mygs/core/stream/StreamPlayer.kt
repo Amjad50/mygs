@@ -186,7 +186,7 @@ open class StreamPlayer(
    override fun onError(generation:Long,message:String,reason:String?)=sessionError(generation,message,reason)
   }
   val created=runCatching{MygsReceiverSession(host.address,host.certificate,listener,{ui.post(it)},latencyProfile=latency,matrixDiagnostics=matrixDiagnostics)}
-   .getOrElse{return end("${host.name} is offline. ${ConnectStage.REACH_HOST.failure()}")}
+   .getOrElse{return end("${host.name} is offline")}
   preparePadSlots()
   session=created;generation=created.generation;created.lane=lane;created.slots=slots
   sessionCreated()
@@ -286,11 +286,11 @@ open class StreamPlayer(
  /** Why the connection ended: a reason the receiver detected names its cause and advice, a start that never finished names its step. */
  private fun connectionLost(host:String,reason:String?):String {
   // The table's words only: the transport's own text is never shown.
-  // connection-ended has no line: the old words below, or the step a start failed at.
+  // connection-ended has no line: the words below.
   if(reason!=EndReason.CONNECTION_ENDED)EndReason.adviceFor(reason)?.let{return it}
-  if(phase !is Phase.Starting)return "The connection to $host was lost"
-  val video=session?.telemetry()?.bitrateBitsPerSecond!=null
-  return "The connection to $host was lost. ${ConnectStage.at(replied,!wantStream,attached,video).failure()}"
+  // The step a start stopped at is for the log: a person can do nothing with its words.
+  if(phase is Phase.Starting)android.util.Log.i("MygsPlayback","start_lost ${ConnectStage.at(replied,!wantStream,attached,session?.telemetry()?.bitrateBitsPerSecond!=null).failure()}")
+  return "The connection to $host was lost"
  }
  private fun control(generation:Long,json:String){
   replied=true

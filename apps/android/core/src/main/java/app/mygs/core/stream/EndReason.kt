@@ -30,7 +30,7 @@ object EndReason {
  )
  private val neutral = setOf("game-ended", "game-quit", "closed-by-mygs")
  private val warn = setOf("game-killed", "game-exited-with-error", "game-exited-launcher-left", "grace-expired", "host-stopping", "network-lost")
- /** The stream ended with no typed reason from the host: no line of its own, the player keeps the connection-lost line, or the step a start failed at. */
+ /** The stream ended with no typed reason from the host: no line of its own, the player keeps the connection-lost line. */
  const val CONNECTION_ENDED = "connection-ended"
  fun adviceFor(code: String?): String? = code?.let { advice[it] }
  /** The tone of a known code; an unknown or missing one is an error, as before. */

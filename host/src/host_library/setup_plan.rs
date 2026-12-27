@@ -60,6 +60,22 @@ pub fn plan(store: &str, name: &str, check: &LaunchCheck, support: bool) -> Opti
     (!steps.is_empty() || !actionable).then_some(SetupPlan { steps, actionable })
 }
 
+/// Adds the compatibility tools of a Windows game to its set-up. They come first: the other
+/// steps may end in the start.
+pub fn with_tools(check: &mut LaunchCheck, game: &str) {
+    let step = SetupStep {
+        kind: StepKind::Support,
+        store: crate::host_daemon::windows_tools::step_store(game),
+        label: "Set up Windows games".into(),
+        size: None,
+    };
+    let plan = check.setup.get_or_insert(SetupPlan {
+        steps: vec![],
+        actionable: true,
+    });
+    plan.steps.insert(0, step);
+}
+
 /// Steam's support is the standalone core: needed when the game plays standalone, or will
 /// once signed in (with the Steam app installed a sign-in does not lead to standalone).
 pub fn steam_needs_core(check: &LaunchCheck, core_installed: bool) -> bool {
