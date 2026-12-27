@@ -435,8 +435,30 @@ async fn an_appimage_installs_itself() {
     );
 }
 
-/// Somebody new has no settings yet. The step stays with the settings, and who has some already
-/// is never new.
+/// A step that fails after the move leaves nothing that starts the file at its old place.
+#[tokio::test]
+async fn a_failed_install_leaves_start_at_login_on_the_moved_file() {
+    let Some(place) = alone("a_failed_install_leaves_start_at_login_on_the_moved_file") else {
+        return;
+    };
+    // The installed tree has no menu entry to copy, so the step after the move fails.
+    let downloaded = place.join("MyGS-1.0-x86_64.AppImage");
+    put(&downloaded, b"image");
+    let login = mygs_library::layout::autostart(&place.join("config"));
+    let old = format!("Exec=\"{}\" --tray\n", downloaded.display());
+    put(&login, old.as_bytes());
+    // SAFETY: the only test of this process.
+    unsafe { std::env::set_var("APPIMAGE", &downloaded) };
+    let done = dispatch("setup.apply".into(), json!({"items": ["menu"]}));
+    assert_eq!(done.await.unwrap()["ok"], false);
+    let image = place.join("home/Applications/MyGS.AppImage");
+    assert!(!downloaded.exists() && image.exists());
+    let now = format!("Exec=\"{}\" --tray\n", image.display());
+    assert_eq!(std::fs::read_to_string(&login).unwrap(), now);
+}
+
+/// Somebody new has no settings yet. The step stays with the settings, and who has some already,
+/// or a library from before, is never new.
 #[tokio::test]
 async fn only_somebody_new_starts_at_the_onboarding() {
     let Some(_place) = alone("only_somebody_new_starts_at_the_onboarding") else {
@@ -449,5 +471,9 @@ async fn only_somebody_new_starts_at_the_onboarding() {
     assert_eq!(settings().await["onboarding"], "stores");
     assert_eq!(saved_settings().unwrap()["onboarding"], "stores");
     put(&root().join("desktop.json"), &settings_file());
+    assert_eq!(saved_settings().unwrap()["onboarding"], Value::Null);
+    std::fs::remove_file(root().join("desktop.json")).unwrap();
+    assert_eq!(saved_settings().unwrap()["onboarding"], "start");
+    games_cache::keep("local", &rows("local", 1, "Kept")).unwrap();
     assert_eq!(saved_settings().unwrap()["onboarding"], Value::Null);
 }

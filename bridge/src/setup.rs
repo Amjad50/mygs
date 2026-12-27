@@ -294,6 +294,8 @@ fn install(image: &Path, home: &Path, tree: &Path) -> Result<()> {
         }
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(&place, mode)?;
+        // The old file is gone, so this comes before any step that can fail.
+        repoint_entries();
     }
     let ours = std::fs::read_to_string(tree.join("share").join(ENTRY))?;
     let exec = format!("Exec={}", quote(&place.to_string_lossy()));
@@ -316,9 +318,7 @@ fn install(image: &Path, home: &Path, tree: &Path) -> Result<()> {
     std::fs::copy(tree.join("icon.png"), &icon)?;
     let games = "streamscope.desktop";
     std::fs::copy(tree.join("share").join(games), applications.join(games))?;
-    write_entry(&entry, &text)?;
-    repoint_entries();
-    Ok(())
+    write_entry(&entry, &text)
 }
 
 /// The system asks the person for the password and runs `AS_ROOT`.
