@@ -105,7 +105,8 @@ fn a_linux_download_without_an_answer_from_gog_installs_nothing() {
     f.sign_in();
     f.mark("noapi");
     let failed = download(&f, "linux").unwrap_err();
-    assert_eq!(failed.code, codes::CONNECTION_REQUIRED, "{failed:?}");
+    // Not tried again by itself: it says that these games cannot be downloaded.
+    assert_eq!(failed.code, codes::UNSUPPORTED, "{failed:?}");
     assert_eq!(state(&f, FIRST), InstallState::NotInstalled);
     fs::remove_file(f.bin().join("noapi")).unwrap();
     done(download(&f, "linux"));

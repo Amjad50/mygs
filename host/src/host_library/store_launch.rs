@@ -103,6 +103,19 @@ pub(crate) fn ready_request(
     Ok(request)
 }
 
+/// Whether the store installed the game's Windows build, which MyGS starts through a
+/// compatibility tool.
+pub(crate) fn windows(stores: &StoreRegistry, id: &StoreId, game: &str) -> bool {
+    let library = stores
+        .get(id.as_str())
+        .and_then(|store| Ok(store.library()?));
+    library.is_ok_and(|games| {
+        games.iter().any(|known| {
+            known.id == game && known.platform == mygs_store_contract::Platform::Windows
+        })
+    })
+}
+
 /// The early check's blockers: empty when the game is ready. Never builds a recipe.
 pub(crate) fn check_blockers(stores: &StoreRegistry, id: &StoreId, game: &str) -> Vec<String> {
     let checked = stores

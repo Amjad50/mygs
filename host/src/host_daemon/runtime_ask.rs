@@ -185,6 +185,15 @@ fn repoint(root: &Path, installed: &mygs_runners::Installed) -> Result<()> {
 pub(super) fn tool_installed(shared: &Arc<Shared>, release: &Value) {
     let word = |key: &str| release[key].as_str().unwrap_or_default().to_owned();
     let (kind, version) = (word("kind"), word("version"));
+    // What this one needs in its turn: a Proton names its runtime, and UMU comes after that.
+    if shared.options.network {
+        let tools = shared.stores.tools.clone();
+        tokio::spawn(async move {
+            if let Err(error) = tools.queue_companions().await {
+                ask_control::log("tools for Windows games not queued", &error);
+            }
+        });
+    }
     if !mygs_runners::is_proton_kind(&kind) {
         return;
     }

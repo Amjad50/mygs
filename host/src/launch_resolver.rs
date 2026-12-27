@@ -339,7 +339,7 @@ pub(crate) fn launch_refusal(code: &str) -> Option<mygs_store_contract::StoreErr
             "Finish installing this game on the host first."
         }
         codes::STORE_SUPPORT_REQUIRED => {
-            "This store's support is still downloading. Try again in a moment."
+            "What this game needs is still downloading. Try again in a moment."
         }
         codes::GAME_FOLDER_MISSING => "The game's folder is missing. Reinstall it.",
         codes::JOB_BLOCKS_LAUNCH => "A job of this game must finish before it starts.",

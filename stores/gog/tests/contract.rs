@@ -398,9 +398,27 @@ fn plan_download(f: &Fixture) -> StoreResult<InstallPlan> {
         action: JobAction::Download,
         location: Some(f.dir.join("library")),
         languages: vec![],
-        platform: None,
+        platform: Some(Platform::Linux),
         source: None,
     })
+}
+
+/// GOG's Linux builds cannot be fetched yet: a game with both comes as its Windows build.
+#[test]
+fn a_game_with_both_builds_is_installed_as_the_windows_one() {
+    let parent = tempfile::tempdir().unwrap();
+    let f = fixture(parent.path(), true);
+    f.sign_in();
+    let request = InstallRequest {
+        game: FIRST.into(),
+        action: JobAction::Download,
+        location: Some(f.dir.join("library")),
+        languages: vec![],
+        platform: None,
+        source: None,
+    };
+    let plan = f.store.plan_install(&request).unwrap();
+    assert_eq!(plan.payload["store"]["platform"], "windows");
 }
 
 #[test]
@@ -555,7 +573,8 @@ fn a_failed_download_is_a_temporary_error_and_installs_nothing() {
     let f = fixture(parent.path(), true);
     f.sign_in();
     f.mark("fail");
-    let payload = download_payload(&f);
+    let mut payload = download_payload(&f);
+    payload["store"]["platform"] = json!("windows");
     let (result, _) = run(
         &f,
         &job(FIRST, JobAction::Download, payload, false),

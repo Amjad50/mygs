@@ -39,6 +39,7 @@ pub use device_code::{Auth, CLIENT_FILE, EpicHttp, HttpFuture, HttpRequest, Http
 pub use language::{language_code, language_name};
 pub use play::{PLAY_OFFLINE, UPDATE_AND_PLAY};
 pub use prerequisites::install as install_requirements;
+pub use service::steam_client_path;
 pub use service::{
     EpicService, default_root, discover_cached_library, download_job, read_installation,
     validate_installation,

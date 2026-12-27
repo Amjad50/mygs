@@ -47,6 +47,9 @@ async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Valu
     let store = text("store").context("Choose a store")?.to_owned();
     mygs_store_contract::StoreId::new(store.as_str()).map_err(anyhow::Error::from)?;
     let job = text("job").map(str::to_owned);
+    if let Some(game) = super::windows_tools::game_of(&store) {
+        return super::windows_tools::step(shared, game, job.as_deref()).await;
+    }
     match text("kind") {
         // Any other store's support is its components (Epic's Legendary).
         Some(kind)
