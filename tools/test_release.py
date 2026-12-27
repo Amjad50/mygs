@@ -661,6 +661,26 @@ class AppRun(unittest.TestCase):
         self.assertEqual(self.run_app().stdout, f'{self.copy}/mygs|/tmp|{self.copy}/bin/mygs-desktop|\n')
         self.assertEqual([p.name for p in self.base.iterdir()], ['1.2.3-abc'])
 
+    def test_the_store_parts_go_where_mygs_keeps_them_and_what_is_there_stays(self):
+        self.env.pop('XDG_DATA_HOME', None)
+        for part in ('steam/steam-helper-2', 'gog/gogdl-1'):
+            (self.mount / 'store-content' / part).mkdir(parents=True)
+            (self.mount / 'store-content' / part / 'program').write_text('new')
+        content = self.home / '.local/share/mygs/store-content'
+        (content / 'gog/gogdl-1').mkdir(parents=True)
+        (content / 'gog/gogdl-1/program').write_text('own')
+        (content / 'steam/steam-helper-1').mkdir(parents=True)
+        self.run_app()
+        self.assertEqual((content / 'steam/steam-helper-2/program').read_text(), 'new')
+        self.assertEqual((content / 'gog/gogdl-1/program').read_text(), 'own')
+        self.assertEqual({p.name for p in (content / 'steam').iterdir()}, {'steam-helper-1', 'steam-helper-2'})
+        self.assertFalse((self.copy / 'store-content').exists())
+        # Without room the app still starts and nothing half made stays.
+        shutil.rmtree(content)
+        self.fake('cp', 'exit 1')
+        self.assertIn('mygs-desktop', self.run_app().stdout)
+        self.assertEqual([p for p in content.glob('*/*')] + [p for p in content.glob('*/.*')], [])
+
     def test_a_system_that_cannot_run_it_is_told_and_gets_no_copy(self):
         script(self.mount / 'mygs/bin/check-system', 'echo lacks >&2; exit 1')
         started = self.run_app(check=False)

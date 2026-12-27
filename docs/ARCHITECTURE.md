@@ -160,6 +160,7 @@ The programs a store needs beyond MyGS itself are its components. `stores/compon
 address, checksum and size of each; the list is built into the host and installed as `share/components.json`. A store
 can have several: the first in the list is what its sign-in needs, the others are needed to play.
 
+- **In the AppImage:** all of them. Its start script (`packaging/AppRun`) puts them in the folder below, so nothing is downloaded.
 - **On disk:** `<data>/mygs/store-content/<store>/<name>-<version>/`. The folder gets this name only when the download
   is complete, checked and unpacked, so a folder that is there is ready. Versions live side by side.
 - **Lookup** (`mygs_store_contract::content`): the program a `MYGS_*_BINARY` variable names, if that file exists; the

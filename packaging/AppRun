@@ -88,6 +88,21 @@ if [ ! -x "$dest/bin/mygs-desktop" ]; then
 	mv -T "$stage" "$dest" 2>/dev/null || rm -rf "$stage"
 	trap - EXIT HUP INT TERM
 fi
+# The store parts in this file go where MyGS keeps the ones it downloads. A part that is there stays, and one that
+# cannot be put there is downloaded by MyGS.
+content="${XDG_DATA_HOME:-$HOME/.local/share}/mygs/store-content"
+for part in "$here"/store-content/*/*; do
+	store="$content/$(basename "$(dirname "$part")")"
+	name=$(basename "$part")
+	[ -d "$part" ] && [ ! -e "$store/$name" ] || continue
+	(
+		umask 077
+		mkdir -p "$store" && stage=$(mktemp -d "$store/.stage.XXXXXXXX") || exit 0
+		trap 'rm -rf "$stage"' EXIT
+		trap 'exit 1' HUP INT TERM
+		cp -a "$part" "$stage/" && mv -T "$stage/$name" "$store/$name"
+	) 2>/dev/null || :
+done
 # In the background and apart from the app: a failure or a slow /proc must not hold up the start.
 (prune &) </dev/null >/dev/null 2>&1
 exec "$dest/bin/mygs-desktop" "$@"

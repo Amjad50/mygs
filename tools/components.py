@@ -135,6 +135,38 @@ def build(output, components):
     return built
 
 
+def fetched(url, sha256, cache):
+    """A published file, kept in `cache` by its checksum."""
+    path = cache / sha256
+    if not path.is_file() or digest(path) != sha256:
+        cache.mkdir(parents=True, exist_ok=True)
+        staged = path.with_suffix('.part')
+        with urllib.request.urlopen(url, timeout=300) as reply, staged.open('wb') as out:
+            shutil.copyfileobj(reply, out)
+        if digest(staged) != sha256:
+            raise SystemExit(f'{url} does not match its checksum in stores/components.json')
+        staged.replace(path)
+    return path
+
+
+def lay_out(components, target, cache):
+    """The published parts in target/<store>/<name>-<version>/, as MyGS has them after its own download."""
+    for entry in components:
+        name, version = entry['name'], entry['version']
+        folder = target / entry['store'] / f'{name}-{version}'
+        folder.mkdir(parents=True)
+        part = fetched(entry['url'], entry['sha256'], cache)
+        if 'unpacked' in entry:
+            subprocess.run(['tar', '--zstd', '-xf', str(part), '-C', str(folder)], check=True)
+            continue
+        shutil.copyfile(part, folder / name)
+        (folder / name).chmod(0o755)
+        # The archives have their licences and sources inside; these programs have them beside them.
+        for extra in ('LICENSE', 'provenance.json'):
+            with urllib.request.urlopen(entry['url'].rpartition('/')[0] + f'/{extra}', timeout=60) as reply:
+                (folder / extra).write_bytes(reply.read())
+
+
 def source_archive(name):
     """The source of a GPL tool at the commit its program was built from."""
     pin = package_tool.release(name)
