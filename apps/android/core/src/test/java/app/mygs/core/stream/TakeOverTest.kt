@@ -46,7 +46,7 @@ class TakeOverTest {
    val player=starting()
    player.control(reply)
    val ended=player.phase as Phase.Ended
-   assertEquals("This game could not start on the host.",ended.message)
+   assertEquals("This game could not start on the host. Try again. If it keeps failing, restart the host.",ended.message)
    assertEquals(null,ended.question)
    assertFalse(player.prompting)
    assertEquals(listOf("launch"),player.sent.map{it.getString("type")})

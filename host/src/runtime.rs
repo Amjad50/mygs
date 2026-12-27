@@ -762,7 +762,14 @@ impl RunningGame {
             Ok::<(), anyhow::Error>(())
         }
         .await
-        .context("create owned controller transport")?;
+        .context("create owned controller transport")
+        .map_err(|error| match crate::controller_drivers::restart_needed() {
+            true => crate::launch_resolver::refusal(
+                mygs_store_contract::codes::HOST_RESTART_REQUIRED,
+            )
+            .context(format!("{error:#}")),
+            false => error,
+        })?;
         let mut sink = PrivateAudioSink::create_with_channels(
             &format!("mygs_{}", &session_id[..12]),
             config.audio_channels.unwrap_or(2),

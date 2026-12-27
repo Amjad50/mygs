@@ -1390,6 +1390,20 @@ pub(super) mod tests {
         (fixture, shared, calls)
     }
 
+    /// A library read while a Windows setup was being changed says that the game cannot start.
+    #[tokio::test]
+    async fn the_library_is_read_again_after_a_changed_windows_setup() {
+        let (_fixture, shared, _) = page_host().await;
+        let library =
+            || async { shared.library.0.lock().await.changes().since(None)["library"].clone() };
+        let before = library().await;
+        let settle = super::super::follow_tool::settle;
+        settle(&shared, vec![], "test").await;
+        assert_eq!(library().await, before, "nothing changed");
+        settle(&shared, vec![("game".into(), Ok(()))], "test").await;
+        assert_ne!(library().await, before);
+    }
+
     pub(in crate::host_daemon) async fn page_host_for(fixture: &TestHost) -> Arc<Shared> {
         use crate::host_daemon::{Options, supervise};
         use crate::host_library::{HostLibrary, InProcessLibrary};

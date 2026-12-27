@@ -417,6 +417,7 @@ def build_arch(tree, version, dist):
         (Path(work) / 'PKGBUILD').write_text(pkgbuild(version))
         shutil.copy2(PACKAGING / 'mygs.firewalld.xml', work)
         shutil.copy2(PACKAGING / 'mygs.install', work)
+        shutil.copy2(PACKAGING / 'mygs.modules.conf', work)
         in_container([(tree, '/payload', 'ro'), (work, '/work', 'rw'), (dist, '/out', 'rw')],
                      'cd /work && MYGS_PAYLOAD=/payload PKGDEST=/out BUILDDIR=/work/makepkg SRCDEST=/work/src '
                      'makepkg --nodeps --noconfirm', image=ARCH_IMAGE)

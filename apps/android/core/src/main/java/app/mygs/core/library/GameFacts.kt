@@ -25,11 +25,20 @@ fun parseFacts(g:JSONObject):GameFacts {
    // Still launches, after the host asks for the launcher.
    g.optBoolean("installed")&&text(g,"readiness_reason")==LAUNCHER_REQUIRED->"Launcher needed"
    g.optBoolean("launch_ready")||!g.optBoolean("installed")->""
-   else->text(g,"readiness_reason").take(80).takeIf{' ' in it}.orEmpty()
+   else->text(g,"readiness_reason").take(160).let{REASONS[it]?:it.takeIf{' ' in it}.orEmpty()}
   },
  )
 }
 
+/** The codes a person can do something about, in words; the other codes are not shown. */
+private val REASONS=mapOf(
+ "local-executable-missing" to "Game file missing. Check its folder on its host",
+ "local-installer-pending" to "Installer not finished. Finish it on its host",
+ "installation-not-ready" to "Installation incomplete. Finish it on its host",
+ "epic-installation-needs-attention" to "Installation damaged. Verify it on its host",
+ "extension-unavailable" to "Emulator unavailable. Check Extensions on its host",
+ "client-required" to "The store's app is missing. Install it on its host",
+)
 /** Store descriptions may carry simple HTML: tags out, common entities decoded, spaces folded. Most have nothing of that and are only trimmed. */
 fun plain(s:String)=if(s.none{it=='<'||it=='&'||it=='\t'||it=='\n'}&&"  " !in s)s.trim() else s.replace(BREAKS,"\n").replace(TAGS,"")
  .replace("&amp;","&").replace("&quot;","\"").replace("&#39;","'").replace("&lt;","<").replace("&gt;",">").replace("&nbsp;"," ")

@@ -1,7 +1,9 @@
-# Applies the controller rule (/usr/lib/udev/rules.d/70-mygs-controllers.rules) without a reboot.
+# Applies the controller rule (/usr/lib/udev/rules.d/70-mygs-controllers.rules) without a reboot and
+# loads the controllers' drivers while the running kernel still has them.
 post_install() {
   udevadm control --reload-rules >/dev/null 2>&1 || :
   udevadm trigger --subsystem-match=hidraw --subsystem-match=misc >/dev/null 2>&1 || :
+  modprobe -qa uhid uinput hid_microsoft hid_playstation hid_nintendo >/dev/null 2>&1 || :
 }
 
 post_upgrade() {

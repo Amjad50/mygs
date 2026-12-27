@@ -72,10 +72,13 @@ pub(super) fn internal(
     let local = local.as_ref().map(|(g, i)| (g.as_str(), i.as_str()));
     let held = held(shared).is_some_and(|held| held.device == client.id);
     match decide(&body.op, (&body.game, &body.instance), local, held) {
+        Decision::Stale if matches!(body.op, Op::Take) => {
+            WireReply::error(409, codes::GAME_NOT_OPEN)
+        }
         Decision::Stale => WireReply::error(409, codes::TAKEOVER_FAILED),
         Decision::Take => {
             let Some(pid) = shared.local.launcher_for(&body.game) else {
-                return WireReply::error(409, codes::TAKEOVER_FAILED);
+                return WireReply::error(409, codes::GAME_NOT_OPEN);
             };
             *lock(&shared.local_remote) = Some(Held {
                 game: body.game,

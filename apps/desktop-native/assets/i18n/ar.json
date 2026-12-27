@@ -1,4 +1,10 @@
 {
+  "Files to start this game are missing. Verify it": "ملفات تشغيل هذه اللعبة مفقودة. تحقق من ملفاتها",
+  "Steam's selected compatibility tool is missing. Install it in Steam": "أداة التوافق المحددة في Steam مفقودة. ثبّتها من Steam",
+  "This game needs the Steam Linux Runtime. Install it in Steam": "تحتاج هذه اللعبة إلى Steam Linux Runtime. ثبّته من Steam",
+  "This game requires Proton. Choose a version in its settings": "تتطلب هذه اللعبة Proton. اختر إصدارًا من إعداداتها",
+  "Windows setup is being updated. Try again in a moment": "يجري تحديث تجهيز Windows. أعد المحاولة بعد لحظات",
+  "Windows setup is damaged. Choose Reset Windows setup for this game": "تجهيز Windows تالف. اختر إعادة ضبط تجهيز Windows لهذه اللعبة",
   "about.anywhere.text": "على المضيف نفسه أو بثًا إلى تلفاز أو حاسوب محمول أو هاتف.",
   "about.anywhere.title": "العب في أي مكان",
   "about.builtWith": "مبني باستخدام",

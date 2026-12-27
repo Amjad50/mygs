@@ -60,6 +60,7 @@
 //! | `session-closed` | conflict | A newer connection closed this session. Reconnect to start again. |
 //! | `game-waiting` | conflict | A different game is running without a viewer. |
 //! | `streamscope-repair` | conflict | Streamscope cannot start on the host: a library it needs is missing. Reinstall MyGS on the host. |
+//! | `host-restart-required` | conflict | A system update took the running kernel's drivers away; the host needs a restart. |
 //! | `game-window-never-shown` | temporary | The compositor saw no game window before the startup deadline. |
 //! | `game-first-frame-missing` | temporary | The compositor saw the window but presented no game frame before the startup deadline. |
 //! | `game-not-started` | temporary | The game never reached its store before the startup deadline. |
@@ -69,6 +70,7 @@
 //! | `viewer-format` | conflict | The device cannot show the stream in the first screen's mode and codec. |
 //! | `switch-no-picture` | temporary | Play here staged the game on this device, but no picture reached it in time; the game stays on the other screen. |
 //! | `takeover-failed` | temporary | Play here for a game on the host's own screen did not reach this device; the game keeps playing on the host. |
+//! | `game-not-open` | temporary | Play here found no window of the game on the host: it has just closed, or is still starting. |
 //! | `controller-isolation-unavailable` | conflict | The host cannot hide its own controllers from a streamed game (user namespaces off). |
 //! | `stream-decoder-unavailable` | unsupported | The receiver cannot decode the requested picture mode. |
 //! | `stream-encoder-unavailable` | unsupported | The host cannot encode the requested picture mode. |
@@ -221,6 +223,7 @@ codes! {
     SESSION_CLOSED = "session-closed", Conflict;
     GAME_WAITING = "game-waiting", Conflict;
     STREAMSCOPE_REPAIR = "streamscope-repair", Conflict;
+    HOST_RESTART_REQUIRED = "host-restart-required", Conflict;
     GAME_WINDOW_NEVER_SHOWN = "game-window-never-shown", Temporary;
     GAME_FIRST_FRAME_MISSING = "game-first-frame-missing", Temporary;
     GAME_NOT_STARTED = "game-not-started", Temporary;
@@ -230,6 +233,7 @@ codes! {
     VIEWER_FORMAT = "viewer-format", Conflict;
     SWITCH_NO_PICTURE = "switch-no-picture", Temporary;
     TAKEOVER_FAILED = "takeover-failed", Temporary;
+    GAME_NOT_OPEN = "game-not-open", Temporary;
     CONTROLLER_ISOLATION_UNAVAILABLE = "controller-isolation-unavailable", Conflict;
     STREAM_DECODER_UNAVAILABLE = "stream-decoder-unavailable", Unsupported;
     STREAM_ENCODER_UNAVAILABLE = "stream-encoder-unavailable", Unsupported;

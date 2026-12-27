@@ -175,6 +175,20 @@ pub fn paired_refusal(
     if let Some(requirement) = error.downcast_ref::<LaunchRequirement>() {
         return (None, requirement.to_string());
     }
+    if let Some(words) = mygs_store_steam::standalone::sign_in_words(error) {
+        return (None, words);
+    }
+    if let Some(words) = error.downcast_ref::<mygs_runners::EnvironmentNotReady>() {
+        return (None, format!("{words}."));
+    }
+    // The library's own reason: a sentence every device shows on the game's page anyway.
+    if let Some(words) = error.chain().find_map(|link| {
+        let link = link.to_string();
+        let words = link.strip_prefix("invalid-launch: ")?;
+        (words.contains(' ') && !words.contains(['/', '{'])).then(|| format!("{words}."))
+    }) {
+        return (None, words);
+    }
     if let Some(reason) = error.downcast_ref::<mygs_store_epic::EpicLaunchError>() {
         return (None, reason.to_string());
     }
@@ -409,6 +423,32 @@ mod paired_refusal_tests {
     }
 
     #[test]
+    fn a_refusal_a_player_can_do_something_about_says_what() {
+        for (state, words) in [
+            (
+                mygs_runners::EnvironmentNotReady::Updating,
+                "Try again in a moment.",
+            ),
+            (mygs_runners::EnvironmentNotReady::Damaged, "on its host."),
+        ] {
+            let (typed, message) =
+                paired_refusal(&anyhow::Error::new(state).context("prepare"), true);
+            assert_eq!(typed, None);
+            assert!(message.ends_with(words), "{message}");
+        }
+        let listed = anyhow::anyhow!("invalid-launch: Setup needed. Open this game on its host");
+        let (_, message) = paired_refusal(&listed, true);
+        assert_eq!(message, "Setup needed. Open this game on its host.");
+        let restart = mygs_store_contract::codes::HOST_RESTART_REQUIRED;
+        let error = crate::launch_resolver::refusal(restart).context("controllers: no driver");
+        let (typed, message) = paired_refusal(&error, true);
+        assert_eq!(typed.unwrap()["code"], restart);
+        assert!(message.starts_with("Restart the host"), "{message}");
+        let (_, message) = paired_refusal(&crate::launch_resolver::refusal("keyring-locked"), true);
+        assert_eq!(message, "Unlock the keyring on the host first.");
+    }
+
+    #[test]
     fn unknown_stream_launch_refusals_use_the_generic_code() {
         for raw in [
             "owner launch operation rejected (404)",
@@ -419,7 +459,7 @@ mod paired_refusal_tests {
                 paired_refusal(&anyhow::anyhow!(raw.to_owned()), true),
                 (
                     Some(json!({"code":"store-failed","category":"internal"})),
-                    "This game could not start on the host.".into()
+                    crate::launch_resolver::LAUNCH_FAILED_MESSAGE.into()
                 )
             );
         }
@@ -436,7 +476,7 @@ mod paired_refusal_tests {
                 typed.unwrap(),
                 json!({"code":"store-failed","category":"internal"})
             );
-            assert_eq!(message, "This game could not start on the host.");
+            assert_eq!(message, crate::launch_resolver::LAUNCH_FAILED_MESSAGE);
         }
         // Words and markers the receivers already read go unchanged.
         for kept in [

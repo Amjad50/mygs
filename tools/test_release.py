@@ -346,6 +346,10 @@ class Packages(unittest.TestCase):
         for name in ('sdl3', 'gst-plugin-pipewire', 'gst-plugins-bad', 'gst-libav', 'libpulse', 'seatd', 'luajit'):
             self.assertIn(name, depends.split())
         self.assertIn('!strip', options.split())
+        # Arch removes the running kernel's drivers with an update, so only its package loads them at boot.
+        drivers = pkgdir / 'usr/lib/modules-load.d/mygs.conf'
+        self.assertIn('hid_microsoft', drivers.read_text())
+        shutil.rmtree(drivers.parent)
         self.assertEqual(listing(pkgdir), self.expected)
         deb_root = release.install_root(self.tree, self.work / 'deb-root')
         self.assertEqual(listing(deb_root), self.expected)

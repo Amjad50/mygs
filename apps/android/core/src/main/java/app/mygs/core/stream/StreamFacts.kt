@@ -5,13 +5,16 @@ import app.mygs.core.library.LauncherNeeded as MygsLauncherNeeded
 
 /** Plain words for typed host refusals and markers from older hosts. */
 fun hostWords(text:String,host:String="The host",error:org.json.JSONObject?=null):String{
+ // Inside a sentence.
+ val there=if(host=="The host")"the host" else host
  // Older hosts can put a protocol marker where newer hosts put a typed code.
  val code=error?.optString("code")?.takeIf{it.isNotEmpty()}
   ?:LEGACY_CAPTURE_REFUSAL.find(text)?.groupValues?.get(1)
   ?:text.takeIf{it=="host-busy"}
  when(code){
   "installation-not-ready","not-installed"->return "Finish installing this game on the host first."
-  "store-failed","native-capture-unavailable","capture-action-required"->return "This game could not start on the host."
+  "store-failed","native-capture-unavailable","capture-action-required"->return "This game could not start on $there. Try again. If it keeps failing, restart $there."
+  "host-restart-required"->return "Restart $there to finish its system update, then play again."
   "update-required"->return "Update this game on the host first."
   "update-still-running"->return "Still updating. Play again when it finishes."
   "signin-required"->return "Sign in to this game's store on the host first."
@@ -26,7 +29,7 @@ fun hostWords(text:String,host:String="The host",error:org.json.JSONObject?=null
   // A different game holds the host; a host before typed refusals sends the bare code.
   "host-busy"->return "$host is busy. Try again soon."
   // Play here for a game on the host's own screen did not reach this device.
-  "takeover-failed"->return "The game could not move here. It keeps playing on $host."
+  "takeover-failed"->return "The game could not move here. It keeps playing on $there."
   "streamscope-repair"->return "$host needs MyGS reinstalled to repair Streamscope."
   "game-window-never-shown"->return "The game window did not open."
   "game-first-frame-missing"->return "The game window opened but showed no picture."

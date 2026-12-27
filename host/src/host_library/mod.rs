@@ -1887,6 +1887,14 @@ impl HostLibrary {
     }
 
     /// Games in the current snapshot.
+    /// A game was read while its Windows setup was being changed.
+    pub fn setup_updating(&self) -> bool {
+        let updating = mygs_runners::EnvironmentNotReady::Updating.to_string();
+        self.entries
+            .iter()
+            .any(|entry| entry.game.readiness_reason == updating)
+    }
+
     pub fn game_count(&self) -> usize {
         self.entries.len()
     }

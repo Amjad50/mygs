@@ -147,6 +147,25 @@ fn readiness(game: &Game) -> Option<String> {
             };
             return Some(tr_with("{name} missing", &[("name", &name)]));
         }
+        // Sentences of the host (`EnvironmentNotReady`, Steam's scan).
+        "Windows setup is being updated. Try again in a moment" => {
+            tr("Windows setup is being updated. Try again in a moment")
+        }
+        "Windows setup is damaged. Choose Reset Windows setup for this game on its host" => {
+            tr("Windows setup is damaged. Choose Reset Windows setup for this game")
+        }
+        "This game requires Proton. Choose a version in its settings on its host" => {
+            tr("This game requires Proton. Choose a version in its settings")
+        }
+        "Steam's selected compatibility tool is missing. Install it in Steam on its host" => {
+            tr("Steam's selected compatibility tool is missing. Install it in Steam")
+        }
+        "This game needs the Steam Linux Runtime. Install it in Steam on its host" => {
+            tr("This game needs the Steam Linux Runtime. Install it in Steam")
+        }
+        "Files to start this game are missing. Verify it on its host" => {
+            tr("Files to start this game are missing. Verify it")
+        }
         _ => return None,
     };
     Some(words.into())

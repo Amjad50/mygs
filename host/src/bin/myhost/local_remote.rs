@@ -363,6 +363,14 @@ async fn set_property(display: &mss_media::NestedDisplay, value: Option<&str>) -
     Ok(())
 }
 
+/// The refusal of a take-over: a game that just closed does not keep playing.
+fn not_taken(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<StoreError>() {
+        Some(refused) if refused.code == codes::GAME_NOT_OPEN => error,
+        _ => takeover_failed(),
+    }
+}
+
 fn takeover_failed() -> anyhow::Error {
     StoreError::new(
         ErrorCategory::Temporary,
@@ -498,7 +506,7 @@ pub(super) async fn take(
                     "host",
                     &format!("local take-over refused by the daemon: {error:#}"),
                 );
-                return Err(takeover_failed());
+                return Err(not_taken(error));
             }
         };
     let mut held = LocalRemote {
@@ -544,7 +552,7 @@ pub(super) async fn take(
         Err(error) => {
             mygs_library::log::line("host", &format!("local take-over failed: {error:#}"));
             held.release().await;
-            Err(takeover_failed())
+            Err(not_taken(error))
         }
     }
 }

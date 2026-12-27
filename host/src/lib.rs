@@ -4,6 +4,7 @@ pub mod capture_restart;
 pub mod client_keys;
 pub mod controller_actions;
 pub mod controller_attachments;
+pub mod controller_drivers;
 pub mod controller_layouts;
 pub mod controller_relay;
 mod controller_reply_kinds;

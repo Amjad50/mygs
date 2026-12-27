@@ -327,7 +327,8 @@ pub fn admission_refused(error: &anyhow::Error) -> bool {
             .is_some_and(|error| mygs_store_contract::codes::check(error).is_ok())
 }
 
-pub(crate) const LAUNCH_FAILED_MESSAGE: &str = "This game could not start on the host.";
+pub(crate) const LAUNCH_FAILED_MESSAGE: &str =
+    "This game could not start on the host. Try again. If it keeps failing, restart the host.";
 
 /// Reconstruct a typed refusal from a known code and public wording.
 pub(crate) fn launch_refusal(code: &str) -> Option<mygs_store_contract::StoreError> {
@@ -352,9 +353,15 @@ pub(crate) fn launch_refusal(code: &str) -> Option<mygs_store_contract::StoreErr
         codes::NOT_PLAYING => "No game is running in this session.",
         codes::GAME_ON_OTHER_SCREEN => "This game is playing on the host.",
         codes::TAKEOVER_FAILED => "The game could not move here. It keeps playing on the host.",
+        codes::GAME_NOT_OPEN => {
+            "The game is not open on the host right now. Play again in a moment."
+        }
         codes::CLIENT_REQUIRED => "The store's launcher is not installed on the host.",
         codes::LAUNCHER_REQUIRED => "This game needs a launcher extension.",
         codes::RUNTIME_REQUIRED => "The compatibility tool this game needs is not installed.",
+        codes::HOST_RESTART_REQUIRED => {
+            "Restart the host to finish its system update, then play again."
+        }
         // Also what a receiver that does not know the code shows.
         codes::UPDATE_STILL_RUNNING => "Still updating. Play again when it finishes.",
         _ => return None,
@@ -362,13 +369,39 @@ pub(crate) fn launch_refusal(code: &str) -> Option<mygs_store_contract::StoreErr
     Some(StoreError::new(category, code, message))
 }
 
+/// What a player can do about a store's own refusal of a start.
+fn store_words(code: &str) -> &'static str {
+    use mygs_store_contract::codes;
+    match code {
+        codes::SIGNIN_REQUIRED | codes::SIGNIN_REJECTED | codes::SIGNIN_EXPIRED => {
+            "Sign in to this game's store on the host first."
+        }
+        codes::KEYRING_LOCKED => "Unlock the keyring on the host first.",
+        codes::UPDATE_REQUIRED => "Update this game on the host first.",
+        codes::CLOSE_REQUIRED => "Close the store's own app on the host first.",
+        codes::BACKUP_SPACE | codes::STORAGE_FULL => {
+            "The host's disk is full. Free some space, then play again."
+        }
+        codes::STORE_SUPPORT_FAILED => {
+            "This store's support could not be downloaded. Check the host's connection, then play again."
+        }
+        codes::CONNECTION_REQUIRED | codes::RECONNECTING | codes::RATE_LIMITED => {
+            "The store could not be reached. Try again in a moment."
+        }
+        codes::BUSY => "The host is busy with this game. Try again in a moment.",
+        _ => LAUNCH_FAILED_MESSAGE,
+    }
+}
+
+/// The refusal of `code`, with the sentence other devices show for it.
+pub(crate) fn refusal(code: &str) -> anyhow::Error {
+    contract_launch_refusal(code).map_or_else(|| anyhow::anyhow!(code.to_owned()), Into::into)
+}
+
 pub(crate) fn contract_launch_refusal(code: &str) -> Option<mygs_store_contract::StoreError> {
     use mygs_store_contract::{StoreError, codes};
     let category = codes::category(code)?;
-    Some(
-        launch_refusal(code)
-            .unwrap_or_else(|| StoreError::new(category, code, LAUNCH_FAILED_MESSAGE)),
-    )
+    Some(launch_refusal(code).unwrap_or_else(|| StoreError::new(category, code, store_words(code))))
 }
 
 pub(crate) const PREPARE_SHARED_APPS: &str = "/mygs/internal/prepare-shared-apps";

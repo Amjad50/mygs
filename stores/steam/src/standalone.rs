@@ -1185,6 +1185,26 @@ impl Drop for Runtime {
         }
     }
 }
+/// What a person is told about a failed Steam sign-in, with the wait when Steam named one.
+pub fn sign_in_words(error: &anyhow::Error) -> Option<String> {
+    let failure = error.downcast_ref::<CoreFailure>()?;
+    if failure.0 != "signin_rate_limited" {
+        return Some(format!("{failure}."));
+    }
+    let seconds = error.chain().find_map(|link| {
+        let link = link.to_string();
+        let (_, wait) = link.split_once("Retry in ")?;
+        wait.split_once(" seconds")?.0.parse::<u64>().ok()
+    });
+    Some(match seconds {
+        Some(seconds) => format!(
+            "Steam allows only a few sign-ins in a row. Try again in {} min.",
+            seconds.div_ceil(60).max(1)
+        ),
+        None => "Steam allows only a few sign-ins in a row. Try again in a few minutes.".into(),
+    })
+}
+
 #[derive(Debug)]
 pub(crate) struct CoreFailure(pub(crate) String);
 impl std::fmt::Display for CoreFailure {
@@ -1194,7 +1214,7 @@ impl std::fmt::Display for CoreFailure {
                 "Steam rejected the saved session. Sign out in Accounts, then sign in again"
             }
             "signin_rate_limited" => "Steam is limiting sign-ins. Wait and retry",
-            "signin_timeout" | "signin_unavailable" => {
+            "signin_timeout" | "signin_unavailable" | "signin_connect_stalled" => {
                 "Steam sign-in is temporarily unavailable. Check the connection and retry"
             }
             "signin_session_conflict" => {
@@ -1755,6 +1775,20 @@ pub async fn cleanup_core_login_state_for_profile(profile: &Path, account: &str)
 
 #[cfg(test)]
 mod cancellation_tests {
+    #[test]
+    fn a_sign_in_limit_says_how_long() {
+        let limited = || anyhow::Error::new(super::CoreFailure("signin_rate_limited".into()));
+        let named = limited().context("Steam is limiting sign-ins. Retry in 243 seconds");
+        let words = super::sign_in_words(&named.context("launch")).unwrap();
+        assert!(words.ends_with("Try again in 5 min."), "{words}");
+        assert!(
+            super::sign_in_words(&limited())
+                .unwrap()
+                .contains("a few minutes")
+        );
+        assert!(super::sign_in_words(&anyhow::anyhow!("other")).is_none());
+    }
+
     use super::*;
     /// A runtime whose other end the test plays: (runtime, requests it sends, replies to it).
     fn wired() -> (

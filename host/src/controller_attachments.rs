@@ -249,7 +249,12 @@ impl Attachments {
             }
             // The raw offer must match the kind selected for typed input.
             let typed = arrival.raw.as_ref().is_some_and(|offer| {
-                myinput::raw_family::raw_refused(game.plan, game.virtual_pad, game.supported, offer)
+                crate::controller_drivers::raw_refused(
+                    game.plan,
+                    game.virtual_pad,
+                    game.supported,
+                    offer,
+                )
             });
             if arrival.raw.is_some() && !typed && !raw_taken && reply.raw.is_none() {
                 reply.raw = Some(arrival.slot);
