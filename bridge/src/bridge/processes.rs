@@ -481,6 +481,31 @@ impl ReceiverReport {
             .map(mss_transport::ConnectStage::failure)
     }
 
+    /// A receiver that ended without a reason, as after a crash. What it wrote is in the log
+    /// (`capture_stderr`) and never shown, but for a refusal in it that the app can answer.
+    pub(super) fn unexplained(&self) -> TypedError {
+        const ATTEMPT: &str = "runtime-attempt-failed";
+        let typed = |code: &str, message: &str| TypedError {
+            category: "temporary".into(),
+            code: code.into(),
+            message: message.into(),
+            choice: None,
+            take_over: None,
+            retry_after: None,
+        };
+        if self.exit_code == Some(mss_transport::REVOKED_EXIT_CODE) {
+            let revoked = mss_transport::CloseReason::DeviceRevoked;
+            return typed("device-revoked", revoked.advice());
+        }
+        let refusal = self.stderr.lines().rev().find_map(|line| {
+            let line = line.trim().trim_start_matches("Error: ");
+            let offer = line.find(&format!("{ATTEMPT}:"));
+            let offer = offer.map(|at| typed(ATTEMPT, &line[at..]));
+            offer.or_else(|| text_error(line))
+        });
+        refusal.unwrap_or_else(|| typed("stream-failed", "The stream failed"))
+    }
+
     pub(super) fn typed_refusal(&self) -> Option<TypedError> {
         self.refusal.clone().or_else(|| {
             let reason = mss_transport::QualityRefusal::from_exit(self.exit_code)?;
@@ -512,34 +537,20 @@ pub(super) fn receiver_snapshot() -> Result<Value> {
         .map_err(|_| anyhow::anyhow!("receiver report unavailable"))?;
     if let Some(exit) = exit {
         report.record_exit(exit.code(), exit.success());
-        if report.exit_code == Some(mss_transport::REVOKED_EXIT_CODE) && report.error.is_none() {
-            report.error = Some(revoked_launch(
-                report.exit_code,
-                report.stderr.trim().to_owned(),
-            ));
-        }
     }
     let refusal = report.typed_refusal();
-    let error = refusal
-        .as_ref()
-        .map(|reason| reason.message.clone())
-        .or_else(|| {
-            (report.phase == "failed")
-                .then(|| report.named_failure())
-                .flatten()
-        })
-        .or_else(|| report.error.clone())
-        .or_else(|| {
-            (report.phase == "failed").then(|| {
-                if report.stderr.trim().is_empty() {
-                    "Receiver exited before playback completed".into()
-                } else {
-                    report.stderr.trim().to_owned()
-                }
-            })
-        });
+    let failed = report.phase == "failed";
+    let named = failed.then(|| report.named_failure()).flatten();
+    let error = match &refusal {
+        Some(reason) => Some(reason.message.clone()),
+        None => named.or_else(|| report.error.clone()),
+    };
     // Older store refusals can still arrive as text.
-    let typed = refusal.or_else(|| error.as_deref().and_then(text_error));
+    let typed = refusal.or_else(|| match &error {
+        Some(error) => text_error(error),
+        None => failed.then(|| report.unexplained()),
+    });
+    let error = error.or_else(|| typed.as_ref().map(|t| t.message.clone()));
     note_receiver_running(running || report.phase == "stopping");
     Ok(
         json!({"running":running||report.phase=="stopping","phase":if report.phase.is_empty(){"idle"}else{&report.phase},"stage":report.step("stage"),"stages":report.step("stages"),"note":report.step("note"),"progress":report.step("progress"),"error":error,"errorCode":typed.as_ref().map(|t|&t.code),"errorCategory":typed.as_ref().map(|t|&t.category),"errorChoice":typed.as_ref().and_then(|t|t.choice.as_ref()),"errorTakeOver":typed.as_ref().and_then(|t|t.take_over.as_ref()),"continuedNotice":report.continued_notice(),"endReason":report.end_reason,"exitCode":report.exit_code,"serviceNotice":report.service_notice,"picture":report.picture,"codec":report.codec,"role":report.role,"resolution":report.resolution,"summary":report.summary,"statsOverlay":state.store.settings["receiver"]["statsOverlay"],"statsOverlayEvent":state.stats_overlay_events}),
@@ -550,14 +561,12 @@ pub fn receiver_active() -> bool {
         .map(|v| v["running"] == true)
         .unwrap_or(false)
 }
+const ENDED_EARLY: &str = "receiver exited before launch acknowledgement";
 pub(super) async fn read_startup<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Result<Value> {
     let mut bytes = Vec::new();
     loop {
         let mut byte = [0];
-        ensure!(
-            reader.read(&mut byte).await? != 0,
-            "receiver exited before launch acknowledgement"
-        );
+        ensure!(reader.read(&mut byte).await? != 0, ENDED_EARLY);
         ensure!(bytes.len() < 65536, "receiver startup reply exceeds 64KiB");
         bytes.push(byte[0]);
         if byte[0] == b'\n' {
@@ -704,11 +713,13 @@ pub(super) async fn watch_receiver_startup<R: tokio::io::AsyncRead + Unpin + Sen
             if let Ok(mut status) = report.lock() {
                 status.phase = "failed".into();
                 status.refusal = error.downcast_ref::<TypedError>().cloned();
-                status.error = Some(if cleanup.is_ok() {
-                    error.to_string()
+                let words = error.to_string();
+                status.error = if cleanup.is_err() {
+                    Some("Game preparation stopped; receiver cleanup needs attention".into())
                 } else {
-                    "Game preparation stopped; receiver cleanup needs attention".into()
-                });
+                    // One that just ended is named by the snapshot.
+                    (words != ENDED_EARLY).then_some(words)
+                };
             }
         }
     }
@@ -874,17 +885,6 @@ mod log_limit_tests {
         assert_eq!(limit.admit(next + Duration::from_secs(5)), (None, true));
     }
 }
-/// `myclient` exits with `REVOKED_EXIT_CODE` when the host removed this device. The
-/// message then starts with `device-revoked:` so the app marks the host "Pair again".
-pub(super) fn revoked_launch(exit_code: Option<i32>, message: String) -> String {
-    if exit_code == Some(mss_transport::REVOKED_EXIT_CODE)
-        && !message.starts_with("device-revoked:")
-    {
-        format!("device-revoked:{message}")
-    } else {
-        message
-    }
-}
 pub(super) fn take_over_source(payload: &Value) -> Result<Option<&Value>> {
     let Some(from) = payload.get("takeOverFrom") else {
         return Ok(None);
@@ -1014,17 +1014,15 @@ pub(super) async fn start_receiver(mut command: Command, keys: &[u8]) -> Result<
         Err(error) => {
             // Reap this exact child; a rejected launch is not a running receiver.
             let cleanup = stop_receiver().await;
+            let mut error = error;
             let message = if let Ok(mut report) = report.lock() {
-                let message = if error.to_string()
-                    == "receiver exited before launch acknowledgement"
-                    && !report.stderr.trim().is_empty()
-                {
-                    report.stderr.trim().to_owned()
-                } else {
-                    error.to_string()
-                };
-                // A host that removed this device: the app marks it Pair again.
-                let message = revoked_launch(report.exit_code, message);
+                if error.to_string() == ENDED_EARLY {
+                    error = match report.named_failure() {
+                        Some(words) => anyhow::anyhow!(words),
+                        None => report.unexplained().into(),
+                    };
+                }
+                let message = error.to_string();
                 report.phase = "failed".into();
                 report.refusal = error.downcast_ref::<TypedError>().cloned();
                 report.error = Some(message.clone());
