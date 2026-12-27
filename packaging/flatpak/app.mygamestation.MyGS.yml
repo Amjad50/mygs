@@ -18,6 +18,7 @@ finish-args:
   - --allow=devel                     # Wine
   - --allow=multiarch                 # 32-bit games
   - --allow=per-app-dev-shm           # Proton's container
+  - --device=shm                      # a Steam game and its Steam core share memory there
   - --filesystem=/mnt                 # games on other drives
   - --filesystem=/media
   - --filesystem=/run/media

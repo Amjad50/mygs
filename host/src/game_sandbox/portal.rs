@@ -19,24 +19,30 @@ const NAME: &str = "org.freedesktop.portal.Flatpak";
 const PATH: &str = "/org/freedesktop/portal/Flatpak";
 
 /// `Spawn` flags of the portal.
-const SANDBOX: u32 = 4;
-const WATCH_BUS: u32 = 16;
+pub(super) const SANDBOX: u32 = 4;
+pub(super) const WATCH_BUS: u32 = 16;
 /// We see the game's processes, and it sees none of ours.
-const EXPOSE_PIDS: u32 = 32;
+pub(super) const EXPOSE_PIDS: u32 = 32;
 /// Both see each other: what Proton's container asks for.
-const SHARE_PIDS: u32 = 128;
+pub(super) const SHARE_PIDS: u32 = 128;
 /// `sandbox-flags`: what a sandbox shares with ours. Never input devices or the session's bus.
-const SHARE_DISPLAY: u32 = 1;
-const SHARE_SOUND: u32 = 2;
-const SHARE_GPU: u32 = 4;
+pub(super) const SHARE_DISPLAY: u32 = 1;
+pub(super) const SHARE_SOUND: u32 = 2;
+pub(super) const SHARE_GPU: u32 = 4;
+/// The portals, for the Steam core's starter alone.
+pub(super) const SHARE_BUS: u32 = 8;
+/// `/dev/shm`, through which a Steam game talks to its core.
+pub(super) const SHARE_MEMORY: u32 = 256;
 
 /// The flags of every sandbox, whatever its starter asked for.
-pub(super) fn limited(player: Player, flags: u32) -> u32 {
+/// `steam`: it plays with a Steam core, whose processes it shares, and not ours (`super::steam`).
+pub(super) fn limited(player: Player, steam: bool, flags: u32) -> u32 {
     let sandbox = match player {
-        Player::Here => 0,
+        Player::Here if !steam => 0,
         _ => SANDBOX,
     };
-    flags & !SHARE_PIDS | sandbox | WATCH_BUS | EXPOSE_PIDS
+    let pids = if steam { SHARE_PIDS } else { EXPOSE_PIDS };
+    flags & !(SHARE_PIDS | EXPOSE_PIDS) | sandbox | WATCH_BUS | pids
 }
 
 /// The host's folders this Flatpak may use, from its `.flatpak-info`: (path, writable). They
@@ -143,16 +149,16 @@ pub(super) fn others(allowed: &[(PathBuf, bool)], usable: impl Fn(&Path) -> bool
 }
 
 /// A real folder this user may write in: what the portal accepts to pass on.
-fn writable_folder(path: &Path) -> bool {
+pub(super) fn writable_folder(path: &Path) -> bool {
     let name = CString::new(path.as_os_str().as_encoded_bytes());
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
         && name.is_ok_and(|n| unsafe { libc::access(n.as_ptr(), libc::W_OK | libc::X_OK) } == 0)
 }
 
 /// A bus ends a connection that sends more descriptors at once (dbus-daemon's own limit).
-const DESCRIPTORS: usize = 16;
+pub(super) const DESCRIPTORS: usize = 16;
 
-fn opath(path: &Path) -> Result<OwnedFd> {
+pub(super) fn opath(path: &Path) -> Result<OwnedFd> {
     let flags = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let name = CString::new(path.as_os_str().as_encoded_bytes())?;
     let fd = unsafe { libc::open(name.as_ptr(), flags) };
@@ -347,6 +353,25 @@ impl Sandbox {
         }
     }
 
+    /// Passes on what `real` says of the ends of its sandboxes, until it or `private` is gone.
+    fn pass_exits(real: &zbus::blocking::Connection, private: zbus::Connection) -> Result<()> {
+        let exits = FlatpakProxyBlocking::new(real)?.receive_spawn_exited()?;
+        std::thread::spawn(move || {
+            for exit in exits {
+                let Ok(exit) = exit.args() else { continue };
+                let Ok(emitter) = SignalEmitter::new(&private, PATH) else {
+                    return;
+                };
+                if zbus::block_on(Portal::spawn_exited(&emitter, exit.pid, exit.exit_status))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        Ok(())
+    }
+
     fn serve(
         socket: &Path,
         address: &str,
@@ -368,6 +393,7 @@ impl Sandbox {
             supports: proxy.supports()?,
             real: real.inner().clone(),
             player,
+            steam: Arc::default(),
             started: Mutex::default(),
             shown,
         };
@@ -375,25 +401,11 @@ impl Sandbox {
             portal.supports & 1 == 1,
             "this system's Flatpak cannot show MyGS a game's processes"
         );
-        let exits = proxy.receive_spawn_exited()?;
         let connection = zbus::blocking::connection::Builder::address(address)?
             .serve_at(PATH, portal)?
             .name(NAME)?
             .build()?;
-        let private = connection.clone();
-        std::thread::spawn(move || {
-            for exit in exits {
-                let Ok(exit) = exit.args() else { continue };
-                let Ok(emitter) = SignalEmitter::new(private.inner(), PATH) else {
-                    return;
-                };
-                if zbus::block_on(Portal::spawn_exited(&emitter, exit.pid, exit.exit_status))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        });
+        Self::pass_exits(&real, connection.inner().clone())?;
         Ok(connection)
     }
 
@@ -422,6 +434,8 @@ struct Portal {
     version: u32,
     supports: u32,
     player: Player,
+    /// The Steam core this game plays with, from its first start that names one.
+    steam: Arc<Mutex<Option<super::steam::Joined>>>,
     shown: Arc<Mutex<Shown>>,
     /// The portal's process id of each sandbox, in the order of their numbers.
     started: Mutex<Vec<u32>>,
@@ -463,10 +477,41 @@ pub(super) fn holder_command(own: &Path, socket: u32, usr: bool) -> Vec<PathBuf>
 }
 
 impl Portal {
+    /// The connection to start over. A game that names a Steam core joins it, and so does all that
+    /// it starts itself. It never starts without the core it names.
+    fn real(
+        &self,
+        envs: &HashMap<String, String>,
+        private: &zbus::Connection,
+    ) -> Result<(zbus::Connection, bool)> {
+        let mut steam = self.steam.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(core) = envs.get(mygs_library::flatpak::STEAM_CORE)
+            && steam.is_none()
+        {
+            let (core, private) = (PathBuf::from(core), private.clone());
+            // On a thread of its own: it waits, and this one runs the bus.
+            let joined = std::thread::spawn(move || {
+                let joined = super::steam::join(&core)?;
+                Sandbox::pass_exits(&joined.bus, private)?;
+                anyhow::Ok(joined)
+            });
+            *steam = Some(
+                joined
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("join the core"))??,
+            );
+        }
+        Ok(match &*steam {
+            Some(joined) => (joined.bus.inner().clone(), true),
+            None => (self.real.clone(), false),
+        })
+    }
+
     /// `starter`: a variable of the process that asks.
     #[allow(clippy::too_many_arguments)]
     async fn forward(
         &self,
+        (real, steam): (zbus::Connection, bool),
         starter: impl Fn(&str) -> Option<String>,
         cwd: Vec<u8>,
         argv: Vec<Vec<u8>>,
@@ -483,6 +528,11 @@ impl Portal {
                 .chain(envs.values().map(String::as_str)),
         );
         envs.insert(super::OWNER.into(), std::process::id().to_string());
+        if steam {
+            // For the holder; Proton's container may not hand it on.
+            let core = mygs_library::flatpak::STEAM_CORE;
+            envs.entry(core.into()).or_insert_with(|| "joined".into());
+        }
         // This helper runs inside the compositor too. Only a game with every device can have one
         // that it started itself.
         let compositor = "GAMESCOPE_WAYLAND_DISPLAY";
@@ -509,10 +559,12 @@ impl Portal {
         let mut handed: BTreeMap<String, String> =
             envs.extract_if(|name, _| name.starts_with("LD_")).collect();
         handed.extend(display);
-        if self.player != Player::Here {
+        if self.player != Player::Here || steam {
             // Ours for the holder, and up to two in the options.
             let room = DESCRIPTORS.saturating_sub(fds.len() + 3);
-            self.restrict(&mut options, shared(self.player, own_display), &named, room)?;
+            let memory = if steam { SHARE_MEMORY } else { 0 };
+            let share = shared(self.player, own_display) | memory;
+            self.restrict(&mut options, share, &named, room)?;
         }
         let argv: Vec<_> = front.into_iter().chain(argv).collect();
         let mut passed: HashMap<u32, zvariant::Fd> = fds
@@ -522,11 +574,12 @@ impl Portal {
         passed.insert(number, theirs.as_fd().into());
         let pid = self
             .spawn_real(
+                &real,
                 b"/\0",
                 &argv,
                 passed,
                 &envs,
-                limited(self.player, flags),
+                limited(self.player, steam, flags),
                 &options,
             )
             .await?;
@@ -596,8 +649,10 @@ impl Portal {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn spawn_real(
         &self,
+        real: &zbus::Connection,
         cwd: &[u8],
         argv: &[Vec<u8>],
         fds: HashMap<u32, zvariant::Fd<'_>>,
@@ -618,7 +673,7 @@ impl Portal {
             .collect::<zvariant::Result<_>>()?;
         let argv: Vec<&[u8]> = argv.iter().map(Vec::as_slice).collect();
         let envs = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let real = FlatpakProxy::new(&self.real).await?;
+        let real = FlatpakProxy::new(real).await?;
         let pid = real.spawn(cwd, &argv, fds, envs, flags, options).await?;
         self.started.lock().unwrap_or_else(PoisonError::into_inner)[number] = pid;
         Ok(pid)
@@ -702,7 +757,8 @@ impl Portal {
         let started = async {
             let environ = environment(bus, header.sender().map(|name| name.as_str())).await?;
             let starter = |name: &str| variable(&environ, name);
-            self.forward(starter, cwd_path, argv, fds, envs, flags, options)
+            let real = self.real(&envs, bus)?;
+            self.forward(real, starter, cwd_path, argv, fds, envs, flags, options)
                 .await
         };
         started.await.map_err(|error| {
@@ -727,11 +783,15 @@ impl Portal {
         if let Some(sandbox) =
             ours.find(|sandbox| number.is_some() && sandbox.number.map(|n| n as usize) == number)
         {
-            let target = match signal as i32 {
-                libc::SIGKILL => sandbox.first,
-                _ => sandbox.program,
-            };
-            unsafe { libc::kill(target as i32, signal as i32) };
+            if signal as i32 != libc::SIGKILL {
+                unsafe { libc::kill(sandbox.program as i32, signal as i32) };
+                return Ok(());
+            }
+            // Its first process takes the others along, but not beside a Steam core.
+            let all = crate::game_program::descendants(Path::new("/proc"), sandbox.first);
+            for pid in all {
+                unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            }
             return Ok(());
         }
         let send = async {

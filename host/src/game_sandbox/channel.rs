@@ -26,6 +26,19 @@ pub enum Message {
         cwd: String,
         env: BTreeMap<String, String>,
     },
+    /// The Steam core's starter: its process id and start time, as its own sandbox counts them.
+    Link {
+        pid: u32,
+        start: u64,
+    },
+    /// Asks the starter for a connection to the session's bus.
+    Connect,
+    /// Make and lock what the Steam core sees beside its mounts.
+    View {
+        view: mygs_library::flatpak::SteamView,
+    },
+    /// End the program, as TERM does.
+    Stop,
     Done,
     Failed {
         error: String,

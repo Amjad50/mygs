@@ -51,6 +51,9 @@ pub(super) fn exit_code(status: i32) -> i32 {
 /// and `super::owner` finds it.
 pub fn own(program: &OsString, args: &[OsString]) -> Result<i32> {
     use crate::stream_controller_devices as devices;
+    // Beside its core it is in the stricter sandbox, whose controllers only a device view shows.
+    let steam = std::env::var_os(mygs_library::flatpak::STEAM_CORE);
+    anyhow::ensure!(steam.is_none(), "a Steam game needs its device view");
     let sandbox = super::Sandbox::start(super::Player::Here)?;
     devices::check(
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
@@ -74,8 +77,8 @@ pub fn own(program: &OsString, args: &[OsString]) -> Result<i32> {
     Ok(code)
 }
 
-static SIGNAL: AtomicU32 = AtomicU32::new(0);
-extern "C" fn note(signal: libc::c_int) {
+pub(super) static SIGNAL: AtomicU32 = AtomicU32::new(0);
+pub(super) extern "C" fn note(signal: libc::c_int) {
     SIGNAL.store(signal as u32, Ordering::Relaxed);
 }
 
