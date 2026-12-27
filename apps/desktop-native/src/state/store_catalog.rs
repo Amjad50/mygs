@@ -5,7 +5,7 @@ use super::{platforms, text};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// How many games stand before something else in the recommended mix.
+/// How many recomps of a game stand before something else in the recommended mix.
 const GAMES_BETWEEN: usize = 4;
 
 /// Where the Store is: its front, or one of its categories.
@@ -113,15 +113,6 @@ pub struct Game {
     pub name: String,
 }
 
-/// One card of the recommended mix.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pick {
-    /// A place in `Catalog::games`.
-    Game(usize),
-    /// A place in the listing.
-    Entry(usize),
-}
-
 /// One entry, read once.
 #[derive(Clone, Debug)]
 struct Entry {
@@ -151,8 +142,9 @@ pub struct Catalog {
     pub recomps: Vec<usize>,
     pub emulators: Vec<usize>,
     pub extensions: Vec<usize>,
-    /// The front: every game once, with emulators, extensions and recomps of no game among them.
-    pub mix: Vec<Pick>,
+    /// The front: each game's most recommended entry, with emulators, extensions and recomps of
+    /// no game among them.
+    pub mix: Vec<usize>,
     /// The platforms of the category, the fullest first.
     pub platforms: Vec<String>,
     /// Ids and names.
@@ -293,15 +285,16 @@ impl Catalog {
         self.sort(&mut shown, choice.sort);
 
         let mut seen = HashSet::new();
-        let first = shown.iter().filter(|&&i| {
+        let first = shown.iter().copied().filter(|&i| {
             let key = &self.entries[i].game;
             !key.is_empty() && seen.insert(key)
         });
+        let first: Vec<usize> = first.collect();
         let game = |&i: &usize| Game {
             key: self.entries[i].game.clone(),
             name: text(&items[i]["game"]).trim().to_owned(),
         };
-        let mut games: Vec<Game> = first.map(game).collect();
+        let mut games: Vec<Game> = first.iter().map(game).collect();
         if choice.sort == Sort::Name {
             games.sort_by(|a, b| a.key.cmp(&b.key));
         }
@@ -319,10 +312,10 @@ impl Catalog {
             .filter(|&i| self.entries[i].game.is_empty())
             .collect();
         others.sort_by_key(|&i| self.entries[i].kind == Kind::Recomp);
-        let mut others = others.into_iter().map(Pick::Entry);
+        let mut others = others.into_iter();
         self.mix = Vec::with_capacity(shown.len());
-        for (i, _) in games.iter().enumerate() {
-            self.mix.push(Pick::Game(i));
+        for (i, entry) in first.into_iter().enumerate() {
+            self.mix.push(entry);
             if (i + 1) % GAMES_BETWEEN == 0 {
                 self.mix.extend(others.next());
             }
@@ -483,18 +476,17 @@ mod tests {
     }
 
     #[test]
-    fn the_front_mixes_the_others_in_and_shows_no_recomp_of_a_game() {
+    fn the_front_has_one_recomp_of_each_game_and_mixes_the_others_in() {
         let catalog = read(|_| ());
-        let others = [Pick::Entry(5), Pick::Entry(7), Pick::Entry(4)];
-        let games = [0, 1, 2].map(Pick::Game);
-        assert_eq!(catalog.mix, [&games[..], &others[..]].concat());
+        let best = catalog.games.iter().map(|g| catalog.of(&g.key)[0]);
+        assert_eq!(catalog.mix, best.chain([5, 7, 4]).collect::<Vec<_>>());
         let mut items = some();
         let more = (0..6).map(|i| entry(&format!("R{i}"), &format!("Game {i}"), json!({})));
         items.extend(more);
         let mut catalog = Catalog::default();
         catalog.read(&items, &Choice::default());
-        assert_eq!(catalog.mix[4], Pick::Entry(5), "after four games");
-        assert_eq!(catalog.mix[9], Pick::Entry(7));
+        assert_eq!(catalog.mix[4], 5, "after four games");
+        assert_eq!(catalog.mix[9], 7);
     }
 
     #[test]

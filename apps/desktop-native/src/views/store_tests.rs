@@ -96,9 +96,10 @@ fn it_opens_on_its_categories_and_b_goes_to_the_library() {
     assert_eq!(focused(&app), ALL, "the first category");
     pad(&mut app, "down");
     let first = focused(&app).to_owned();
-    assert!(first.starts_with(GAME) && says(&app, "Recommended"));
+    assert!(first.starts_with(TILE) && says(&app, "Recommended"));
+    assert!(body_keys(&app).iter().all(|key| !key.starts_with(GAME)));
     pad(&mut app, "confirm");
-    assert!(focused(&app).starts_with(RECOMP));
+    assert_eq!(focused(&app), INSTALL);
     pad(&mut app, "back");
     assert_eq!(focused(&app), first);
     pad(&mut app, "back");
@@ -673,6 +674,20 @@ fn the_palette_opens_a_settings_page_in_place_of_the_store() {
 }
 
 #[test]
+fn only_a_square_picture_without_see_through_corners_fills_its_card() {
+    let art = |w: u32, h: u32, corner: u8| {
+        let mut pixels = vec![255; (w * h * 4) as usize];
+        pixels[3] = corner;
+        mark(Art::Image(iced::widget::image::Handle::from_rgba(
+            w, h, pixels,
+        )))
+    };
+    assert!(matches!(art(4, 4, 255), Art::Image(_)));
+    assert!(matches!(art(4, 4, 0), Art::Icon(_)));
+    assert!(matches!(art(8, 4, 255), Art::Icon(_)));
+}
+
+#[test]
 fn a_picture_with_a_very_long_side_is_refused_in_every_format() {
     use ::image::ImageFormat::{Jpeg, Png, WebP};
     let size = Size::new(112., 112.);
@@ -724,7 +739,7 @@ fn rich(app: &mut App, games: usize) {
 fn a_games_page_has_its_story_and_a_card_for_every_recomp() {
     let mut app = entered();
     rich(&mut app, 40);
-    pad(&mut app, "down");
+    pad(&mut app, "confirm");
     assert_eq!(
         focused(&app),
         "extstore:game:game 00",
@@ -804,11 +819,11 @@ fn a_filters_chip_chooses_and_the_same_again_takes_it_back() {
 }
 
 #[test]
-fn only_the_covers_in_sight_and_the_next_ones_are_wanted_and_built() {
+fn only_the_pictures_in_sight_and_the_next_ones_are_wanted_and_built() {
     let mut app = entered();
     rich(&mut app, 2000);
     let wanted = place::pictures(&app);
-    assert_eq!(wanted[0].1, "cover");
+    assert_eq!(wanted[0].1, "icon");
     assert!(wanted.len() < 60, "{} at once", wanted.len());
     let built = |app: &App| {
         let all = crate::accessibility::tests::labels(app);
@@ -816,7 +831,7 @@ fn only_the_covers_in_sight_and_the_next_ones_are_wanted_and_built() {
     };
     assert!(built(&app) < 80, "{} built", built(&app));
     // Far down the list what is there comes first.
-    app.focus.focus("extstore:game:game 1500");
+    app.focus.focus("extstore:item:h/ann/1500");
     drop(focus_moved(&mut app));
     let wanted: Vec<String> = place::pictures(&app).into_iter().map(|key| key.0).collect();
     assert!(wanted.contains(&"h/ann/1500".to_owned()) && !wanted.contains(&"h/ann/3".to_owned()));

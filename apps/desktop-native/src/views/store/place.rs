@@ -2,9 +2,9 @@
 //! reading of pictures all go by these places, so only what is in sight is built and read.
 use super::*;
 use crate::state::ext_store::has;
-use crate::state::store_catalog::Pick;
 use crate::ui::game_card;
 use iced::widget::scrollable::AbsoluteOffset;
+use std::ops::Range;
 
 const HEADING: f32 = tokens::SPACE_10;
 /// Between two parts of the front.
@@ -18,7 +18,7 @@ pub(super) struct Geometry {
     /// Covers beside each other, and how wide one is.
     pub covers: usize,
     pub cover: f32,
-    /// The same of the recomps' cards.
+    /// The same of the add-ons' cards.
     pub cols: usize,
     pub card: f32,
     /// Where the list begins, and how much of it is in sight.
@@ -61,9 +61,9 @@ pub(super) fn geometry(app: &App) -> Geometry {
 pub(super) enum Part<'a> {
     Categories,
     Heading(String),
-    /// One line of covers.
-    Covers(Vec<Pick>),
-    /// One line of recomps' cards.
+    /// One line of games' covers, as places in the catalogue.
+    Covers(Range<usize>),
+    /// One line of add-ons' cards, as places in the listing.
     Cards(&'a [usize]),
 }
 
@@ -88,15 +88,14 @@ pub(super) fn nothing(app: &App) -> bool {
         }
 }
 
-fn covers<'a>(out: &mut Vec<(f32, Part<'a>)>, g: &Geometry, picks: impl Iterator<Item = Pick>) {
+fn covers(out: &mut Vec<(f32, Part<'_>)>, g: &Geometry, games: usize) {
     let height = game_card::height(g.cover) + tokens::GRID_GAP_X;
-    let picks: Vec<Pick> = picks.collect();
-    let lines = picks.chunks(g.covers);
-    out.extend(lines.map(|line| (height, Part::Covers(line.to_vec()))));
+    let lines = (0..games).step_by(g.covers);
+    out.extend(lines.map(|i| (height, Part::Covers(i..games.min(i + g.covers)))));
 }
 
 fn cards<'a>(out: &mut Vec<(f32, Part<'a>)>, g: &Geometry, items: &'a [usize]) {
-    let height = tokens::RECOMP_HEIGHT + tokens::GRID_GAP_X;
+    let height = tokens::ADD_ON_HEIGHT + tokens::GRID_GAP_X;
     let lines = items.chunks(g.cols);
     out.extend(lines.map(|line| (height, Part::Cards(line))));
 }
@@ -106,25 +105,20 @@ pub(super) fn blocks<'a>(app: &'a App, g: &Geometry) -> Vec<Block<'a>> {
     let state = &app.store.state;
     let catalog = &state.catalog;
     let heading = |key: &str| (HEADING, Part::Heading(i18n::t(app.language, key)));
-    let games = || (0..catalog.games.len()).map(Pick::Game);
-    let entries = |items: &'a [usize]| items.iter().map(|&i| Pick::Entry(i));
     let mut out = Vec::new();
     if searching(app) {
         if !catalog.games.is_empty() {
             out.push(heading("extstore.kind.games"));
-            covers(&mut out, g, games());
-        }
-        if !catalog.recomps.is_empty() {
-            out.push(heading("extstore.kind.recomp"));
-            cards(&mut out, g, &catalog.recomps);
+            covers(&mut out, g, catalog.games.len());
         }
         for (words, items) in [
+            ("extstore.kind.recomp", &catalog.recomps),
             ("extstore.kind.emulator", &catalog.emulators),
             ("extstore.kind.extension", &catalog.extensions),
         ] {
             if !items.is_empty() {
                 out.push(heading(words));
-                covers(&mut out, g, entries(items));
+                cards(&mut out, g, items);
             }
         }
     } else {
@@ -133,13 +127,13 @@ pub(super) fn blocks<'a>(app: &'a App, g: &Geometry) -> Vec<Block<'a>> {
                 out.push((tokens::STORE_CATEGORY + PART, Part::Categories));
                 if !catalog.mix.is_empty() {
                     out.push(heading("extstore.recommended"));
-                    covers(&mut out, g, catalog.mix.iter().copied());
+                    cards(&mut out, g, &catalog.mix);
                 }
             }
-            Mode::Games => covers(&mut out, g, games()),
+            Mode::Games => covers(&mut out, g, catalog.games.len()),
             Mode::Recomps => cards(&mut out, g, &catalog.recomps),
-            Mode::Emulators => covers(&mut out, g, entries(&catalog.emulators)),
-            Mode::Extensions => covers(&mut out, g, entries(&catalog.extensions)),
+            Mode::Emulators => cards(&mut out, g, &catalog.emulators),
+            Mode::Extensions => cards(&mut out, g, &catalog.extensions),
             Mode::Mods => {}
         }
     }
@@ -158,12 +152,8 @@ pub(super) fn entry_key(item: &Value) -> String {
     format!("{TILE}{}", string(&item["repository"]))
 }
 
-pub(super) fn pick_key(app: &App, pick: Pick) -> String {
-    let state = &app.store.state;
-    match pick {
-        Pick::Game(i) => format!("{GAME}{}", state.catalog.games[i].key),
-        Pick::Entry(i) => entry_key(state.at(i)),
-    }
+pub(super) fn game_key(app: &App, game: usize) -> String {
+    format!("{GAME}{}", app.store.state.catalog.games[game].key)
 }
 
 /// How wide one of the front's large buttons is.
@@ -187,12 +177,12 @@ pub(super) fn list(app: &App, g: &Geometry) -> Vec<(String, Rect, &'static str)>
                 let rect = at(i, category_width(g), COVER_GAP, tokens::STORE_CATEGORY);
                 (format!("{MODE}{}", mode.id()), rect, "extstore-categories")
             })),
-            Part::Covers(picks) => out.extend(picks.into_iter().enumerate().map(|(i, pick)| {
+            Part::Covers(games) => out.extend(games.enumerate().map(|(i, game)| {
                 let rect = at(i, g.cover, COVER_GAP, game_card::height(g.cover));
-                (pick_key(app, pick), rect, "extstore-grid")
+                (game_key(app, game), rect, "extstore-grid")
             })),
             Part::Cards(items) => out.extend(items.iter().enumerate().map(|(i, &item)| {
-                let rect = at(i, g.card, tokens::GRID_GAP_X, tokens::RECOMP_HEIGHT);
+                let rect = at(i, g.card, tokens::GRID_GAP_X, tokens::ADD_ON_HEIGHT);
                 (entry_key(state.at(item)), rect, "extstore-grid")
             })),
         }
@@ -250,10 +240,9 @@ pub(super) fn pictures(app: &App) -> Vec<Image> {
     for block in within(blocks(app, &g), app.store.scroll, 2. * g.extent) {
         match block.part {
             Part::Heading(_) | Part::Categories => {}
-            Part::Covers(picks) => out.extend(picks.into_iter().filter_map(|pick| match pick {
-                Pick::Game(i) => game_picture(app, &state.catalog.games[i].key, "cover"),
-                Pick::Entry(i) => icon(state.at(i)),
-            })),
+            Part::Covers(games) => out.extend(
+                games.filter_map(|i| game_picture(app, &state.catalog.games[i].key, "cover")),
+            ),
             Part::Cards(items) => out.extend(items.iter().filter_map(|&i| icon(state.at(i)))),
         }
     }

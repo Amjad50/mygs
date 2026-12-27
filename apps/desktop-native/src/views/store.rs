@@ -119,7 +119,7 @@ fn pump(app: &mut App) -> Task<Message> {
             "logo" => tokens::ENTRY_LOGO * 2.,
             "cover" => Size::new(tokens::TILE_WIDTH, tokens::TILE_COVER_HEIGHT) * 2.,
             "hero" | STORY => tokens::STORE_WIDE,
-            _ => Size::new(tokens::ENTRY_ICON, tokens::ENTRY_ICON) * 2.,
+            _ => Size::new(tokens::ADD_ON_HEIGHT, tokens::ADD_ON_HEIGHT) * 2.,
         };
         let (op, payload) = if key.1 == STORY {
             let path = format!("/mygs/v1/art/{}/background", key.0);
@@ -129,12 +129,15 @@ fn pump(app: &mut App) -> Task<Message> {
             let payload = json!({"repository": key.0, "which": key.1});
             ("extensions.store.image", payload)
         };
+        let icon = key.1 == "icon";
         Task::perform(
             async move {
                 let reply = bridge::call(op, payload).await.ok()?;
-                tokio::task::spawn_blocking(move || picture(&reply, size))
-                    .await
-                    .ok()?
+                let read = move || {
+                    let art = picture(&reply, size)?;
+                    Some(if icon { mark(art) } else { art })
+                };
+                tokio::task::spawn_blocking(read).await.ok()?
             },
             move |art| Message::Store(Msg::Picture(key.clone(), art)),
         )
@@ -202,6 +205,27 @@ fn picture(reply: &Value, size: Size) -> Option<Art> {
     reader.into_decoder().ok()?;
     let url = format!("data:{kind};base64,{data}");
     decode(&url, size.width as u32, size.height as u32)
+}
+
+/// An add-on's picture that cannot fill a square, as one with see-through corners, is an icon:
+/// it stands whole on a ground.
+fn mark(art: Art) -> Art {
+    let Art::Image(iced::widget::image::Handle::Rgba {
+        width: w,
+        height: h,
+        pixels,
+        ..
+    }) = &art
+    else {
+        return art;
+    };
+    let (w, h) = (*w as usize, *h as usize);
+    let corners = [0, w - 1, w * (h - 1), w * h - 1];
+    let whole = corners.iter().all(|i| pixels[i * 4 + 3] > 200);
+    match art {
+        Art::Image(handle) if w != h || !whole => Art::Icon(handle),
+        art => art,
+    }
 }
 
 /// Goes to the Store.

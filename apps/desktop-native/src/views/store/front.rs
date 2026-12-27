@@ -1,10 +1,9 @@
 //! The Store's lists: the front with its categories and the recommended mix, a category, and what
 //! a search finds. Only the parts in sight are built.
 use super::place::{Block, COVER_GAP, Geometry, Part, blocks, category_width, entry_key};
-use super::place::{game_picture, pick_key};
+use super::place::{game_key, game_picture};
 use super::*;
-use crate::state::store_catalog::Pick;
-use crate::ui::game_card::{self, GameCard, Recomp};
+use crate::ui::game_card::{self, AddOn, GameCard, Recomp};
 use crate::views::library::fallback;
 use iced::widget::column;
 
@@ -164,40 +163,20 @@ fn stand_in<'a>(name: &str, width: f32) -> Element<'a, Message> {
     fallback::caption(ui::shorten(name, fits), width, false)
 }
 
-/// A game's cover, or an emulator's or extension's picture in the middle of one.
-fn cover<'a>(app: &'a App, g: &Geometry, pick: Pick, p: Palette) -> Element<'a, Message> {
+fn cover<'a>(app: &'a App, g: &Geometry, i: usize, p: Palette) -> Element<'a, Message> {
     let state = &app.store.state;
-    let key = pick_key(app, pick);
+    let key = game_key(app, i);
     let lit = lit(app, &key);
-    let size = Size::new(tokens::STORE_MARK, tokens::STORE_MARK);
-    let ground = fallback::ground(false);
-    let (art, mark, name, platform, said) = match pick {
-        Pick::Game(i) => {
-            let game = &state.catalog.games[i];
-            let art = game_picture(app, &game.key, "cover");
-            let art = art.and_then(|art| app.store.art.get(&art));
-            // The chosen platform, else its most recommended entry's.
-            let chosen = state.choice().platform.clone();
-            let platform = chosen.or_else(|| first_of(app, &game.key, "origin"));
-            let name = art.is_none().then(|| stand_in(&game.name, g.cover));
-            (art, name, game.name.clone(), platform, String::new())
-        }
-        Pick::Entry(i) => {
-            let item = state.at(i);
-            let art = app.store.art.get(&image(item, "icon"));
-            let mark = entry::picture(art, kind_icon(&item["type"]), size, p);
-            let platform = Some(string(&item["origin"])).filter(|p| !p.is_empty());
-            let said = state_words(app, item);
-            let said = said.unwrap_or_default();
-            (None, Some(mark), string(&item["name"]), platform, said)
-        }
-    };
+    let game = &state.catalog.games[i];
+    let art = game_picture(app, &game.key, "cover");
+    let art = art.and_then(|art| app.store.art.get(&art));
+    // The chosen platform, else its most recommended entry's.
+    let chosen = state.choice().platform.clone();
     let card = GameCard {
-        art: Some(art.unwrap_or(ground)),
-        mark,
-        name,
-        platform,
-        state: said,
+        art: Some(art.unwrap_or(fallback::ground(false))),
+        mark: art.is_none().then(|| stand_in(&game.name, g.cover)),
+        name: game.name.clone(),
+        platform: chosen.or_else(|| first_of(app, &game.key, "origin")),
         width: g.cover,
         lit,
         lifted: lit || app.input.hovering(&key),
@@ -205,7 +184,36 @@ fn cover<'a>(app: &'a App, g: &Geometry, pick: Pick, p: Palette) -> Element<'a, 
     hot(game_card::game(card, p, send(&key)), &key)
 }
 
-/// One recomp's card. On its game's page it says whose work it is, in a list also which game.
+/// An add-on's card in a list.
+fn add_on<'a>(app: &'a App, item: &Value, p: Palette) -> Element<'a, Message> {
+    let key = entry_key(item);
+    let filled = |field: &str| Some(string(&item[field])).filter(|v| !v.is_empty());
+    // A launcher stands among the recomps.
+    let kind = match item["type"].as_str() {
+        Some("emulator") => "emulator",
+        Some("extension") => "extension",
+        Some("store") => "store",
+        _ => "recomp",
+    };
+    let does = || {
+        let words = filled("description")?;
+        Some(words.split(". ").next()?.trim_end_matches('.').to_owned())
+    };
+    let card = AddOn {
+        art: app.store.art.get(&image(item, "icon")),
+        icon: kind_icon(&item["type"]),
+        name: string(&item["name"]),
+        about: filled("game").or_else(does).unwrap_or_default(),
+        platform: filled("origin"),
+        kind: i18n::t(app.language, &format!("extstore.type.{kind}")),
+        state: state_words(app, item),
+        lifted: lit(app, &key) || app.input.hovering(&key),
+        mirrored: i18n::direction(app.language) == i18n::Direction::Rtl,
+    };
+    hot(game_card::add_on(card, p, send(&key)), &key)
+}
+
+/// One recomp's card on its game's page.
 pub(super) fn card<'a>(
     app: &'a App,
     item: &Value,
@@ -225,7 +233,6 @@ pub(super) fn card<'a>(
     ];
     let by = filled("publisher");
     let by = by.map(|name| i18n::t_with(app.language, "extstore.by", &[("name", &name)]));
-    let game = filled("game").filter(|_| app.store.state.game.is_none());
     let lit = lit(app, &key);
     let features = item["features"].as_array().into_iter().flatten();
     let card = game_card::recomp(
@@ -233,7 +240,7 @@ pub(super) fn card<'a>(
             art: app.store.art.get(&image(item, "icon")),
             icon: kind_icon(&item["type"]),
             name: string(&item["name"]),
-            by: game.or(by).unwrap_or_default(),
+            by: by.unwrap_or_default(),
             platform: filled("origin"),
             facts: facts
                 .into_iter()
@@ -255,12 +262,11 @@ fn part<'a>(app: &'a App, g: &Geometry, part: Part<'a>, p: Palette) -> Element<'
     match part {
         Part::Categories => categories(app, g),
         Part::Heading(words) => ui::page::section_header(words, None, None, p),
-        Part::Covers(picks) => row(picks.into_iter().map(|pick| cover(app, g, pick, p)))
+        Part::Covers(games) => row(games.map(|game| cover(app, g, game, p)))
             .spacing(COVER_GAP)
             .into(),
         Part::Cards(items) => row(items.iter().map(|&i| {
-            let item = app.store.state.at(i);
-            container(card(app, item, entry_key(item), p))
+            container(add_on(app, app.store.state.at(i), p))
                 .width(g.card)
                 .into()
         }))
@@ -362,10 +368,9 @@ fn body<'a>(app: &'a App, g: &Geometry, p: Palette) -> Element<'a, Message> {
         return nothing(app, p);
     }
     if state.waiting() {
-        let tall = g.cover / tokens::TILE_ASPECT;
-        let cards = (0..g.covers).map(|_| ui::empty::skeleton(g.cover, tall, p));
+        let cards = (0..g.cols).map(|_| ui::empty::skeleton(g.card, tokens::ADD_ON_HEIGHT, p));
         let words = i18n::t(language, "common.loading");
-        let page = column![categories(app, g), row(cards).spacing(COVER_GAP)];
+        let page = column![categories(app, g), row(cards).spacing(tokens::GRID_GAP_X)];
         let cards = room(page.spacing(tokens::SPACE_10).into());
         return crate::accessibility::status(cards, || words);
     }

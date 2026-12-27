@@ -20,10 +20,7 @@ pub const SCENES: &[Scene] = &[
         r.send(Message::Store(Msg::Reply(Then::Listed, failed)));
         r.land();
     }),
-    Scene("store/games", "as", |r| {
-        front(r);
-        r.pad("confirm");
-    }),
+    Scene("store/games", "as", games),
     Scene("store/recomps", "asm", |r| {
         front(r);
         r.pads(&["right", "confirm"]);
@@ -63,7 +60,7 @@ pub const SCENES: &[Scene] = &[
     }),
     Scene("store/game", "*mz", game_page),
     Scene("store/game-bare", "s", |r| {
-        front(r);
+        games(r);
         r.focus(&format!("extstore:game:{}", named(7)));
         r.pad("confirm");
     }),
@@ -287,9 +284,14 @@ fn named(i: usize) -> String {
     title(i)["title"].as_str().unwrap().to_lowercase()
 }
 
+fn games(r: &mut Room) {
+    front(r);
+    r.pad("confirm");
+}
+
 /// The page of the game that has the most recomps, with what is told of it.
 fn game_page(r: &mut Room) {
-    front(r);
+    games(r);
     r.focus(&format!("extstore:game:{}", named(3)));
     r.pad("confirm");
     let story = json!({"ok": true, "source": "Wikipedia", "pictures": ["one", "two", "three"],
