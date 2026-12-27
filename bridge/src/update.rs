@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod install;
-use install::Kind;
 pub(crate) use install::restart_waits;
+pub(crate) use install::{Kind, current as current_kind, exclusive};
 pub use install::{fetch_components, install, restart, status};
 
 const RELEASES: &str = "https://files.mygamestation.app/updates/releases.json";
@@ -103,13 +103,17 @@ fn verify(file: &Path, sum: &str) -> Result<()> {
 pub(crate) const COPIES: &str = ".local/opt/mygs-appimage";
 
 /// The AppImage file this app was started from, when it runs from the AppImage's copy in
-/// `~/.local/opt/mygs-appimage/` (packaging/AppRun). Packaged installs return None.
+/// `~/.local/opt/mygs-appimage/` (packaging/AppRun). Packaged installs return None. A program
+/// that runs since before `setup.apply` moved the file finds it at its place.
 fn appimage(env: Option<&str>, exe: &Path, home: &Path) -> Option<PathBuf> {
-    let path = PathBuf::from(env?);
-    (path.is_absolute()
-        && exe.starts_with(home.join(COPIES))
-        && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()))
-    .then_some(path)
+    let started = PathBuf::from(env?);
+    [started, crate::setup::place(home)]
+        .into_iter()
+        .find(|path| {
+            path.is_absolute()
+                && exe.starts_with(home.join(COPIES))
+                && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+        })
 }
 
 pub(crate) fn current_appimage() -> Option<PathBuf> {
@@ -166,7 +170,7 @@ pub fn check(channel: &str) -> Result<Value> {
         bail!("Could not check for updates.");
     };
     let list = releases()?;
-    offer(&list, current, channel == "testing", &install::current())
+    offer(&list, current, channel == "testing", &current_kind())
 }
 
 fn offer(list: &Value, current: &str, prerelease: bool, kind: &Kind) -> Result<Value> {

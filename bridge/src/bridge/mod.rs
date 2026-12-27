@@ -41,7 +41,7 @@ pub use host_ops::*;
 pub(crate) use management::*;
 pub use processes::*;
 pub use shortcut::repoint_entries;
-pub(crate) use shortcut::{quote, write_entry};
+pub(crate) use shortcut::{applications, quote, write_entry};
 mod wake;
 use remote::*;
 pub use stores::*;
@@ -218,9 +218,11 @@ fn read_store() -> Result<Store> {
         // No size limit: the settings must load.
         serde_json::from_slice(&private_read(&path, u64::MAX)?)?
     } else {
-        Store {
-            settings: default_settings(),
-        }
+        // Only somebody new has no file yet: the app opens the onboarding while this names a step.
+        // The app saves the step it is at, and "done" at the end.
+        let mut settings = default_settings();
+        settings["onboarding"] = json!("start");
+        Store { settings }
     };
     store.settings = normalized_settings(store.settings)?;
     Ok(store)
@@ -660,6 +662,8 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             local_only(&p, "Set up games on their own device")?;
             forward(op, &p).await
         }
+        "setup.needs" => crate::setup::needs(&p).await,
+        "setup.apply" => crate::setup::apply(&p).await,
         op if op.starts_with("steam.") => steam_dispatch(op, &p).await,
         op if op.starts_with("local.") || op.starts_with("identity.") => {
             crate::local_management::dispatch(op, &p).await

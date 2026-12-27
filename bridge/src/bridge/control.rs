@@ -485,6 +485,9 @@ pub(super) fn control_limit(kind: &str) -> Duration {
     Duration::from_secs(
         if matches!(kind, "local.disc.mount" | "local.disc.unmount") {
             90
+        } else if kind == "local.scan" {
+            // The host looks through a folder for at most 20 s.
+            45
         } else if matches!(kind, "identity.art" | "identity.set") {
             // The host downloads the images these name.
             120

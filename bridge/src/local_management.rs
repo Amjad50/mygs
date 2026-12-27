@@ -25,7 +25,7 @@ pub(crate) fn request(op: &str, payload: &Value) -> Result<Value> {
             "platform",
             "environmentId",
         ],
-        "local.inspect" | "local.fix_executable" => &["path"],
+        "local.inspect" | "local.scan" | "local.fix_executable" => &["path"],
         "local.update" => &[
             "gameId",
             "name",

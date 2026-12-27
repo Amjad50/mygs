@@ -15,6 +15,7 @@ pub mod log_file;
 pub mod machine_name;
 pub mod programs;
 pub mod progress;
+pub mod scan;
 pub mod secret_tool;
 pub mod settings_page;
 pub mod settings_registry;
