@@ -154,7 +154,7 @@ mod tests {
         );
         // Root opens everything, so there the refused node cannot be made.
         if unsafe { libc::getuid() } != 0 {
-            let closed = std::fs::Permissions::from_mode(0);
+            let closed = std::fs::Permissions::from_mode(0o000);
             std::fs::set_permissions(dev.path().join("uhid"), closed).unwrap();
             assert_eq!(
                 states(&read(None))[..2],

@@ -46,6 +46,14 @@ The size reporters in `mss/vulkan-layer` are MIT C code and contain Khronos Vulk
 | Lucide icons | ISC, parts MIT | `apps/desktop-native/assets/icons/`, Android drawables |
 | Kenney Input Prompts | CC0-1.0 | Controller prompts |
 
+Only in the Flatpak, from the pinned sources in its manifest `packaging/flatpak/app.mygamestation.MyGS.yml`, because its runtime lacks them:
+
+| What | Licence | For |
+| --- | --- | --- |
+| PipeWire, WirePlumber (with Lua) | MIT | The private sound of each game |
+| Xwayland, libXRes, libXmu, libXfont2, libxcvt, libfontenc, font-util | MIT and similar X.Org licences | Streamscope |
+| `libnvrtc` of the CUDA Toolkit | [NVIDIA's CUDA EULA](https://docs.nvidia.com/cuda/eula/index.html), proprietary; unchanged, its text is in the package | Keeping frames on an NVIDIA GPU |
+
 Each of the downloaded tools is checked against a pinned SHA-256. Its licence and where it came from are beside it: in the package,
 or for a store part in its release. The licences of the Rust libraries are in `licenses/third-party.tar.xz` of the package.
 

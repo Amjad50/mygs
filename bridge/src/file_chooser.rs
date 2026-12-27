@@ -113,6 +113,47 @@ fn options(kind: Pick, token: &str) -> (&'static str, HashMap<&'static str, Valu
 type Response = (u32, HashMap<String, OwnedValue>);
 
 fn request(kind: Pick, title: &str) -> Result<Response> {
+    ask(|bus, token| {
+        let (method, options) = options(kind, token);
+        // Shortcut: no parent handle yet, so the dialog is independent of the window.
+        bus.call_method(
+            Some(PORTAL),
+            DESKTOP,
+            Some("org.freedesktop.portal.FileChooser"),
+            method,
+            &("", title, options),
+        )
+    })
+}
+
+/// Asks the desktop whether MyGS may start at login, or tells it to stop that. A Flatpak cannot
+/// write the desktop's own autostart entry. True when the desktop does as asked.
+pub(crate) fn autostart(enabled: bool) -> Result<bool> {
+    let (code, mut fields) = ask(|bus, token| {
+        let options = HashMap::from([
+            ("handle_token", Value::from(token)),
+            ("reason", Value::from("Start MyGS when you sign in")),
+            ("autostart", Value::from(enabled)),
+            ("commandline", Value::from(vec!["mygs", "--tray"])),
+        ]);
+        bus.call_method(
+            Some(PORTAL),
+            DESKTOP,
+            Some("org.freedesktop.portal.Background"),
+            "RequestBackground",
+            &("", options),
+        )
+    })?;
+    let set = fields
+        .remove("autostart")
+        .is_some_and(|v| bool::try_from(v).is_ok_and(|v| v == enabled));
+    Ok(code == 0 && set)
+}
+
+/// One portal request: `call` starts it with the token it is given.
+fn ask(
+    call: impl FnOnce(&zbus::blocking::Connection, &str) -> zbus::Result<zbus::Message>,
+) -> Result<Response> {
     let bus = Builder::session()?
         .method_timeout(Duration::from_secs(5))
         .build()?;
@@ -142,18 +183,7 @@ fn request(kind: Pick, title: &str) -> Result<Response> {
             .build(),
     )?;
     let messages = MessageIterator::from(&bus);
-    let (method, options) = options(kind, &token);
-    // Shortcut: no parent handle yet, so the dialog is independent of the window.
-    let handle: OwnedObjectPath = bus
-        .call_method(
-            Some(PORTAL),
-            DESKTOP,
-            Some("org.freedesktop.portal.FileChooser"),
-            method,
-            &("", title, options),
-        )?
-        .body()
-        .deserialize()?;
+    let handle: OwnedObjectPath = call(&bus, &token)?.body().deserialize()?;
     ensure!(handle.as_str() == path, "unexpected portal request handle");
     // Shortcut: no timeout while the user is choosing.
     for message in messages {

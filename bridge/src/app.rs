@@ -282,6 +282,16 @@ fn autostart(payload: Value) -> Result<Value, String> {
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
             .ok_or("Configuration directory unavailable")?
     };
+    if mygs_library::flatpak::inside()
+        && let Some(enabled) = payload.get("enabled").and_then(Value::as_bool)
+    {
+        // The entry below then only remembers the answer: no desktop reads it there.
+        match crate::file_chooser::autostart(enabled) {
+            Ok(true) => {}
+            Ok(false) => return Err("The desktop did not allow it".into()),
+            Err(error) => return Err(format!("{error:#}")),
+        }
+    }
     autostart_with_config(payload, &identity, &config, launcher_exec)
 }
 
