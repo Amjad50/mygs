@@ -20,6 +20,13 @@ class GradientCacheTest{
   assertEquals(listOf(file.name),temp.root.list()!!.toList())
  }
 
+ /** A file an earlier version wrote, one big-endian number at a time, still reads. */
+ @Test fun readsTheFormatOnDisk(){
+  val file=File(temp.root,"gradient")
+  java.io.DataOutputStream(java.util.zip.GZIPOutputStream(file.outputStream())).use{out->listOf(7,2,2).forEach(out::writeInt);colors.forEach(out::writeInt)}
+  assertArrayEquals(colors,readGradient(file,7,2,2))
+ }
+
  @Test fun rejectsOtherVersionsAndSizes(){
   val file=File(temp.root,"gradient")
   writeGradient(file,7,2,2,colors)

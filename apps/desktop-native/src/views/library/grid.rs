@@ -2,6 +2,51 @@
 use super::*;
 use crate::i18n::tr;
 use iced::widget::column;
+
+/// What a title's cover shows now.
+pub(super) struct Face<'a> {
+    art: Option<&'a Art>,
+    /// `art` or its grey copy.
+    pub shown: Option<&'a Art>,
+    waits: bool,
+    plays: bool,
+    grey: bool,
+    job: Option<&'a crate::state::downloads::Job>,
+    progress: Option<ui::tile::TileProgress>,
+}
+
+pub(super) fn face<'a>(app: &'a App, title: &Title) -> Face<'a> {
+    let game = &app.library.games[title.first];
+    let art = app.covers.art.get(&game.key());
+    // In colour as long as another copy plays, whichever copy the owner chose.
+    let waits = app.library.title_needs_setup(title);
+    let plays = playable(game) || (game.needs_setup() && game.online && !waits);
+    // The stand-in cover has no colour to sweep in (`.cover-color` needs the art).
+    let job = download::job_for(app, game);
+    let progress = job.map(|job| {
+        let progress = download::tile_progress(game, job);
+        ui::tile::TileProgress {
+            fraction: if art.is_some() { progress.fraction } else { 0. },
+            ..progress
+        }
+    });
+    let grey = !plays && grey_cover(game, progress.is_some_and(|p| p.clock) && art.is_some());
+    let shown = if grey {
+        app.covers.grey.get(&game.key()).or(art)
+    } else {
+        art
+    };
+    Face {
+        art,
+        shown,
+        waits,
+        plays,
+        grey,
+        job,
+        progress,
+    }
+}
+
 pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<'a, Message> {
     let palette = tokens::DARK;
     let library = &app.library;
@@ -28,27 +73,18 @@ pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<
     let key = tile_key(title);
     let favorite = library.marked(title, Mark::Favorite);
     let hidden = library.marked(title, Mark::Hidden);
-    let art = app.covers.art.get(&game.key());
-    // In colour as long as another copy plays, whichever copy the owner chose.
-    let waits = library.title_needs_setup(title);
-    let plays = playable(game) || (game.needs_setup() && game.online && !waits);
+    let Face {
+        art,
+        shown,
+        waits,
+        plays,
+        grey,
+        job,
+        progress,
+    } = face(app, title);
     let dimmed =
         !game.installed() && !plays && !waits && !library.downloading.contains(&game.key());
     let name = titles::title_name(&library.games, title, title.first);
-    // The stand-in cover has no colour to sweep in (`.cover-color` needs the art).
-    let progress = download::job_for(app, game).map(|job| {
-        let progress = download::tile_progress(game, job);
-        ui::tile::TileProgress {
-            fraction: if art.is_some() { progress.fraction } else { 0. },
-            ..progress
-        }
-    });
-    let grey = !plays && grey_cover(game, progress.is_some_and(|p| p.clock) && art.is_some());
-    let shown = if grey {
-        app.covers.grey.get(&game.key()).or(art)
-    } else {
-        art
-    };
     let fallback_name = art.is_none().then(|| name.clone());
     let tile = tile::tile(
         TileView {
@@ -73,7 +109,6 @@ pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<
             more: marker.as_ref().map_or(0, |m| m.more),
             host: None,
             words: TileWords {
-                hidden: tr("Hidden").into(),
                 offline: tr("Offline").into(),
                 playing: tr("Playing").into(),
             },
@@ -100,7 +135,7 @@ pub(super) fn tile_view<'a>(app: &'a App, title: &Title, width: f32) -> Element<
     let tile = iced::widget::mouse_area(tile)
         .on_right_press(Message::Library(Msg::Context(title.key.clone())))
         .into();
-    let tile = download::overlay(app, game, width, ui::bound(&key, tile));
+    let tile = download::overlay(app, game, job, width, ui::bound(&key, tile));
     if crate::accessibility::enabled()
         && let Some(launch) = app.game.launch.as_ref().filter(|l| l.game == game.key())
     {
@@ -132,28 +167,88 @@ pub(super) fn pitch(width: f32) -> f32 {
     width / tokens::TILE_ASPECT + tokens::SPACE_3 + tokens::FIELD_LINE + tokens::GRID_GAP_Y
 }
 
+/// How high a title's tile is: its cover and the lines of its name.
+pub(super) fn tile_height(app: &App, title: &Title, width: f32) -> f32 {
+    let name = titles::title_name(&app.library.games, title, title.first);
+    width / tokens::TILE_ASPECT + tokens::SPACE_3 + tile::name_height(&name, width)
+}
+
+fn row_height(app: &App, titles: &[Title], width: f32) -> f32 {
+    let tiles = titles.iter().map(|title| tile_height(app, title, width));
+    tiles.fold(0., f32::max)
+}
+
 /// Where a row starts under the grid's padding, and how high it is with its names.
 pub(super) fn row_at(app: &App, shelf: &[Title], row: usize) -> (f32, f32) {
     let (columns, width, _) = grid_metrics(app);
-    let games = &app.library.games;
-    let height = |titles: &[Title]| {
-        let name = |t: &Title| tile::name_height(&titles::title_name(games, t, t.first), width);
-        let names = titles.iter().map(name).fold(tokens::FIELD_LINE, f32::max);
-        width / tokens::TILE_ASPECT + tokens::SPACE_3 + names
-    };
-    let mut rows = shelf.chunks(columns).map(height);
+    let mut rows = shelf
+        .chunks(columns)
+        .map(|titles| row_height(app, titles, width));
     let above = rows.by_ref().take(row).map(|h| h + tokens::GRID_GAP_Y);
     (above.sum(), rows.next().unwrap_or_default())
 }
 
+/// The part of a list that is worth building: what the window shows and one window more on each
+/// side. The rest only keeps its place, so a large library costs no more than a small one.
+pub(super) struct Reach<'a> {
+    app: &'a App,
+    from: f32,
+    to: f32,
+}
+
+impl<'a> Reach<'a> {
+    /// `at` is the offset last told, which can lie past the end of a list that got shorter.
+    pub(super) fn new(app: &'a App, at: f32, window: f32, length: f32) -> Self {
+        let at = at.min(length - window).max(0.);
+        Self {
+            app,
+            from: at - window,
+            to: at + 2. * window,
+        }
+    }
+
+    /// Also what the cover flight starts from, what the pointer has yet to leave, and the whole
+    /// list for a screen reader.
+    pub(super) fn holds(&self, start: f32, size: f32, titles: &[Title]) -> bool {
+        let app = self.app;
+        let hovered = app.input.hovered.as_deref();
+        let hovered = hovered.and_then(|key| key.strip_prefix("tile:"));
+        (start < self.to && start + size > self.from)
+            || crate::accessibility::enabled()
+            || titles.iter().any(|title| {
+                app.library.focused.as_ref() == Some(&title.key)
+                    || hovered == Some(title.key.as_str())
+            })
+    }
+}
+
 pub(super) fn grid<'a>(app: &'a App, shelf: &[Title]) -> Element<'a, Message> {
     let (columns, tile_width, inset) = grid_metrics(app);
-    let rows = shelf.chunks(columns).map(|chunk| {
-        chunk
-            .iter()
-            .fold(row![].spacing(tokens::GRID_GAP_X), |line, title| {
-                line.push(tile_view(app, title, tile_width))
-            })
+    let heights: Vec<_> = shelf
+        .chunks(columns)
+        .map(|titles| row_height(app, titles, tile_width))
+        .collect();
+    let head = grid_header(app) + tokens::GRID_TOP;
+    let length = head + heights.iter().map(|h| h + tokens::GRID_GAP_Y).sum::<f32>();
+    let reach = Reach::new(app, scrolled(app).1, app.window_size.height, length);
+    let mut top = head;
+    let above = |h: &&f32| {
+        top += **h + tokens::GRID_GAP_Y;
+        top <= scrolled(app).1
+    };
+    let first = heights.iter().take_while(above).count() * columns;
+    let ready = keep::ready(first, shelf.len());
+    let mut top = head;
+    let rows = shelf.chunks(columns).zip(heights).enumerate();
+    let rows = rows.map(|(at, (titles, height))| {
+        let start = top;
+        top += height + tokens::GRID_GAP_Y;
+        if !reach.holds(start, height, titles) {
+            let size = iced::Size::new(0., height);
+            return keep::place(app, titles, at * columns, &ready, size);
+        }
+        row(titles.iter().map(|title| tile_view(app, title, tile_width)))
+            .spacing(tokens::GRID_GAP_X)
             .into()
     });
     // Beside the filters the grid scrolls in a wider box than it takes, so that no halo is cut.

@@ -39,6 +39,8 @@ pub enum Action {
     AppUpdate(AppUpdateRef),
     OpenGame(String),
     OpenJob(String),
+    /// This store's sign-in.
+    SignIn(String),
     /// A device asks to join (or an invite arrived): its request id.
     GroupJoin(String),
     ExtensionUpdate {
@@ -125,6 +127,7 @@ impl Banners {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn ids(&self) -> (Vec<&str>, Vec<&str>) {
         (
             self.shown.iter().map(|(id, _)| id.as_str()).collect(),

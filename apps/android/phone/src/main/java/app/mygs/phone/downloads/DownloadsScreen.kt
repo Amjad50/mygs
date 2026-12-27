@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,7 +60,7 @@ import app.mygs.phone.LocalUpright
 import app.mygs.phone.Phone
 import app.mygs.phone.PhoneApp
 import app.mygs.phone.Route
-import app.mygs.phone.devices.MygsDialog
+import app.mygs.phone.MygsDialog
 import app.mygs.phone.phoneFocus
 import app.mygs.ui.MygsColors
 import app.mygs.ui.ArtShape
@@ -71,10 +70,9 @@ import app.mygs.ui.ProgressLine
 import app.mygs.ui.R
 import app.mygs.ui.rememberArt
 import app.mygs.ui.tr
-import kotlinx.coroutines.delay
 
 /** How many jobs of the hosts still have work to do, for the tab's number. */
-internal fun jobsAtWork(views:List<HostView>)=views.sumOf{v->if(v.status!=HostStatus.ONLINE)0 else v.jobs.count{!it.isFinished()&&(it.category=="downloads"||it.category=="background")}}
+internal fun jobsAtWork(views:List<HostView>)=views.sumOf{v->if(v.status!=HostStatus.ONLINE)0 else v.jobs.count{!it.isFinished()&&it.category=="downloads"}}
 
 /** A card's line: the device, how far it is and how long it takes; one that ended, how and when. */
 internal fun downloadLine(row:JobRow,device:String,online:Boolean,nowMs:Long):String {
@@ -94,22 +92,11 @@ internal fun downloadLine(row:JobRow,device:String,online:Boolean,nowMs:Long):St
 fun DownloadsScreen(app:PhoneApp){
  val model=app.model
  var now by remember{mutableLongStateOf(System.currentTimeMillis())}
- val busy=remember{mutableStateMapOf<String,Boolean>()}
  var cancelling by remember{mutableStateOf<Pair<JobRow,String>?>(null)}
  val lifecycle=LocalLifecycleOwner.current.lifecycle
- LaunchedEffect(Unit){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
-  // One read of a host at a time: a slow one is not asked again on top.
-  val asked=HashSet<String>()
-  while(true){
-   model.views.filter{it.status==HostStatus.ONLINE}.forEach{v->val id=v.host.id
-    if(asked.add(id))model.submit{val jobs=model.jobList(id);app.post{asked-=id;if(jobs!=null&&model.host(id)!=null)model.downloadJobs[id]=jobs}}
-   }
-   now=System.currentTimeMillis();delay(JOBS_READ_MS)
-  }
- }}
+ LaunchedEffect(Unit){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){model.followJobs{now=it}}}
  val views=model.views.filter{it.status!=HostStatus.REMOVED}
- // Until the first answer, what the library read.
- val rows=jobRows(views.map{it.host.id to (model.downloadJobs[it.host.id]?:it.jobs)})
+ val rows=jobRows(views.map{it.host.id to model.listed(it)})
  val first=remember{FocusRequester()}
  EntryFocus(first,late=rows.isEmpty())
  val edge=if(LocalUpright.current)4.dp else 12.dp
@@ -125,17 +112,7 @@ fun DownloadsScreen(app:PhoneApp){
  val sections=downloadSections(rows)
  val top=(sections.now+sections.queued+sections.finished).first()
  val libraries=views.map{it.host.id to it.games}
- fun act(row:JobRow,action:String){
-  val key="${row.hostId}:${row.job.id}"
-  if(busy[key]==true)return
-  busy[key]=true
-  model.submit{
-   val ok=when(action){"pause"->model.pauseJob(row.hostId,row.job);"resume"->model.resumeJob(row.hostId,row.job);else->model.cancelJob(row.hostId,row.job)}
-   // Shown at once, not at the next read.
-   val jobs=if(ok)model.jobList(row.hostId) else null
-   app.post{busy-=key;if(!ok)app.cue(Cue.ERROR) else if(jobs!=null)model.downloadJobs[row.hostId]=jobs}
-  }
- }
+ fun act(row:JobRow,action:String)=model.controlJob(row.hostId,row.job,action){app.cue(Cue.ERROR)}
  fun LazyListScope.section(title:String,list:List<JobRow>){
   if(list.isEmpty())return
   item(key=title){BasicText(title,Modifier.padding(start=4.dp,top=8.dp),style=Phone.ScreenTitle)}
@@ -145,7 +122,7 @@ fun DownloadsScreen(app:PhoneApp){
    val title=game?.let{g->model.titles.firstOrNull{t->t.copies.any{it.hostId==g.hostId&&it.id==g.id}}}
    // A job the host sent without a title is named by its library game.
    val name=row.job.displayTitle?.let{row.title}?:game?.name?:row.title
-   DownloadCard(app,row,name,game,view.host.name,view.status==HostStatus.ONLINE,now,if(update==null&&row===top)Modifier.focusRequester(first) else Modifier,
+   DownloadCard(app,row,name,game,view.host.name,view.answers,now,if(update==null&&row===top)Modifier.focusRequester(first) else Modifier,
     title?.let{t->{app.go(Route.Game(t.key))}}){a->if(a=="cancel")cancelling=row to name else act(row,a)}
   }
  }
@@ -188,9 +165,8 @@ private fun DownloadCard(app:PhoneApp,row:JobRow,name:String,game:Game?,device:S
   if(actions.isEmpty()&&open!=null)Image(painterResource(R.drawable.ic_chevron_right),null,Modifier.size(16.dp),colorFilter=ColorFilter.tint(MygsColors.Muted))
   }
   actions.forEach{a->
-   val again=a=="resume"&&coverJobActions(job).toggle!="Resume"
-   RoundButton(when{a=="pause"->R.drawable.ic_pause;again->R.drawable.ic_rotate_ccw;a=="resume"->R.drawable.ic_play;else->R.drawable.ic_x},
-    when{a=="pause"->"Pause";again->"Retry";a=="resume"->"Resume";else->"Cancel"}){act(a)}
+   val word=actionWord(job,a)
+   RoundButton(when(word){"Pause"->R.drawable.ic_pause;"Retry"->R.drawable.ic_rotate_ccw;"Resume"->R.drawable.ic_play;else->R.drawable.ic_x},word){act(a)}
   }
  }
 }

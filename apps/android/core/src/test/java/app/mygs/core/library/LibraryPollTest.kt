@@ -3,6 +3,9 @@ package app.mygs.core.library
 import app.mygs.core.hosts.PairedHost
 import app.mygs.core.settings.FakePrefs
 import app.mygs.receiver.FeatureResponse
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -92,6 +95,97 @@ class LibraryPollTest {
     }
    }
   }finally{model.close()}
+ }
+
+ @Test fun a_download_is_asked_again_while_the_stores_support_loads_and_only_its_end_is_told(){
+  val a=host(1);val asks=AtomicInteger();val told=java.util.concurrent.LinkedBlockingQueue<Boolean>()
+  val end=AtomicInteger(200)
+  val (model,_)=model(a){_,request->when(JSONObject(request).getString("path")){
+   "/mygs/v1/jobs/install"->if(asks.incrementAndGet()%2==1)reply(request,409,"""{"error":"store-support-required"}""") else reply(request,end.get(),"""{"error":"install-refused"}""")
+   "/mygs/v1/library"->reply(request,200,"""{"games":[]}""")
+   // It cannot list its jobs: that holds nothing up.
+   "/mygs/v1/jobs"->reply(request,500,"{}")
+   else->null
+  }}
+  val game=Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360")
+  try{
+   model.resume()
+   model.install(game){told.add(it)}
+   assertEquals("queued once the support is there",true,told.poll(5,TimeUnit.SECONDS));assertEquals(2,asks.get())
+   end.set(409)
+   model.install(game){told.add(it)}
+   assertEquals("another refusal is one",false,told.poll(5,TimeUnit.SECONDS));assertEquals(4,asks.get())
+   // Pressed again from a page opened anew: one request goes on, and that page hears of it.
+   end.set(200)
+   model.install(game){told.add(false)}
+   assertTrue(waitFor(5000){asks.get()==5})
+   model.install(game){told.add(true)}
+   assertEquals(true,told.poll(5,TimeUnit.SECONDS));Thread.sleep(1200)
+   assertEquals(6,asks.get());assertNull(told.poll())
+   // Nothing is asked while a stream plays; after it, the download goes on.
+   model.install(game){told.add(it)}
+   assertTrue(waitFor(5000){asks.get()==7})
+   model.pause();Thread.sleep(1300);assertEquals(7,asks.get());assertNull(told.poll())
+   model.resume();assertEquals(true,told.poll(5,TimeUnit.SECONDS));assertEquals(8,asks.get())
+  }finally{model.close()}
+ }
+
+ /**
+  * One Download whose first request is cut off as the app leaves; [answers] are those after the return, null for none. The host lists
+  * [job] from request number [since] on, 0 for before Download was pressed. What the page is told, and how many requests it took.
+  */
+ private fun cutOff(job:String,since:Int,vararg answers:Int?):Pair<Boolean?,Int> {
+  val a=host(1);val told=java.util.concurrent.LinkedBlockingQueue<Boolean>();val asks=AtomicInteger()
+  val holding=CountDownLatch(1);val cut=CountDownLatch(1)
+  val (model,_)=model(a){_,request->when(JSONObject(request).getString("path")){
+   "/mygs/v1/jobs/install"->{
+    val n=asks.incrementAndGet()
+    if(n==1){holding.countDown();cut.await(5,TimeUnit.SECONDS);null} else answers.getOrNull(n-2)?.let{reply(request,it,"""{"error":"install-refused"}""")}
+   }
+   "/mygs/v1/jobs"->reply(request,200,"""{"jobs":[${if(asks.get()>=since)job else ""}]}""")
+   "/mygs/v1/library"->reply(request,200,"""{"games":[]}""")
+   else->null
+  }}
+  try{
+   model.resume();assertTrue(waitFor(5000){model.online(a.id)&&(since>0||model.views.any{model.listed(it).isNotEmpty()})})
+   model.install(Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360",store="steam")){told.add(it)}
+   assertTrue(holding.await(5,TimeUnit.SECONDS));model.pause();cut.countDown()
+   Thread.sleep(1300);assertNull("away: nothing is said",told.poll());assertEquals(1,asks.get())
+   model.resume()
+   return told.poll(5,TimeUnit.SECONDS) to asks.get()
+  }finally{model.close()}
+ }
+ @Test fun leaving_the_app_while_the_host_holds_a_download_is_no_failure(){
+  fun job(state:String,kind:String="download",category:String="downloads")="""{"id":"j1","kind":"$kind","store":"steam","game_id":"1145360","phase":{"state":"$state"},"category":"$category"}"""
+  assertEquals("asked again",true to 2,cutOff("",1,200))
+  assertEquals("the network is not back at once",true to 3,cutOff("",1,null,200))
+  // The host took the first request all the same: it is not asked for a second one, however the first ended.
+  for(state in listOf("running","completed","cancelled","failed"))assertEquals(state,true to 1,cutOff(job(state),1,200))
+  assertEquals("it was still being planned",true to 2,cutOff(job("running"),2,409))
+  // A job from before Download was pressed says nothing of it, nor does an uninstall.
+  assertEquals(true to 2,cutOff(job("failed"),0,200));assertEquals(false to 2,cutOff(job("failed"),0,409))
+  assertEquals(false to 2,cutOff(job("completed","uninstall"),1,409))
+  // The upload of its saves is a job of the same game too.
+  val upload=job("completed","cloud_upload","background")
+  assertEquals(true to 2,cutOff(upload,0,200));assertEquals(false to 2,cutOff(upload,0,409));assertEquals(true to 2,cutOff(upload,1,200))
+ }
+ @Test fun an_answer_about_the_launcher_is_sent_though_the_first_request_is_still_ending(){
+  val a=host(1);val sent=java.util.concurrent.LinkedBlockingQueue<String>();val told=java.util.concurrent.LinkedBlockingQueue<Boolean>();val first=CountDownLatch(1)
+  val (model,_)=model(a){_,request->JSONObject(request).let{r->if(!r.getString("path").endsWith("/install"))null else{
+   val launcher=r.getJSONObject("body").optString("launcher");sent.add(launcher)
+   if(launcher.isEmpty()){first.await(5,TimeUnit.SECONDS);reply(request,400,"{}")} else reply(request,200,"{}")
+  }}}
+  val game=Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360")
+  try{
+   model.install(game){told.add(false)};assertEquals("",sent.poll(5,TimeUnit.SECONDS))
+   model.install(game,LAUNCHER_ADD){told.add(it)};first.countDown()
+   assertEquals(LAUNCHER_ADD,sent.poll(5,TimeUnit.SECONDS));assertEquals(true,told.poll(5,TimeUnit.SECONDS));assertNull(told.poll())
+  }finally{model.close()}
+ }
+ @Test fun a_download_a_host_never_answers_is_a_failure(){
+  val a=host(1);val told=java.util.concurrent.LinkedBlockingQueue<Boolean>()
+  val (model,_)=model(a){_,_->null}
+  try{model.resume();model.install(Game(a.id,"c".repeat(64),"Hades","k",false,false,false,"steam",false,"1145360")){told.add(it)};assertEquals(false,told.poll(8,TimeUnit.SECONDS))}finally{model.close()}
  }
 
  @Test fun polling_can_start_while_its_first_answer_waits_to_be_shown(){
@@ -296,11 +390,12 @@ class LibraryPollTest {
   fun poll(){val before=ran.get();model.refreshHost(a.id);assertTrue(waitFor(5000){ran.get()>=before+3})}
   try {
    poll()
-   assertTrue(file.delete())
+   val kept=java.io.File(file.parentFile,"library/${a.id}")
+   assertTrue(kept.delete())
    val (views,titles)=model.views to model.titles
    poll()
    assertSame(views,model.views);assertSame(titles,model.titles)
-   assertFalse("an unchanged body rewrote the kept library",file.exists())
+   assertFalse("an unchanged body rewrote the kept library",kept.exists())
   }finally{model.close();main.shutdown()}
  }
 
@@ -458,5 +553,77 @@ class LibraryPollTest {
    model.pause();model.resume()
    assertTrue(waitFor(2500){model.titles.single().name=="New"})
   }finally{model.close()}
+ }
+
+ /** Downloads' own reads: one list with the background jobs, which change nothing for the library. */
+ @Test fun downloads_in_front_reads_the_jobs_faster_and_the_library_at_its_own_pace(){
+  val reads=ConcurrentHashMap<String,AtomicInteger>();val a=host(1);val answers=java.util.concurrent.atomic.AtomicBoolean(true);val state=java.util.concurrent.atomic.AtomicReference("running")
+  fun asked(path:String)=reads[path]?.get()?:0
+  val (model,_)=model(a){_,request->
+   val r=JSONObject(request);val path=r.getString("path");reads.getOrPut(path){AtomicInteger()}.incrementAndGet()
+   when{
+    path=="/mygs/v1/library"->reply(request,200,games(),"e1")
+    path!="/mygs/v1/jobs"->null
+    !answers.get()->reply(request,503,"{}")
+    else->{
+     assertEquals("""["downloads","game","background"]""",r.getJSONObject("body").getJSONArray("categories").toString())
+     reply(request,200,"""{"jobs":[{"id":"m","kind":"move","category":"background","phase":{"state":"${state.get()}"}},{"id":"d","kind":"download","category":"downloads","phase":{"state":"paused_by_user"}}]}""")
+    }
+   }
+  }
+  fun view()=model.views.single()
+  fun own()=model.background[view().host.id].orEmpty()
+  val ticks=AtomicInteger()
+  try{
+   model.resume()
+   assertTrue(waitFor(5000){own().size==1})
+   assertEquals(listOf("d"),view().jobs.map{it.id});assertEquals(listOf("d","m"),model.listed(view()).map{it.id})
+   // A background job sets no pace of its own.
+   assertEquals(LibraryModel.POLL_MS,pollInterval(model.views));Thread.sleep(300);assertEquals(1,asked("/mygs/v1/jobs"))
+   val follow=CoroutineScope(Dispatchers.Default).launch{model.followJobs{ticks.incrementAndGet()}}
+   assertTrue("at once",waitFor(1000){asked("/mygs/v1/jobs")==2})
+   state.set("completed")
+   assertTrue(waitFor(JOBS_READ_MS+1500){own().single().isFinished()})
+   assertEquals("the end of a background job changes no game",1,asked("/mygs/v1/library"))
+   // A read that failed shows the host as away until the next one.
+   answers.set(false);assertTrue(waitFor(JOBS_READ_MS+1500){!view().answers});assertEquals(2,model.listed(view()).size)
+   answers.set(true);assertTrue(waitFor(JOBS_READ_MS+1500){view().answers})
+   assertTrue(ticks.get()>=3)
+   follow.cancel();assertTrue(waitFor(2000){follow.isCompleted});Thread.sleep(500)
+   val left=asked("/mygs/v1/jobs");Thread.sleep(JOBS_READ_MS+500);assertTrue("no longer in front",asked("/mygs/v1/jobs")<=left+1)
+  }finally{model.close()}
+ }
+
+ @Test fun a_taken_action_shows_the_list_after_it_before_its_buttons_are_free(){
+  val a=host(1);val asked=java.util.concurrent.CopyOnWriteArrayList<String>();var status=200
+  val taken=java.util.concurrent.atomic.AtomicBoolean();val refused=AtomicInteger();val hold=CountDownLatch(1)
+  val (model,_)=model(a){_,request->
+   val path=JSONObject(request).getString("path").also(asked::add)
+   when(path){
+    "/mygs/v1/library"->reply(request,200,games(),"e1")
+    "/mygs/v1/jobs"->reply(request,200,if(taken.get())DOWNLOAD.replace("running","paused_by_user") else DOWNLOAD)
+    else->{hold.await(5,TimeUnit.SECONDS);if(status==200)taken.set(true);reply(request,status,"{}")}
+   }
+  }
+  try{
+   model.refreshHost(a.id);assertTrue(waitFor(5000){model.jobs(a.id).size==1})
+   val job=model.jobs(a.id).single();val key=a.id to "j1"
+   asked.clear()
+   model.controlJob(a.id,job,"pause"){refused.incrementAndGet()}
+   assertEquals("pause",model.jobAsked[key])
+   // Pressed again while the host has not answered: asked once.
+   model.controlJob(a.id,job,"pause"){refused.incrementAndGet()}
+   hold.countDown()
+   assertTrue(waitFor(5000){key !in model.jobAsked})
+   assertEquals("no Pause to press again",listOf("resume","cancel"),jobActions(model.jobs(a.id).single()))
+   assertEquals(listOf("/mygs/v1/jobs/pause","/mygs/v1/jobs"),asked.take(2));assertEquals(1,asked.count{it.endsWith("/pause")})
+   assertTrue("the games may have changed with it",waitFor(5000){"/mygs/v1/library" in asked})
+   assertEquals(0,refused.get())
+   // Refused by the host: said once, and the buttons are free again. One the job does not offer is not sent.
+   status=409;model.controlJob(a.id,model.jobs(a.id).single(),"resume"){refused.incrementAndGet()}
+   assertTrue(waitFor(5000){refused.get()==1});assertTrue(model.jobAsked.isEmpty())
+   model.controlJob(a.id,job.copy(state="completed"),"pause"){refused.incrementAndGet()}
+   assertEquals(2,refused.get());assertEquals(1,asked.count{it.endsWith("/pause")})
+  }finally{hold.countDown();model.close()}
  }
 }

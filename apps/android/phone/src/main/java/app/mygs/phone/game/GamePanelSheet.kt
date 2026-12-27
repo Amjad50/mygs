@@ -36,7 +36,6 @@ import app.mygs.phone.Phone
 import app.mygs.phone.PhoneApp
 import app.mygs.phone.StripTab
 import app.mygs.phone.sheetScroll
-import app.mygs.phone.play.pageRows
 import app.mygs.core.settings.RowSpec
 import app.mygs.core.settings.SettingInfo
 import app.mygs.core.settings.advancedKey
@@ -44,6 +43,9 @@ import app.mygs.phone.tryFocus
 import app.mygs.ui.MygsColors
 import app.mygs.ui.Cue
 import app.mygs.ui.GamePageSection
+import app.mygs.ui.GameSettingRow
+import app.mygs.ui.MaintenanceLook
+import app.mygs.ui.MaintenanceRows
 import app.mygs.ui.LinkRow
 import app.mygs.ui.PageConfirmDialog
 import app.mygs.ui.LocalPageAssets
@@ -139,16 +141,14 @@ fun GamePanelSheet(
      val all=gameSettingsRows(play,c)
      if(advanced)SettingSection("Advanced")
      pageRows(all,advanced).forEach{r->key(r.key){
-      SpecControl(r.spec)
-      r.note?.let{BasicText(it,style=Phone.Hint,modifier=Modifier.padding(start=12.dp),maxLines=2)}
-      if(r.key==PAD_ROW)GameRowTag(app.hostValues.controllerTypeChanged(game)){app.hostValues.changeControllerType(game,null)}
-      else if(r.key==LAYOUT_ROW)GameRowTag(app.hostValues.layoutChanged(game)){app.hostValues.changeLayout(game,null)}
-      else GameRowTag(app.games.custom(title,r.key)){app.hostValues.reset(title,game,r.key);rebuilt()}
+      GameSettingRow(r,title,game,app.games,app.hostValues,::rebuilt)
      }}
      if(!advanced&&all.any{it.advanced})SpecControl(RowSpec.Link(GAME_ADVANCED,SettingInfo("Advanced",""),"",open={advanced=true;returned=false}),Modifier.focusRequester(advancedRow))
      UseDefaultsRow(app.games.custom(title)){app.hostValues.reset(title,game);rebuilt()}
    }else{
-    if (active.id == "maintenance") MaintenanceTab(app, title, game, target, data)
+    if (active.id == "maintenance") MaintenanceRows(app.model,app.asks,title,game,target,data,MaintenanceLook("Download","Uninstall ${title.name} from ${app.model.host(game.hostId)?.name?:"the host"}?",
+     row={label,value,ink,act->LinkRow(label,value,ink=ink,onClick=act)},busy={LinkRow(it,"",leading={Spinner(16.dp,MygsColors.Muted)})},heading={text,first->Heading(text,first)},
+     confirm={question,action,danger,lines,cancel,close,accept->PageConfirmDialog(question,action,danger,close,cancel,detail=lines,accept=accept)}))
     if (page != null) {
      val assets = rememberPageAssets(
       app.art, game.hostId, page, sections + menuHere, app.model.jobs(game.hostId), app.post,
@@ -178,50 +178,6 @@ fun GamePanelSheet(
 /** A group's heading in a tab (desktop UI-Group); the first sits at the top. */
 @Composable
 private fun Heading(text:String,first:Boolean=false)=SettingSection(text,modifier=if(first)Modifier else Modifier.padding(top=8.dp))
-
-/** The installation's job on its host, Uninstall when the copy can go, then Hide or Show (every game has it). */
-@Composable
-private fun MaintenanceTab(app:PhoneApp,title:Title,game:Game,target:PageTarget,data:GamePanelData){
- val model=app.model
- val listed=jobFor(game,model.jobs(game.hostId))
- // Uninstalling shows at once after the confirmation and while the host's job runs, in place of Uninstall.
- val removing=uninstalling(game,listed,model.uninstallAsked(game))
- val job=listed?.takeIf{it.id.isNotEmpty()&&model.online(game.hostId)&&it.kind!="uninstall"}
- val actions=job?.let(::coverJobActions)?.takeIf{it.toggle!=null||it.cancel}
- if(job!=null&&actions!=null){
-  Heading(job.extension?.let { job.displayTitle } ?: if(job.kind=="uninstall")"Uninstall" else "Download",first=true)
-  val status=coverStatus(job).let{s->listOfNotNull(s.label,s.percent?.takeUnless{s.busy}?.let{"$it%"}).joinToString(" ")}
-  actions.toggle?.let{LinkRow(it,status){data.job(target,if(it=="Pause")"pause" else "resume",job)}}
-  // Cancel asks first, about this job only: one that ended or was replaced takes its question with it.
-  var cancelling by remember(game.hostId,job.id){mutableStateOf(false)}
-  if(actions.cancel)LinkRow("Cancel",if(actions.toggle==null)status else ""){cancelling=true}
-  if(cancelling&&actions.cancel){
-   val words=cancelWords(job)
-   PageConfirmDialog("Cancel ${title.name}?",words.cancel,danger=false,dismiss={cancelling=false},dismissLabel=words.keep){cancelling=false;data.job(target,"cancel",job)}
-  }
- }
- // Uninstall asks first; focus starts on Cancel.
- var asking by remember(game.hostId,game.id){mutableStateOf(false)}
- val removable=!removing&&canUninstall(game,listed,model.online(game.hostId))
- if(removable||removing)Heading("Installation",first=actions==null)
- if(removing)LinkRow("Uninstalling","",leading={Spinner(16.dp,MygsColors.Muted)})
- else if(removable)LinkRow("Uninstall","",ink=MygsColors.Danger){asking=true}
- // A dialog hidden because the copy stopped qualifying must not come back by itself.
- LaunchedEffect(removable){if(!removable)asking=false}
- val host=model.host(game.hostId)?.name?:"the host"
- if(asking&&removable)PageConfirmDialog("Uninstall ${title.name} from $host?","Uninstall",danger=true,dismiss={asking=false},detail=listOf("Setup changes are lost. Mods and other files you added stay.")){
-  asking=false
-  // A second send is refused: the row turns into Uninstalling until the job ends or the host says no.
-  model.askUninstall(game)
-  // The host may ask about the saves it cannot simply remove: read now, its window opens over this panel.
-  data.uninstall(target,game){ok->if(ok)app.asks.askAbout(game.hostId,game.id) else model.uninstallAskEnded(game)}
- }
- Heading("Library",first=actions==null&&!removable&&!removing)
- // Hide and Show act on the whole title (every copy), as on the TV and the desktop.
- LinkRow(if(title.hidden)"Show" else "Hide",""){
-  model.mark(title,hidden=!title.hidden){who->data.note="$who could not save it";app.cue(Cue.ERROR)}
- }
-}
 
 @Composable
 private fun Identifiers(app:PhoneApp,game:Game,first:Boolean){

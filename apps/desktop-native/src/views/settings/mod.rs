@@ -396,55 +396,34 @@ pub fn subscription(app: &App) -> Option<iced::Subscription<Message>> {
     if !on_page(app) {
         return None;
     }
-    let changes =
-        iced::time::every(std::time::Duration::from_secs(3)).map(|_| Message::Settings(Msg::Poll));
+    let every = |millis| iced::time::every(std::time::Duration::from_millis(millis));
     let page = &app.settings_page;
-    let changes = if page.glide.is_some() {
-        iced::Subscription::batch([
-            changes,
-            iced::window::frames().map(|now| Message::Settings(Msg::ScrollFrame(now))),
-        ])
-    } else {
-        changes
-    };
-    let changes = if page.category == Some("Game information")
+    let pages = &page.pages;
+    let mut subs = vec![every(3000).map(|_| Message::Settings(Msg::Poll))];
+    if page.glide.is_some() {
+        subs.push(iced::window::frames().map(|now| Message::Settings(Msg::ScrollFrame(now))));
+    }
+    if page.category == Some("Game information")
         && app.route.modal.is_empty()
-        && !page.pages.advanced_sources
+        && !pages.advanced_sources
         && !searching(app)
     {
-        iced::Subscription::batch([changes, sources::subscription()])
-    } else {
-        changes
-    };
-    let changes = if page
-        .pages
-        .editor
-        .as_ref()
-        .is_some_and(crate::state::settings_pages::editor::Editor::store_orderable)
-    {
-        iced::Subscription::batch([changes, iced::event::listen_with(editor::listen)])
-    } else {
-        changes
-    };
+        subs.push(sources::subscription());
+    }
+    let editor = pages.editor.as_ref();
+    if editor.is_some_and(crate::state::settings_pages::editor::Editor::store_orderable) {
+        subs.push(iced::event::listen_with(editor::listen));
+    }
+    let running = |m: &Value| m["pass"]["running"] == true;
     let interval = match page.category {
-        Some("Compatibility") if page.pages.versions.as_deref() == Some("advanced") => 1500,
-        Some("Compatibility") => 4000,
-        Some("Game information")
-            if page
-                .pages
-                .metadata
-                .as_ref()
-                .is_some_and(|m| m["pass"]["running"] == true) =>
-        {
-            2000
-        }
-        _ => return Some(changes),
+        Some("Compatibility") if pages.versions.as_deref() == Some("advanced") => Some(1500),
+        Some("Compatibility") => Some(4000),
+        Some("Game information") if pages.metadata.as_ref().is_some_and(running) => Some(2000),
+        _ => None,
     };
-    Some(iced::Subscription::batch([
-        changes,
-        iced::time::every(std::time::Duration::from_millis(interval))
-            .map(|_| Message::Settings(Msg::RefreshPage)),
-    ]))
+    let refresh = |millis| every(millis).map(|_| Message::Settings(Msg::RefreshPage));
+    subs.extend(interval.map(refresh));
+    Some(iced::Subscription::batch(subs))
 }
 
 /// A or Enter, or a click, on one of the page's controls.
@@ -1118,10 +1097,7 @@ fn lit(app: &App, key: &str) -> bool {
 
 /// A control the pointer can land focus on.
 pub(crate) fn hot<'a>(content: Element<'a, Message>, key: &str) -> Element<'a, Message> {
-    mouse_area(crate::ui::bound(key, content))
-        .on_enter(Message::Hover(key.to_owned()))
-        .on_exit(Message::Unhover(key.to_owned()))
-        .into()
+    crate::views::pointed(ui::bound(key, content), key)
 }
 
 fn press(key: &str) -> Message {

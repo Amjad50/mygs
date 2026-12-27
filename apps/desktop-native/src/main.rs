@@ -5,43 +5,29 @@ mod art_fit;
 mod background;
 mod bridge;
 mod components;
+mod focus;
 mod forward;
 #[cfg(feature = "frame-benchmark")]
 mod frame_benchmark;
 #[cfg(test)]
 mod gallery;
 mod graphics_policy;
+mod i18n;
+mod icons;
+mod input;
 #[cfg(test)]
 mod motion_tests;
-// The screens (C3 to C6) use the rest of this module.
-#[allow(dead_code)]
-mod focus;
-// The screens (C3 to C6) use the rest of this module.
-#[allow(dead_code)]
-mod i18n;
-// The screens (C3 to C6) use the rest of this module.
-#[allow(dead_code)]
-mod icons;
-// The screens (C5) use the hover actions.
-#[allow(dead_code)]
-mod input;
-// The screens (C3 to C6) use the rest of this module.
-#[allow(dead_code)]
-mod tokens;
-// The screens use the rest of these view models as they are ported.
 mod osk;
 mod overlay;
 mod palette;
 mod shell;
 mod sign_in_helper;
-#[allow(dead_code)]
 mod state;
 #[cfg(test)]
 mod test_support;
+mod tokens;
 mod tray;
 mod tray_process;
-// The screens use the rest of the component library as they are ported.
-#[allow(dead_code)]
 mod ui;
 mod views;
 mod window;
@@ -88,7 +74,7 @@ fn main() -> iced::Result {
         line("native", &format!("cannot locate executable: {error}"));
         std::process::exit(1)
     });
-    mygs_bridge::bridge::configure_helpers(exe.parent().unwrap_or(std::path::Path::new("/")), None);
+    mygs_bridge::bridge::configure_helpers(exe.parent().unwrap_or(std::path::Path::new("/")));
     if overlay {
         return overlay::run();
     }

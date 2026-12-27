@@ -50,7 +50,7 @@ pub(crate) fn cover_status(j: &jobs::Job) -> (String, Option<u32>, bool) {
 /// unfinished one first, else the newest.
 pub(crate) fn job_for<'a>(app: &'a App, g: &Game) -> Option<&'a jobs::Job> {
     if !app.library.downloading.contains(&g.key()) {
-        return None;
+        return app.game.asked_for(&g.key());
     }
     app.downloads
         .local
@@ -59,6 +59,7 @@ pub(crate) fn job_for<'a>(app: &'a App, g: &Game) -> Option<&'a jobs::Job> {
         .chain(&app.downloads.remote)
         .filter(|j| {
             jobs::job_category(j) != "background"
+                && downloads::names(app, j, g)
                 && downloads::game_of(app, j).is_some_and(|found| found.key() == g.key())
         })
         .max_by(|a, b| {
@@ -92,11 +93,11 @@ pub(super) fn chip<'a>(j: &jobs::Job, p: tokens::Palette) -> Element<'a, Message
 pub(super) fn overlay<'a>(
     app: &'a App,
     g: &Game,
+    job: Option<&jobs::Job>,
     w: f32,
     tile: Element<'a, Message>,
 ) -> Element<'a, Message> {
     let p = tokens::DARK;
-    let job = job_for(app, g);
     let mut layers = stack![tile];
     if let Some(j) = job {
         let clock = !g.installed() && jobs::job_category(j) == "downloads";

@@ -107,11 +107,8 @@ pub(super) fn record_group<'a>(
     let secs = record["total_secs"].as_f64().unwrap_or_default();
     let seeded = record["seeded_secs"].as_f64().filter(|s| *s > 0.0);
     let last = record["last_played"].as_f64().filter(|at| *at > 0.0);
-    let now = app.game.record_now.unwrap_or_else(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64())
-    });
+    let now = app.game.record_now;
+    let now = now.unwrap_or_else(crate::views::downloads::now_secs);
     let lang = app.language;
     let t = |key| crate::i18n::t(lang, key);
     let busy = app.game.busy;

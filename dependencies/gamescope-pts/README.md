@@ -1,7 +1,7 @@
 # Streamscope dependency
 
 This directory builds MyGS's private compositor from the Streamscope fork.
-The recipe pins a Streamscope commit (now `mygs/game-identity`, one commit on `mygs/main`) based on Valve's Gamescope
+The recipe pins a Streamscope commit based on Valve's Gamescope
 3.17.0 (e6674a98118ca7b098b98a3874b8f195ae1bf750).
 `STREAMSCOPE_COMMIT` in `build.py` is the source of truth for the pin.
 The BSD-2-Clause core license and the OpenColorIO and ReShade notices remain in

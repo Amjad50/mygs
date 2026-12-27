@@ -325,7 +325,11 @@ impl EpicStore {
     }
 
     fn refuse_connected(&self) -> StoreResult<()> {
-        if self.account()?.state == AccountState::Connected {
+        // Offline: signed in before Legendary was here.
+        if matches!(
+            self.account()?.state,
+            AccountState::Connected | AccountState::Offline
+        ) {
             return Err(StoreError::new(
                 ErrorCategory::Conflict,
                 ALREADY_SIGNED_IN,
@@ -342,6 +346,15 @@ impl EpicStore {
             return Err(Self::busy());
         }
         Ok(())
+    }
+
+    /// Only finishing with a page's code runs Legendary; the QR code never does. The flow
+    /// stays, so the same code can be sent again.
+    fn needs_legendary(&self) -> StoreResult<()> {
+        self.service
+            .helper()
+            .map(drop)
+            .map_err(|_| mygs_store_contract::content::support_required())
     }
 
     /// Legendary signs in with the page's code.
@@ -931,7 +944,7 @@ fn classify(error: &anyhow::Error) -> (ErrorCategory, &'static str, String) {
     } else if any(&["no linux build", "unsupported epic game platform"]) {
         (C::Conflict, PLATFORM_UNAVAILABLE)
     } else if any(&[
-        "epic games support is unavailable",
+        "epic games support is not downloaded yet",
         "legendary is not installed",
         "could not start legendary",
         "no compatible runtime found",
@@ -998,19 +1011,22 @@ impl Store for EpicStore {
     }
 
     fn account(&self) -> StoreResult<Account> {
+        let (metadata, state) = self.service.accounts().state().map_err(store_error)?;
+        let missing = self.service.helper().is_err();
         // Without Legendary there is nothing to sign in to (`epic.status` `available`).
-        if self.service.helper().is_err() {
+        if missing && metadata.is_none() {
             return Ok(Account {
                 state: AccountState::Unavailable,
                 name: None,
                 avatar: None,
-                message: Some("Epic Games support unavailable. Reinstall MyGS.".into()),
+                message: Some(format!("{}.", crate::service::MISSING_HELPER)),
                 synced_at: None,
                 waiting: false,
             });
         }
-        let (metadata, state) = self.service.accounts().state().map_err(store_error)?;
         let state = match state {
+            // Signed in, and Legendary is still on its way.
+            "signed_in" if missing => AccountState::Offline,
             "signed_in" => AccountState::Connected,
             "expired" => AccountState::Expired,
             "keyring_locked" => AccountState::Unavailable,
@@ -1092,6 +1108,7 @@ impl Store for EpicStore {
                         "Paste the authorizationCode from Epic",
                     )
                 })?;
+                self.needs_legendary()?;
                 *flow = Flow::Login(self.start_login(code));
                 Ok(SignInStep::Waiting {
                     message: "Connecting Epic Games".into(),
@@ -1109,6 +1126,7 @@ impl Store for EpicStore {
                         "Epic sign in did not complete. Sign in again",
                     )
                 })?;
+                self.needs_legendary()?;
                 *flow = Flow::Login(self.start_login(code));
                 Ok(SignInStep::Waiting {
                     message: "Connecting Epic Games".into(),
@@ -2047,7 +2065,7 @@ exit 1
                 ENVIRONMENT_REQUIRED,
             ),
             (
-                anyhow::anyhow!("Epic Games support is unavailable. Reinstall MyGS"),
+                anyhow::anyhow!(crate::service::MISSING_HELPER),
                 C::Conflict,
                 ENVIRONMENT_REQUIRED,
             ),

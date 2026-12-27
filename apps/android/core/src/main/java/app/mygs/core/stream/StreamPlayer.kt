@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.mygs.receiver.MygsReceiverSession
 import app.mygs.receiver.Allowed
-import app.mygs.receiver.AndroidHaptics
 import app.mygs.receiver.Capabilities
 import app.mygs.receiver.ControllerType
 import app.mygs.receiver.HapticActuator
@@ -114,9 +113,9 @@ open class StreamPlayer(
  private var generation:Long?=null
  val input=InputCapture().apply{batteries=PadBatteries()}
  /** This device watches another device's game beside its screen (viewers-v1): picture and sound, no input. */
- var watching=false;private set
+ var watching by mutableStateOf(false);private set
  /** This stream joined beside a lead (Watch or Join): its picture always fits with bars, also once it leads. */
- var joined=false;private set
+ var joined by mutableStateOf(false);private set
  /** The screen's session id from the Watch reply: its input names it once the host says this screen leads. */
  private var watchSession:String?=null
  /** Each playing pad's own gyro and accelerometer, from its first event until it is unplugged or the stream stops. */
@@ -173,6 +172,8 @@ open class StreamPlayer(
   // The host keeps the committed picture mode. A resume reuses the decoder offer and refreshes transport choices.
   val key="${host.id}/${game.id}"
   replied=false;attached=false
+  // The host keeps the mode while the game runs on, and does not say it again.
+  padMouse=padMouse&&game.running&&displayOf==key
   display=display?.takeIf{game.running&&displayOf==key}?.also{it.request=StreamSetup.forResume(it.request,playingDisplay)}
    ?:StreamSetup.SessionDisplay(playingDisplay)
   note(key,game.running)
@@ -182,7 +183,6 @@ open class StreamPlayer(
    // A callback queued before this session was stopped must not act on a newer one.
    override fun onControl(generation:Long,json:String)=sessionControl(generation,json)
    override fun onFeedback(generation:Long,json:String){if(generation==this@StreamPlayer.generation)feedback(json)}
-   override fun onError(generation:Long,message:String)=onError(generation,message,null)
    override fun onError(generation:Long,message:String,reason:String?)=sessionError(generation,message,reason)
   }
   val created=runCatching{MygsReceiverSession(host.address,host.certificate,listener,{ui.post(it)},latencyProfile=latency,matrixDiagnostics=matrixDiagnostics)}
@@ -597,8 +597,11 @@ open class StreamPlayer(
   resolutionQuestion=null
   live?.request(JSONObject().put(RESOLUTION_KEY,if(yes)FOLLOW_GAME else KEEP_SIZE),::liveCommand)
  }
- /** A session's live changes; the values the host saved become the playing game's own here too. */
- private fun liveFor(generation:Long)=LiveOverlaySettings(generation).also{l->l.save={saved()?.saveLive(it)}}
+ /**
+  * A session's live changes; the values the host saved become the playing game's own here too, and are kept nowhere while
+  * the stream plays on Settings' own (a game continued from another device, a matrix run).
+  */
+ private fun liveFor(generation:Long)=LiveOverlaySettings(generation).also{l->l.save={v->saved()?.takeIf{it.ofGame}?.saveLive(v)}}
  /** Sends a live settings command; a seam for tests, which have no session. */
  internal open fun liveCommand(json:String)=command(json)
  /** Close the game on the host. */
@@ -650,7 +653,7 @@ open class StreamPlayer(
  fun leave(message:String?=null){finish(phase,message)}
  private fun end(message:String?,tone:EndTone=EndTone.ERROR){finish(phase,message,tone=tone)}
  private fun finish(p:Phase,message:String?,continued:Boolean=false,question:LaunchQuestion?=null,tone:EndTone=if(message==null)EndTone.NEUTRAL else EndTone.ERROR,code:String?=null,close:((CloseWay?)->Unit)?=null){
-  val (title,game)=when(p){is Phase.Starting->p.title to p.game;is Phase.Asking->p.title to p.game;is Phase.LauncherNeeded->p.title to p.game;is Phase.Playing->p.title to p.game;is Phase.Ended->p.title to p.game;Phase.Idle->return}
+  val (title,game)=(p as? Phase.Ended)?.let{it.title to it.game}?:p.titleAndGame?:return
   // Stream Matrix reads this log line. Take the counters before the session closes.
   val summary=session?.takeIf{p is Phase.Playing}?.let{s->runCatching{streamSummary(s.telemetry(),s.streamStats()?.network,s.drops.totals())}.getOrNull()}
   summary?.let{android.util.Log.i("MygsPlayback","stream_summary $it")}

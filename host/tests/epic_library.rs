@@ -50,13 +50,8 @@ else:
 "##).unwrap();
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
     // The host's own service: launches below resolve through this same instance.
-    let epic = mygs_host::host_daemon::stores::epic_service(&root).unwrap();
-    epic.request(
-        "epic.config.save",
-        json!({"config":{"legendaryExecutable":helper}}),
-    )
-    .await
-    .unwrap();
+    let epic = mygs_store_epic::EpicService::with_bundled_helper(root.clone(), helper.clone());
+    mygs_host::host_daemon::stores::share_epic_service(epic.clone());
     epic.request("epic.sync", json!({})).await.unwrap();
     epic.request(
         "epic.settings.save",

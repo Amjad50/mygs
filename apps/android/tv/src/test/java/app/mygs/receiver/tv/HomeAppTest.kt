@@ -14,14 +14,13 @@ class HomeAppTest {
   assertEquals(listOf(
    "HomeApp.kt",
    "JobsScreen.kt",       // Open Home or Open Library
-   "LibraryScreen.kt",    // B on an empty Library
    "NoticePanel.kt",      // other apps' notifications
    "SettingsPages.kt",    // where Show date is
    "SettingsScreen.kt",   // Settings > Home, Android Settings, Turn off after
    "ShelfScreen.kt",      // B on the first cover
    "Shortcuts.kt",        // Apps and inputs
    "SystemSearch.kt",     // apps in the search's hint
-   "TvActivity.kt",       // the Home button, apps and inputs, Turn off after, its own update
+   "TvActivity.kt",       // the Home button, apps and inputs, a held Menu, Turn off after, its own update
    "TvApp.kt",            // the first tab's name, Back on it, Up from the games
   ),using("HOME_APP"))
  }

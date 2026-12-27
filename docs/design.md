@@ -102,14 +102,15 @@ The rules for every screen of MyGS on desktop, phone and TV. The principles behi
 4. The safe answer is "Cancel", except "Later" for a waiting restart and "Not now" for a game that has ended. When the action itself is a cancel, the safe answer never says "Cancel": for a download "Keep downloading", filled and focused, then "Cancel download" in red; for other work "Keep going", then "Cancel move", "Cancel import" and so on. The word "job" never shows. A question from a host keeps its own words and order; the host puts the safe answer first. A window that only informs has one button, "Close".
 5. With a pointer, hover is a light tint on buttons, rows and cards. Growth and glow mean focus only, so two things never look focused at once. Game covers keep their hover.
 6. The game panel, Variants and other side sheets close on a click outside, by rule 2.
-7. All windows come and go in one way: what is behind (its dim; the desktop does not blur it) and the window leave together. With reduced motion both only fade.
+7. What was sent and is not answered yet shows as a small spinner and a word ("Signing in") at the start of the line of answers, so that it is seen in a small window too and nothing moves. The form stays filled in until the answer comes. A download the window goes on with (a store's support while signing in) has one line between the body and the answers: what loads, how much of how much, and a bar; never a time left. While it tries again or cannot go on the bar is empty and the line says why; the room of the line stays until the next step. An action that comes with a failure (Retry) takes neither the fill nor the focus.
+8. All windows come and go in one way: what is behind (its dim; the desktop does not blur it) and the window leave together. With reduced motion both only fade.
 
 ## 7. States
 
 | State | Standard |
 | --- | --- |
 | Loading | Keep the layout; show placeholders in place; keep focus on a defined control; never focus the page body. |
-| Empty | One short line and the one useful action (for example Install a game, Find devices). |
+| Empty | One short line and the one useful action (for example Install a game, Find devices). A library without games offers Sign in; it shows placeholders, never "No games yet", while this device's host starts and while a first library sync runs. |
 | Error | Say what failed in plain words, on the item; offer the single fix. Diagnostics are a secondary action. |
 | Success | Quiet: the item's status changes; no banner unless it finished in the background. |
 | Offline | The item is greyed with an Offline status; details stay usable; actions that need the connection are absent or explain why in the footer. |
@@ -122,7 +123,7 @@ The rules for every screen of MyGS on desktop, phone and TV. The principles behi
 - **Ground, panels and windows of the desktop**: every page lies on the launcher's ground at 75%, Settings at 60%, and a game's picture lies over it at 41% under two shades; the title bar is see-through and the footer has a veil. Panels, menus, windows and cards are solid `surface` without a shadow. A side panel, Variants and Notifications lie on the page, blurred once and dimmed by half; a game's own panel keeps its cover and title sharp. A window only dims what is behind it. Rows have no frame, and neither have cards, but for a chosen card and a taken seat. A focused cover grows 2%, and no page carries the MyGS mark. On a page rows are plain `surface`, on a panel or in a window they have no ground until the pointer (a weak tint) or focus (the tint) is on them, and a row that can only be read stays on `raised` there with a grey value. One part draws it (`ui::row::ground`). Text boxes, segments and open lists keep their `line` edge. Edges: a panel its words' colour at 12%, a window `line`, a notification that waits for an answer the accent.
 - **Type:** Nunito Sans Variable in the desktop app.
   - One fixed scale app-wide: 28 page title, 20 selected item title, 16 screen title, 14 row, 12 caption, 11 hint, as `--type-*` tokens. The phone app uses the same roles (20, 16, 14, 12, 11 and 44 dp rows). A test on each side refuses other sizes.
-- **Spacing and shape:** a 4 px grid; rows at least 44 px tall; card radius 16 px (`--radius-card`), control radius 10 px (`--radius-control`), and `--radius-round` for pills. These are the desktop's numbers; the corners of art are 8% of its short side, controls and panels one value per app.
+- **Spacing and shape:** a 4 px grid; rows at least 44 px tall; card radius 16 px (`--radius-card`), control radius 10 px (`--radius-control`), and `--radius-round` for pills. These are the desktop's numbers; the corners of art are 8% of its short side, controls and panels one value per app. On the TV, app and input tiles are a little rounder than game covers (11% of their short side), and device and controller cards take 12.
 
 ## 9. Motion
 
@@ -170,7 +171,7 @@ The rules for every screen of MyGS on desktop, phone and TV. The principles behi
 ## 13b. TV
 
 - The TV follows this file with a 10-foot layout: 5% safe margins, every screen usable with the remote's arrows, centre and Back. Settings categories switch with LT and RT. The open Settings rail shows a controller hint above for the previous category and below for the next, when a category exists in that direction. The game panel and in-game overlay switch tabs with LB, RB, LT and RT. On the TV there is no hint footer. Focus on a cover, an app or a tile is a lift with a halo and a soft shadow; on a row, a menu option or a button it is a flat tint; never a ring.
-- Shortcuts is grouped by place on the full-screen menu frost and fits on one screen at 1080p. It opens outside a stream on remote Menu or a 600 ms Select hold, and closes on Menu, B or Back. Controller Start opens Settings on the top-level screens. The Settings category triggers and top-bar bumpers keep their space and show Kenney glyphs only while a controller is in use. Launcher Home shows a Shortcuts mark with remote Menu or held Select until the first open.
+- Shortcuts is grouped by place on the full-screen menu frost and fits on one screen at 1080p. It opens outside a stream on remote Menu or a 600 ms Select hold, and closes on Menu, B or Back. In the Launcher a 600 ms Menu hold opens Android's settings instead. Controller Start opens Settings on the top-level screens. The Settings category triggers and top-bar bumpers keep their space and show Kenney glyphs only while a controller is in use. Launcher Home shows a Shortcuts mark with remote Menu or held Select until the first open.
 - Moving up into the tab bar lands on the active tab. A focus move draws two items and recomposes none.
 - Outside frosted panels, the background blur is a tiny image drawn scaled up. There is no motion blur, and the focus ring is one stroke drawn in the draw phase.
 - TV Settings categories: App, Picture, Streaming, Controller, Extensions, About. Controller rows live in Controller, not Streaming; Stream stats overlay sits beside Performance bar; there is no per-host stream panel.

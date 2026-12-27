@@ -20,7 +20,7 @@ class GameStreamSettings(private val store:SharedPreferences,private val default
  private fun custom(key:String)=KEYS.any{store.contains(entry(key,it))}
 
  /** [title]'s values: each one changed for it, else the default. A change made through it is saved for this game only and reported for [copy]. */
- fun forGame(title:Title,copy:Game?=null):ClientSettings=ClientSettings(Overlay(keyFor(title)){keys->copy?.let{changed?.invoke(title,it,keys)}},tv=tv)
+ fun forGame(title:Title,copy:Game?=null):ClientSettings=ClientSettings(Overlay(keyFor(title)){keys->copy?.let{changed?.invoke(title,it,keys)}},tv=tv,ofGame=true)
  /** Any value is changed for [title]. */
  fun custom(title:Title)=gameDefaultLookups(title).any(::custom)
  /** The Settings row [row] ([ROWS]) has a value changed for [title]. */
@@ -55,7 +55,7 @@ class GameStreamSettings(private val store:SharedPreferences,private val default
  private inner class Overlay(private val game:String,private val wrote:(Set<String>)->Unit):SharedPreferences{
   private fun own(k:String?)=k!=null&&k in KEYS
   private fun mine(k:String?)=own(k)&&store.contains(entry(game,k!!))
-  override fun getAll():MutableMap<String,*> = HashMap<String,Any?>(defaults.all).apply{KEYS.forEach{k->if(mine(k))put(k,store.all[entry(game,k)])}}
+  override fun getAll():MutableMap<String,*> = HashMap<String,Any?>(defaults.all).apply{val all=store.all;KEYS.forEach{k->if(mine(k))put(k,all[entry(game,k)])}}
   override fun getString(k:String?,d:String?)=if(mine(k))store.getString(entry(game,k!!),d) else defaults.getString(k,d)
   override fun getStringSet(k:String?,d:MutableSet<String>?)=defaults.getStringSet(k,d)
   override fun getInt(k:String?,d:Int)=if(mine(k))store.getInt(entry(game,k!!),d) else defaults.getInt(k,d)

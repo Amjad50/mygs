@@ -147,4 +147,11 @@ class EditorTest {
   val text=readout(Kind.XBOX,pad,keys,1,intArrayOf(12,-3),IntArray(2))
   assertEquals("A  Left 0.50, 0.00  LT 80%  W  Left click  Mouse 12, -3",text)
  }
+
+ @Test fun turning_the_phone_as_a_mouse_moves_the_readout() {
+  val out=TestOut{};val before=out.changes
+  out.mouse(4,-2)
+  assertNotEquals(before,out.changes)
+  assertEquals("Mouse 4, -2",readout(Kind.XBOX,out.pad,out.keys,out.clickBits,out.mouse,out.scroll))
+ }
 }

@@ -18,6 +18,7 @@ mod grid;
 pub(crate) mod logo;
 pub use glide::{ShelfMotion, frame as glide_frame};
 pub mod header;
+mod keep;
 use crate::i18n::{tr, tr_with};
 use grid::{grid, placeholders, tile_view};
 mod shelf;
@@ -119,6 +120,13 @@ pub struct Covers {
     in_flight: usize,
 }
 
+impl Covers {
+    /// The last change of this host's library that was heard of, once everything was read.
+    pub fn settled(&self) -> Option<u64> {
+        self.changes.settled()
+    }
+}
+
 /// The focus key of a tile.
 pub fn tile_key(title: &Title) -> String {
     format!("tile:{}", title.key)
@@ -180,6 +188,12 @@ fn cause(error: &Value) -> String {
         .unwrap_or_else(|| error.to_string())
 }
 
+/// How far the open section's list is scrolled.
+fn scrolled(app: &App) -> (f32, f32) {
+    let key = app.route.section.focus_key();
+    app.shelf_scroll.get(&key).copied().unwrap_or_default()
+}
+
 /// Asks the covers of the shelf's tiles in shelf order, a few at a time. A picture the host
 /// list already carries (`icon` or `artwork` as a data URL) is used as it is.
 /// A missing cover falls back to the icon, drawn whole.
@@ -189,11 +203,7 @@ fn pump_covers(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     let visible = shelf(app);
-    let (x, y) = app
-        .shelf_scroll
-        .get(&app.route.section.focus_key())
-        .copied()
-        .unwrap_or_default();
+    let (x, y) = scrolled(app);
     let (cols, width, _) = grid_metrics(app);
     let start = if app.library.shelf_view {
         (x / (shelf::width(app) + tokens::SHELF_GAP)) as usize
@@ -540,6 +550,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Empty(EmptyAction::StartAgain) => {
             app.load = crate::app::Load::Waiting;
             app.library.start_failed = false;
+            app.library.host_down = false;
             app.library.loading = true;
             restore_focus(app);
             return App::start();
@@ -556,6 +567,12 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 restore_focus(app);
                 return settle(app);
             }
+            EmptyAction::SignIn => {
+                let task = crate::views::settings::accounts::show(app);
+                app.route.focus_before = Some("library-empty".into());
+                return task;
+            }
+            EmptyAction::Sync => return crate::views::settings::accounts::refresh(app),
             EmptyAction::PairDevice => app.go(Section::Devices),
         },
         Msg::Open(key) => open(app, &key),
@@ -627,12 +644,37 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     Task::none()
 }
 
+/// The first games are still on their way: placeholders stand in their place.
+pub fn waiting(app: &App) -> bool {
+    let library = &app.library;
+    library.games.is_empty()
+        && (library.loading || library.starting || !app.accounts.stores.syncing.is_empty())
+}
+
+fn empty_state(app: &App) -> crate::state::library::EmptyState {
+    use crate::views::settings::accounts;
+    let sign_in = !accounts::known(app) || accounts::more(app);
+    let state = app.library.empty_state(favorites(app), sign_in);
+    // The library is only empty because it could not be read.
+    if matches!(state.on, EmptyAction::SignIn | EmptyAction::PairDevice)
+        && app.accounts.stores.first_sync_failed()
+    {
+        return crate::state::library::EmptyState {
+            icon: "circle-alert",
+            line: tr("Sync failed"),
+            action: "common.retry",
+            on: EmptyAction::Sync,
+        };
+    }
+    state
+}
+
 /// Focus back on the shelf (`restoreFocus`): the focused game's tile, else the open section.
 pub fn restore_focus(app: &mut App) {
     let shelf = shelf(app);
     match app.library.focused_in(&shelf) {
         Some(at) => app.focus.focus(tile_key(&shelf[at])),
-        None if !app.library.loading => app.focus.focus("library-empty"),
+        None if !waiting(app) => app.focus.focus("library-empty"),
         None => app.focus.focus(app.route.section.focus_key()),
     }
 }
@@ -698,7 +740,7 @@ pub fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
         SEARCH_ID => Msg::SearchFocus,
         "library-filters" | "filters-close" => Msg::ToggleFilters,
         "filters-reset" => Msg::ResetFilters,
-        "library-empty" => Msg::Empty(app.library.empty_state(favorites(app)).on),
+        "library-empty" => Msg::Empty(empty_state(app).on),
         "shelf-more" => Msg::More(app.library.focused.clone()?),
         "shelf-favorite" => Msg::Mark(app.library.focused.clone()?, Mark::Favorite),
         "shelf-main" => Msg::Main(app.library.focused.clone()?),
@@ -782,11 +824,7 @@ fn slide(app: &mut App, key: &str, place: bool) -> Task<Message> {
     let Some(at) = titles.iter().position(|t| t.key == key) else {
         return Task::none();
     };
-    let (x, y) = app
-        .shelf_scroll
-        .get(&app.route.section.focus_key())
-        .copied()
-        .unwrap_or_default();
+    let (x, y) = scrolled(app);
     let offset = if app.library.shelf_view {
         AbsoluteOffset {
             x: at as f32 * (shelf::width(app) + tokens::SHELF_GAP),
@@ -831,13 +869,15 @@ fn slide(app: &mut App, key: &str, place: bool) -> Task<Message> {
 }
 
 pub fn scroll_frame(app: &mut App, offset: AbsoluteOffset) -> Task<Message> {
+    app.scroll_told = true;
     app.shelf_scroll
         .insert(app.route.section.focus_key(), (offset.x, offset.y));
     operation::scroll_to(SHELF_ID, offset)
 }
 
 /// Back on the shelf: the row is where it was before the page opened.
-pub fn restore_scroll(app: &App) -> Task<Message> {
+pub fn restore_scroll(app: &mut App) -> Task<Message> {
+    app.scroll_told = true;
     match app.shelf_scroll.get(&app.route.section.focus_key()) {
         Some(&(x, y)) => operation::scroll_to(SHELF_ID, AbsoluteOffset { x, y }),
         None => Task::none(),
@@ -910,7 +950,9 @@ pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, Grou
     // Entering the shelf lands on the focused game's tile.
     let focused = app.library.focused_in(&shelf);
     let entry = |item: Item, current: bool| if current { item.current() } else { item };
-    if shelf.is_empty() {
+    if waiting(app) {
+        // Placeholders take no press.
+    } else if shelf.is_empty() {
         items.push(Item::new(
             "library-empty",
             Rect::new(width / 2.0, body + tokens::SPACE_12, button, button),
@@ -981,10 +1023,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
 fn content(app: &App) -> Element<'_, Message> {
     let palette = tokens::DARK;
     let shelf = shelf(app);
-    let body: Element<'_, Message> = if app.library.loading && app.library.games.is_empty() {
+    let body: Element<'_, Message> = if waiting(app) {
         placeholders(app)
     } else if shelf.is_empty() && !embedded(app) {
-        let state = app.library.empty_state(favorites(app));
+        let state = empty_state(app);
         let action = Message::Library(Msg::Empty(state.on.clone()));
         container(empty::empty(
             state.icon,

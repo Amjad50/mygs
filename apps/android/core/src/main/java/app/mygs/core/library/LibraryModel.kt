@@ -11,6 +11,7 @@ import app.mygs.core.settings.ClientSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -27,74 +28,13 @@ enum class HostStatus { CHECKING, ONLINE, OFFLINE, REMOVED }
 /** A wake's result describes the status it saw: it goes when the status changes, unless a wake is running. */
 internal fun keepsWakeStatus(before:HostStatus,after:HostStatus,wake:String?)=before==after||wake==WAKING
 
-/** One game as one host reports it (`GET /mygs/v1/library`). */
-data class Game(
- val hostId:String,val id:String,val name:String,val titleKey:String,
- val installed:Boolean,val ready:Boolean,val running:Boolean,val source:String,val hasLogo:Boolean,
- val sourceId:String="",
- /** About rows for the game page. */
- val facts:GameFacts=GameFacts(),
- /** "demo" or "test" for a demo or a test build; a demo's full game is `parentId` in the same store. */
- val variantKind:String="",val parentId:String="",
- /** What a game information source matched it to: games with the same one are one title. */
- val identityKey:String="",
- /** The edition words the host cut from the name ("Remastered"). */
- val edition:String="",
- /** The owner's marks, kept by the host; [marks] is false for a host from before them. */
- val favorite:Boolean=false,val hidden:Boolean=false,val marks:Boolean=false,
- /** When the host last started it, unix seconds; 0 when unknown or a host from before it. */
- val lastPlayed:Long=0,
- /** The extension a game runs through and its badge key (16 lowercase hex), drawn as the cover's source mark; empty when none. */
- val extension:String="",val extensionBadge:String="",
- /** The host's play record (`play_secs`, `play_status`, `play_rating`): 0 or empty when none. */
- val playSecs:Long=0,val playStatus:String="",val playRating:Int=0,
- /** Protocol 3: `needs_input`, `not_built`, `built` or `stale`; the input's label ([needs]); a newer version; empty when none. */
- val installState:String="",val needs:String="",val updateAvailable:String="",
- /** The game's store has an update for it (`store_update`): the host applies it when Play starts the game. */
- val storeUpdate:Boolean=false,
- /** The host's New mark (`new`): a download, install or update finished that the owner has not looked at yet. */
- val isNew:Boolean=false,
- /** The host's For you score. Older hosts and snapshots default to zero. */
- val forYou:Double=0.0,
- /** The host's own desktop is playing this copy (`local_running`). */
- val playedOnHost:Boolean=false,
- /** Registry id and available install operations advertised by the host. */
- val store:String?=null,val installCapabilities:List<String> = emptyList(),
- /** The group's now-playing entry for this copy; [nowKnown] once a host served the table, which then decides [isPlaying]. */
- val now:NowPlaying?=null,val nowKnown:Boolean=false,
- /** The host's family keys: games sharing one are listed side by side; empty from an older host. */
- val family:List<String> = emptyList(),
- /** Its extension may ask something before Play (`asks`). */
- val asks:Boolean=false,
-){
- val isPlaying get()=if(nowKnown)now!=null else running||playedOnHost
- /** On its host, but it waits for an input or its build. A stale build still plays. */
- val needsSetup get()=!installed&&(installState=="needs_input"||installState=="not_built")
-}
-
-/** A game once across hosts: the same title on two hosts is one tile. [family] is the key of its family's first title. */
-data class Title(val key:String,val name:String,val copies:List<Game>,val family:String=key){
- /** The copy Play uses ([playsFirst]). */
- fun best(playFirst:List<String> = emptyList(),online:(String)->Boolean)=playsFirst(copies,playFirst,online)
- /** Favorite and Hide act on every copy; a title with one marked copy is marked. */
- val favorite get()=copies.any{it.favorite}
- val hidden get()=copies.any{it.hidden}
- val running get()=copies.any{it.isPlaying}
- val isNew get()=copies.any{it.isNew}
- val ready get()=copies.any{it.ready}
- val installed get()=copies.any{it.installed}
- /** Whether a copy from [source] is installed: its logo on the cover has its colour then. */
- fun installedFrom(source:String)=copies.any{it.source==source&&it.installed}
- /** As recent as its latest copy; 0 when none was played. */
- val lastPlayed get()=copies.maxOfOrNull{it.lastPlayed}?:0L
- val forYou get()=copies.maxOfOrNull{it.forYou}?:0.0
- /** Its copies' play time together, and the highest rating of any copy. */
- val playSecs get()=copies.sumOf{it.playSecs}
- val playRating get()=copies.maxOfOrNull{it.playRating}?:0
-}
-
 /** A host and what the library knows of it. When it last answered is kept apart ([LibraryModel.lastContact]): an answer that changes nothing redraws nothing. */
-data class HostView(val host:PairedHost,val status:HostStatus=HostStatus.CHECKING,val games:List<Game> = emptyList(),val etag:String?=null,val busy:Boolean=false,val jobs:List<GameJob> = emptyList(),val libraryKnown:Boolean=false)
+data class HostView(val host:PairedHost,val status:HostStatus=HostStatus.CHECKING,val games:List<Game> = emptyList(),val etag:String?=null,val busy:Boolean=false,val jobs:List<GameJob> = emptyList(),val libraryKnown:Boolean=false,
+ /** The last read of its jobs failed while Downloads or a download asked for them. */
+ val jobsFailed:Boolean=false){
+ /** It answers, its jobs too: Downloads can act on them. */
+ val answers get()=status==HostStatus.ONLINE&&!jobsFailed
+}
 
 /** The one status word of a member host, as on the desktop's Devices: Online when it answered within 90 s ([lastContact], unix ms, 0 before), else Offline; Removed when it refused this device. */
 fun trustState(v:HostView,lastContact:Long,now:Long)=when {
@@ -109,10 +49,11 @@ fun trustState(v:HostView,lastContact:Long,now:Long)=when {
  * for in full at the new address, so its titles keep their keys and the open game page and the
  * focused tile stay.
  */
-fun carried(old:HostView?,h:PairedHost):HostView = when {
- old==null->HostView(h)
- old.host.address!=h.address->old.copy(host=h,etag=null)
- else->old.copy(host=h)
+fun carried(old:HostView?,h:PairedHost):HostView {
+ if(old==null)return HostView(h)
+ // The group's status does not say whether a host is quiet while it streams: what the host last said stays.
+ val next=h.copy(quiet=h.quiet?:old.host.quiet)
+ return if(old.host.address!=h.address)old.copy(host=next,etag=null) else old.copy(host=next)
 }
 
 /** Installed before Not installed, then by name; running first of all; a family's titles after its first one in the same group. */
@@ -121,70 +62,6 @@ fun mergeTitles(views:List<HostView>,previous:List<Title> = emptyList(),now:List
  class Row(val t:Title){val group=Triple(t.running,t.ready,t.installed);val name=t.name.lowercase()}
  return buildTitles(withNowPlaying(views.flatMap{it.games},now),previous).map(::Row)
   .sortedWith(compareBy({!it.group.first},{!it.group.second},{!it.group.third},{it.name})).familiesTogether({it.t.family},{it.group}).map{it.t}
-}
-
-fun parseLibrary(hostId:String,body:String):Pair<List<Game>,Boolean> {
- val json=JSONObject(body);val list=json.getJSONArray("games")
- val games=(0 until minOf(list.length(),5000)).mapNotNull{i->
-  val g=list.optJSONObject(i)?:return@mapNotNull null
-  val id=g.optString("id");if(id.length!=64||!id.all{it in '0'..'9'||it in 'a'..'f'})return@mapNotNull null
-  Game(hostId,id,g.optString("name",id.take(8)),g.optString("title_key"),g.optBoolean("installed"),
-   g.optBoolean("launch_ready"),g.optBoolean("running"),g.optString("source"),g.optBoolean("logo"),g.optString("source_id"),parseFacts(g),
-   g.optString("variant_kind"),g.optString("parent_id"),g.optString("identity_key"),g.optString("edition"),
-   g.optBoolean("favorite"),g.optBoolean("hidden"),g.has("favorite"),g.optLong("last_played",0).coerceAtLeast(0),
-   g.optString("extension"),g.optString("extension_badge").takeIf{k->k.length==16&&k.all{it in '0'..'9'||it in 'a'..'f'}}.orEmpty(),
-   playSecs=g.optLong("play_secs",0).coerceAtLeast(0),playStatus=g.optString("play_status").take(16),
-   playRating=g.optInt("play_rating",0).takeIf{it in 1..5}?:0,
-   installState=g.optString("install_state").take(16),needs=g.optString("needs").take(80),
-   updateAvailable=g.optString("update_available").take(64),storeUpdate=g.optBoolean("store_update"),isNew=g.optBoolean("new"),
-   forYou=g.optDouble("for_you",0.0).takeIf{it.isFinite()&&it>0.0}?:0.0,playedOnHost=g.optBoolean("local_running"),
-   store=g.opt("store") as? String,asks=g.optBoolean("asks"),
-   family=g.optJSONArray("family")?.let{keys->(0 until minOf(keys.length(),8)).mapNotNull{keys.opt(it) as? String}}.orEmpty(),
-   installCapabilities=g.optJSONArray("install_capabilities")?.let{ops->
-    (0 until ops.length()).mapNotNull{ops.opt(it) as? String}
-   }.orEmpty())
- }
- return games to json.optBoolean("pc_busy")
-}
-
-/** Uninstall is offered when the host lists it for an installed copy on an online host that is not playing it and has no unfinished job for it; a failed job does not block it. */
-fun canUninstall(game:Game,job:GameJob?,online:Boolean)=
- game.installed&&"uninstall" in game.installCapabilities&&!game.isPlaying&&job?.isFinished()!=false&&online
-
-/** The paired uninstall route and body for [game]: the same store and id as jobs/install. */
-fun uninstallRequest(game:Game)="/mygs/v1/jobs/uninstall" to
- JSONObject().put("store",game.store?.takeIf{it.isNotEmpty()}?:game.source).put("id",game.sourceId)
-
-/**
- * The feature route and body for a control offered by the current job record. A cancel keeps the files, so Download or Retry
- * goes on where it stopped; only an extension's install keeps nothing, as on the desktop (downloads.rs `act`).
- */
-fun jobActionRequest(job:GameJob,action:String):Pair<String,JSONObject>? {
- if(job.id.isEmpty())return null
- val actions=coverJobActions(job)
- val offered=when(action){
-  "pause"->actions.toggle=="Pause"
-  "resume"->actions.toggle=="Resume"||actions.toggle=="Retry"
-  "cancel"->actions.cancel
-  else->false
- }
- if(!offered)return null
- val body=JSONObject()
- if(action=="cancel")body.put("keepData",job.kind!="extension-install")
- return if(job.kind=="extension"&&action=="cancel")"/mygs/v1/jobs/${job.id}/cancel" to body
- else "/mygs/v1/jobs/$action" to body.put("id",job.id)
-}
-
-data class JobRequest(val method: String, val path: String, val body: JSONObject)
-
-fun downloadsListRequest() = JobRequest(
- "GET", "/mygs/v1/jobs", JSONObject().put("categories", JSONArray(listOf("downloads", "background"))),
-)
-
-fun downloadsJobRequest(job: GameJob, action: String): JobRequest? {
- if(action !in jobActions(job))return null
- val (path,body)=jobActionRequest(job,action)?:return null
- return JobRequest("POST",path,body)
 }
 
 /**
@@ -231,7 +108,7 @@ class LibraryModel(
    clientSettings?.prunePlayFirst(titles)
  }
 
- /** TV startup reads and merges the snapshot on a worker. Publish only hosts still in their original state. */
+ /** TV startup reads and merges the snapshot on a worker. Publish only to hosts whose own answer has not come yet. */
  suspend fun restoreKept(){
   val before=views
   if(frozen||before.isEmpty()&&!deferHosts)return
@@ -255,13 +132,12 @@ class LibraryModel(
    titleMerge?.cancel()
    views=restored;titles=merged;titlesPending=false
   }else{
-   val original=before.associateBy{it.host.id}
+   // The hosts changed meanwhile, as when the group's status came. One that has not said what it holds gets what was kept.
    val byId=restored.associateBy{it.host.id}
    views=views.map{view->
-    if(view!==original[view.host.id])view else {
-     confirmations[view.host.id]?.let{confirmable[view.host.id]=it}
-     byId.getValue(view.host.id)
-    }
+    val old=byId[view.host.id]?.takeIf{!view.libraryKnown&&view.status!=HostStatus.REMOVED}?:return@map view
+    confirmations[view.host.id]?.let{confirmable[view.host.id]=it}
+    carried(old,view.host).copy(status=view.status,jobs=view.jobs,jobsFailed=view.jobsFailed)
    }
    rebuildTitles()
   }
@@ -306,11 +182,13 @@ class LibraryModel(
  private val work:ExecutorService=Executors.newFixedThreadPool(3)
  private val requestIds=AtomicLong(System.nanoTime() and 0xffffffffL)
  private val epoch=AtomicLong()
- private val wakeTimer=Executors.newSingleThreadScheduledExecutor()
+ private val timer=Executors.newSingleThreadScheduledExecutor()
  val wakeStatus=mutableStateMapOf<String,String>()
  private val checkedStatus=java.util.concurrent.ConcurrentHashMap<String,Long>()
 
  fun canWake(id:String)=views.any{it.host.id==id&&it.status!=HostStatus.REMOVED&&it.host.wake?.isNotEmpty()==true}
+ /** It is offline and can be woken: Wake is what it offers. */
+ fun wakes(id:String)=offline(id)&&canWake(id)
 
  fun wakeHost(id:String) {
   val host=host(id)?.takeIf{canWake(id)}?:return
@@ -324,7 +202,7 @@ class LibraryModel(
     if(online)refresh()
    }
   }
-  val timeout=wakeTimer.schedule({finish(false)},60,java.util.concurrent.TimeUnit.SECONDS)
+  val timeout=timer.schedule({finish(false)},60,java.util.concurrent.TimeUnit.SECONDS)
   // Up to a minute of checks: on its own thread, not one of the three [work] threads.
   runCatching{polls.execute{runCatching wake@{
    try {
@@ -381,28 +259,47 @@ class LibraryModel(
  /** When each host last answered (unix ms), for Devices' Online word; only Devices reads it, so a poll that changes nothing else redraws no tile. */
  val lastContact=mutableStateMapOf<String,Long>()
 
- /** Last successful Downloads snapshots, separate from the covers' jobs in HostView. */
- val downloadJobs=mutableStateMapOf<String,List<GameJob>>()
+ /** Each host's own jobs (moves, uploads, tools) beside those of its games ([HostView.jobs]). Apart from [views]: only Downloads lists them, so their progress sorts no shelf and redraws no Home. */
+ val background=mutableStateMapOf<String,List<GameJob>>()
+ /** What Downloads lists of [v]'s host. */
+ fun listed(v:HostView)=v.jobs+background[v.host.id].orEmpty()
 
- /** Blocking feature calls. The Downloads screen runs them through submit. */
- fun jobList(hostId:String):List<GameJob>? {
-  if(frozen)return null
-  val request=downloadsListRequest()
-  val reply=feature(hostId,request.method,request.path,request.body)?.takeIf{it.status==200}?:return null
-  return runCatching {
-   val body=String(reply.body,Charsets.UTF_8)
-   if(JSONObject(body).optJSONArray("jobs")==null)null else parseJobs(body)
-  }.getOrNull()
+ /** Downloads screens in front ([followJobs]), counted on the UI thread. */
+ @Volatile private var following=0
+ /** Downloads is in front: the jobs of every host that answers are read at once and then every [JOBS_READ_MS], until this is cancelled. [tick] gets the time (unix ms) at each. */
+ suspend fun followJobs(tick:(Long)->Unit){
+  if(frozen)return
+  following++
+  try{
+   if(running)rounds(epoch.get(),::readJobs)
+   while(true){tick(System.currentTimeMillis());delay(JOBS_READ_MS)}
+  }finally{following--}
  }
-
- fun cancelJob(hostId:String,job:GameJob):Boolean=controlJob(hostId,job,"cancel")
- fun pauseJob(hostId:String,job:GameJob):Boolean=controlJob(hostId,job,"pause")
- fun resumeJob(hostId:String,job:GameJob):Boolean=controlJob(hostId,job,"resume")
-
- private fun controlJob(hostId:String,job:GameJob,action:String):Boolean {
-  if(frozen)return false
-  val request=downloadsJobRequest(job,action)?:return false
-  return feature(hostId,request.method,request.path,request.body)?.status==200
+ /** The action asked of a job (host id, job id) that its host has not answered: its buttons wait. */
+ val jobAsked=mutableStateMapOf<Pair<String,String>,String>()
+ /**
+  * Pauses, resumes or cancels [job] ([action]), from the UI thread; [refused] when that did not happen. The host's list as it is
+  * then shows before the buttons are free, which would else offer the same action until the next read.
+  */
+ fun controlJob(hostId:String,job:GameJob,action:String,refused:()->Unit){
+  val key=hostId to job.id
+  if(frozen||key in jobAsked)return
+  val (path,body)=jobActionRequest(job,action)?.takeIf{action in jobActions(job)}?:return refused()
+  val started=epoch.get()
+  jobAsked[key]=action
+  submit{
+   var ok=false
+   try{
+    ok=feature(hostId,"POST",path,body)?.status==200
+    if(ok)views.firstOrNull{it.host.id==hostId}?.let{view->
+     // A read that began before it may still list the job as it was.
+     val current=turn(view,started)
+     askJobs(hostId)?.let(::jobsOf)?.let{if(current())showJobs(hostId,it,current)}
+    }
+   }finally{ui{jobAsked.remove(key);if(!ok)refused()}}
+   // The games may have changed with it, and the read above took the place of any on its way.
+   if(ok)poll(hostId,started)
+  }
  }
 
  /** A pinned, authenticated feature client for [hostId]; created once and reused while the library runs.
@@ -450,8 +347,6 @@ class LibraryModel(
    carried(old,h)
   }
   latestPolls.keys.retainAll(views.map{it.host.id}.toSet())
-  val stillPaired=views.filter{known.containsKey(it.host.id)}.map{it.host.id}.toSet()
-  downloadJobs.keys.toList().filterNot{it in stillPaired}.forEach{downloadJobs.remove(it)}
   if(before.size!=views.size||before.indices.any{before[it].games!==views[it].games})rebuildTitles()
  }
  /**
@@ -540,27 +435,71 @@ class LibraryModel(
 
  /** The typed code of the last refused install (403), read by the caller's [install] `done(false)`; null otherwise. */
  @Volatile var installRefusal:String?=null
- /** Asks [game]'s host to install it (`POST /mygs/v1/jobs/install`); [done] runs on the UI thread with whether it started. [launcher] answers the host's missing-launcher question, which [asked] gets instead of [done] when the host asks it. */
+ /** What a Download waits for: how to answer the page that asked last. */
+ private class Install(val body:JSONObject,val launcher:String?,val asked:(LauncherNeeded)->Unit,val done:(Boolean)->Unit)
+ /** The Downloads on their way, one a copy: pressed again on a page opened anew, the same request answers that page. */
+ private val installs=java.util.concurrent.ConcurrentHashMap<String,Install>()
+ /**
+  * Asks [game]'s host to install it (`POST /mygs/v1/jobs/install`); [done] runs on the UI thread with whether it started. [launcher] answers the host's missing-launcher question, which [asked] gets instead of [done] when the host asks it.
+  * While the store's support is still loading there it is no failure: the host, which waits some seconds itself, is asked again, up to
+  * [SUPPORT_ASKS] times. A stream or the app's leaving, which close its connection, only hold it up.
+  */
  fun install(game:Game,launcher:String?=null,asked:(LauncherNeeded)->Unit={},done:(Boolean)->Unit){
-  submit{
-   // A host from before the store field still takes the source name.
-   val body=JSONObject().put("store",game.store?.takeIf{it.isNotEmpty()}?:game.source).put("id",game.sourceId)
-   if(launcher!=null)body.put("launcher",launcher)
-   val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",body)
-   installRefusal=reply?.takeIf{it.status==403}?.let{r->runCatching{JSONObject(String(r.body,Charsets.UTF_8)).optString("error")}.getOrNull()}
-   val question=reply?.takeIf{it.status==409}?.let{r->runCatching{JSONObject(String(r.body,Charsets.UTF_8))}.getOrNull()}
-    ?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
-   if(question!=null&&launcher==null)ui{asked(question)}
-   else ui{done(reply?.status==200)}
-   // The new job shows on the page and its cover now, not at the next poll.
-   if(reply?.status==200)poll(game.hostId)
-  }
+  val body=storeGame(game)
+  if(launcher!=null)body.put("launcher",launcher)
+  if(installs.put(game.copyKey,Install(body,launcher,asked,done))!=null)return
+  val known=jobs(game.hostId).mapTo(HashSet()){it.id}
+  waiting{askInstall(game,known,SUPPORT_ASKS,cut=false)}
  }
+ /**
+  * [cut]: the app was away since the first request, which may have lost its connection though its host took it. Then the jobs are
+  * read first: one that is not among [known], those from before Download was pressed, answers it, and nothing is asked twice.
+  */
+ private fun askInstall(game:Game,known:Set<String>,left:Int,cut:Boolean){
+  val sent=installs[game.copyKey]?:return
+  /** Whether the host lists such a job, however it ended; null when it does not answer. A save's upload is of the same game, but no Download. */
+  fun took()=askJobs(game.hostId)?.let{jobsOf(it).orEmpty().any{job->job.id !in known&&job.category!=BACKGROUND&&job.kind!="uninstall"&&jobMatches(job,game)}}
+  fun again(lost:Boolean)=later{away->askInstall(game,known,left-1,cut||lost||away)}
+  // Just back, the network may still be on its way: until a poll finds the host offline.
+  fun returning()=cut&&left>0&&online(game.hostId)
+  val before=if(cut)took() else false
+  if(before==null&&returning())return again(true)
+  if(before==true)return installed(game,sent,null,true)
+  fun address()=paired().firstOrNull{it.id==game.hostId}?.address
+  val started=epoch.get();val asked=address()
+  val reply=feature(game.hostId,"POST","/mygs/v1/jobs/install",sent.body)
+  val lost=reply==null&&(epoch.get()!=started||address()!=asked||returning())
+  if(left>0&&(lost||reply?.status==409&&reply.json()?.optString("error")=="store-support-required"))return again(lost)
+  // Refused: the first request may only now have become a job.
+  installed(game,sent,reply,reply?.status==200||cut&&took()==true)
+ }
+ /** Tells the page that asked last how [game]'s Download ended: [taken], or what the host's [reply] says. */
+ private fun installed(game:Game,sent:Install,reply:FeatureResponse?,taken:Boolean){
+  val to=installs.remove(game.copyKey)?:return
+  // Pressed again with another answer about the launcher as this one ended: that is a request of its own.
+  if(!taken&&to.launcher!=sent.launcher)return install(game,to.launcher,to.asked,to.done)
+  installRefusal=reply?.takeIf{it.status==403}?.json()?.optString("error")
+  val question=reply?.takeIf{it.status==409}?.json()?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
+  if(question!=null&&to.launcher==null)ui{to.asked(question)}
+  else ui{to.done(taken)}
+  // The new job shows on the page and its cover now, not at the next poll.
+  if(taken)poll(game.hostId)
+ }
+ /** A host holds these requests for seconds: they have their own threads, and leave most of the few it takes at once to short ones. */
+ private val asking=Executors.newFixedThreadPool(2)
+ private fun waiting(block:()->Unit){runCatching{asking.execute{runCatching(block)}}}
+ /** What [later] found the app away or a stream playing for: [resume] runs it. */
+ private val held=ArrayDeque<()->Unit>()
+ /** Runs [block] in a second, or once the library is read again: then with true. */
+ private fun later(block:(Boolean)->Unit){
+  runCatching{timer.schedule({if(synchronized(held){running.also{if(!it)held.addLast{block(true)}}})waiting{block(false)}},1,java.util.concurrent.TimeUnit.SECONDS)}
+ }
+ private fun releaseHeld()=synchronized(held){held.toList().also{held.clear()}}.forEach(::waiting)
 
  /** Debug preview only: fixed hosts and games, no network. */
  var frozen=false
  fun preview(fixed:List<HostView>){titleMerge?.cancel();frozen=true;views=fixed;titles=mergeTitles(fixed);titlesPending=false}
- fun resume(){if(running||frozen)return;running=true;libraryAsked.clear();val e=epoch.incrementAndGet();submit{kept?.keep(paired().map{it.id}.toSet())};loop(e);nowPlayingLoop(e)}
+ fun resume(){if(running||frozen)return;running=true;libraryAsked.clear();val e=epoch.incrementAndGet();releaseHeld();submit{kept?.keep(paired().map{it.id}.toSet())};loop(e);nowPlayingLoop(e)}
 
  /** The group's now-playing table (UI thread); null until a host served it, or when none of the online hosts serves it. */
  var nowPlaying by mutableStateOf<List<NowPlaying>?>(null);private set
@@ -596,7 +535,7 @@ class LibraryModel(
     val reply=feature(id,"GET",NOW_PLAYING,etag=etag)
     if(!running||epoch.get()!=e)break
     when(reply?.status){
-     200->runCatching{parseNowPlaying(String(reply.body,Charsets.UTF_8))}.onSuccess{etag=reply.etag;post(it)}
+     200->runCatching{parseNowPlaying(reply.text)}.onSuccess{etag=reply.etag;post(it)}
       .onFailure{etag=null;Thread.sleep(1_000L)}
      304->{}
      null->{lost(id,"no answer");last=null;etag=null;Thread.sleep(1_000L)}
@@ -628,20 +567,30 @@ class LibraryModel(
  private fun loop(e:Long){
   runCatching{polls.execute{runCatching{
    while(running&&epoch.get()==e){
-    // Not joined: a host still answering (or timing out) skips this round, the others are asked on time.
-    views.forEach{v->
-     val id=v.host.id
-     val mine="$id#$e"
-     if(polling.add(mine)&&runCatching{polls.execute{try{runCatching{round(id,e)}}finally{polling.remove(mine)}}}.isFailure)polling.remove(mine)
-    }
+    rounds(e,::round)
     // A download or update in progress is followed every few seconds, as its cover shows a percent.
     // Read while waiting: the answers of this round arrive after it started.
     // A host whose last download just ended keeps its own ten seconds, counted from its last library.
-    fun due(slept:Long)=slept>=pollInterval(views)||slept>=ACTIVE_POLL_MS&&views.any{it.status==HostStatus.ONLINE&&libraryAge(it.host.id)>=POLL_MS}
+    // Downloads in front reads the jobs itself, between the rounds.
+    fun due(slept:Long)=slept>=(if(following>0)POLL_MS else pollInterval(views))||slept>=ACTIVE_POLL_MS&&views.any{it.status==HostStatus.ONLINE&&libraryAge(it.host.id)>=POLL_MS}
     var slept=0L
-    while(running&&epoch.get()==e&&!due(slept)){Thread.sleep(250);slept+=250}
+    while(running&&epoch.get()==e&&!due(slept)){
+     Thread.sleep(250);slept+=250
+     if(following>0&&slept%JOBS_READ_MS==0L&&!due(slept))rounds(e,::readJobs)
+    }
    }
   }}}
+ }
+ /** Starts [read] for each host. Not joined: one still answering (or timing out) is skipped, the others are asked on time. */
+ private fun rounds(e:Long,read:(String,Long)->Unit)=views.forEach{v->
+  val id=v.host.id
+  val mine="$id#$e"
+  if(polling.add(mine)&&runCatching{polls.execute{try{runCatching{read(id,e)}}finally{polling.remove(mine)}}}.isFailure)polling.remove(mine)
+ }
+ /** Takes [view]'s host's turn: what an older read of it still brings shows no more. The result says whether the turn, this run and the address still stand. */
+ private fun turn(view:HostView,started:Long):()->Boolean {
+  val mine=Any();latestPolls[view.host.id]=mine
+  return {latestPolls[view.host.id]===mine&&pollCurrent(view.host,started)}
  }
  /** When the library shown of each host was asked for; none while it is being read, after a failure and after a pause. */
  private val libraryAsked=java.util.concurrent.ConcurrentHashMap<String,Long>()
@@ -655,18 +604,24 @@ class LibraryModel(
  private fun round(id:String,started:Long){
   val view=views.firstOrNull{it.host.id==id}?:return
   if(!libraryAsked.containsKey(id)||view.etag==null||view.status!=HostStatus.ONLINE||libraryAge(id)>=POLL_MS-ACTIVE_POLL_MS)return poll(id,started)
-  if(view.jobs.none{it.moving()})return
-  val poll=Any();latestPolls[id]=poll
+  if(following==0&&view.jobs.none{it.moving()})return
+  readJobs(id,started)
+ }
+ /** Reads the jobs alone of a host that answers. */
+ private fun readJobs(id:String,started:Long){
+  val view=views.firstOrNull{it.host.id==id&&it.status==HostStatus.ONLINE}?:return
+  val current=turn(view,started)
   // A full read that began meanwhile lost its place to this one.
   if(!libraryAsked.containsKey(id))return poll(id,started)
-  fun current()=latestPolls[id]===poll&&pollCurrent(view.host,started)
   val reply=askJobs(id)
   if(!current())return
-  if(reply==null)return unreachable(view.host,::current)
-  val list=jobsOf(reply)
-  if(list==null||states(list)!=states(view.jobs))return poll(id,started)
-  update(id,System.currentTimeMillis(),::current,pollUi){it}
-  showJobs(id,list,::current)
+  val list=reply?.let(::jobsOf)
+  if(list==null)update(id,current=current,post=pollUi){it.copy(jobsFailed=true)}
+  if(reply==null)return unreachable(view.host,current)
+  if(list==null)return
+  if(states(list.filter{it.category!=BACKGROUND})!=states(view.jobs))return poll(id,started)
+  update(id,System.currentTimeMillis(),current,pollUi){it}
+  showJobs(id,list,current)
  }
  private fun states(jobs:List<GameJob>)=jobs.associate{it.id to it.state}
 
@@ -675,18 +630,17 @@ class LibraryModel(
   val view=views.firstOrNull{it.host.id==id}?:return
   if(view.status==HostStatus.REMOVED)return
   libraryAsked.remove(id)
-  val poll=Any();latestPolls[id]=poll
+  val current=turn(view,started)
   // Again: an older read may have been shown between the two.
   libraryAsked.remove(id)
-  fun current()=latestPolls[id]===poll&&pollCurrent(view.host,started)
   val asked=System.nanoTime()
   val reply=feature(id,"GET","/mygs/v1/library",etag=view.etag)
   // A newer poll, pause, re-pair or address change invalidates this reply.
   if(!current())return
   val now=System.currentTimeMillis()
-  fun publish(contact:Long=0,change:(HostView)->HostView)=update(id,contact,::current,pollUi){libraryAsked[id]=asked;change(it)}
+  fun publish(contact:Long=0,change:(HostView)->HostView)=update(id,contact,current,pollUi){libraryAsked[id]=asked;change(it)}
   when {
-   reply==null->{timing(id,"none");return unreachable(view.host,::current)}
+   reply==null->{timing(id,"none");return unreachable(view.host,current)}
    // The kept library is current: what it shows running and busy holds too.
    reply.status==304->publish(now){
     val confirmed=confirmable.remove(id)
@@ -694,7 +648,7 @@ class LibraryModel(
     else it.copy(status=HostStatus.ONLINE,games=seenGames.shown(id,confirmed.first),busy=confirmed.second,libraryKnown=true)
    }
    reply.status==200->{
-    val body=String(reply.body,Charsets.UTF_8)
+    val body=reply.text
     val (games,busy)=runCatching{parseLibrary(id,body)}.getOrElse{return publish(now){it.copy(status=HostStatus.ONLINE)}}
     val shown=seenGames.shown(id,closedGames.shown(id,games))
     publish(now){
@@ -708,18 +662,21 @@ class LibraryModel(
   }
   timing(id,reply.status.toString())
   pollUi{if(current())updateContact?.invoke(view.host,view.status!=HostStatus.ONLINE)}
-  refreshStatus(view.host,now,::current)
+  refreshStatus(view.host,now,current)
   val list=askJobs(id)?.let(::jobsOf)
-  if(list!=null&&current())showJobs(id,list,::current)
+  if(list!=null&&current())showJobs(id,list,current)
  }
- private fun askJobs(id:String)=feature(id,"GET","/mygs/v1/jobs",JSONObject().put("categories",JSONArray(listOf("downloads","game"))))
+ private fun askJobs(id:String)=feature(id,"GET","/mygs/v1/jobs",JSONObject().put("categories",JSONArray(listOf("downloads","game",BACKGROUND))))
  /** The jobs of a reply, or null when the host did not say. */
- private fun jobsOf(reply:FeatureResponse)=reply.takeIf{it.status==200}?.let{r->runCatching{parseJobs(String(r.body,Charsets.UTF_8))}.getOrNull()}
+ private fun jobsOf(reply:FeatureResponse)=reply.takeIf{it.status==200}?.let{r->runCatching{parseJobs(r.text)}.getOrNull()}
  private fun showJobs(id:String,list:List<GameJob>,current:()->Boolean){
-  update(id,current=current,post=pollUi){if(it.jobs==list)it else it.copy(jobs=list)}
+  // Background jobs change no game: they set no pace and their end is no news.
+  val (own,jobs)=list.partition{it.category==BACKGROUND}
+  pollUi{if(current()&&background[id].orEmpty()!=own)background[id]=own}
+  update(id,current=current,post=pollUi){it.copy(jobs=jobs,jobsFailed=false)}
   // A job that finished since the last read changes the games: read the library again now, not at the next poll.
   val games=views.firstOrNull{it.host.id==id}?.games.orEmpty()
-  val fresh=finishes.fresh(id,list){j->games.any{g->"$id|${g.id}" in uninstallAsked&&jobMatches(j,g)}}
+  val fresh=finishes.fresh(id,jobs){j->games.any{g->"$id|${g.id}" in uninstallAsked&&jobMatches(j,g)}}
   if(fresh.isEmpty())return
   pollUi{fresh.forEach{j->finishNotice(j)?.let{notify?.invoke(id,"$id:${j.id}",it)}}}
   // The asked mark ends after the library is read again, so Uninstall does not come back for one round trip.
@@ -804,11 +761,14 @@ class LibraryModel(
    submit{poll(id,started)}
   }
  }
- fun close(){titleMerge?.cancel();pause();wakeTimer.shutdownNow();work.shutdownNow();polls.shutdownNow()}
+ fun close(){titleMerge?.cancel();pause();timer.shutdownNow();work.shutdownNow();polls.shutdownNow();asking.shutdownNow()}
 
  companion object {
   const val NOW_PLAYING="/mygs/v1/now-playing"
+  private const val BACKGROUND="background"
   const val POLL_MS=10_000L;const val ACTIVE_POLL_MS=3_000L
+  /** About ten minutes. */
+  private const val SUPPORT_ASKS=70
   /** A host that refuses this device: the group removed it, or the host does not count it a member. */
   val REFUSED=setOf("removed","not-member")
  }

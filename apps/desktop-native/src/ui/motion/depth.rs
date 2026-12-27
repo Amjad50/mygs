@@ -101,7 +101,9 @@ impl Slot<'_> {
         op.custom(None, b, &mut item);
         if item.capture {
             *hidden = item.masked;
+            // Only the masked walk keeps the tags' picture.
             if item.decorations
+                && item.masked
                 && let Some(image) = Surface::snapshot(b, draw)
             {
                 op.custom(None, b, &mut Tags(image));
@@ -177,6 +179,15 @@ struct Retiring {
     scale: f32,
     alpha: f32,
 }
+thread_local! {
+    /// The page as this redraw recorded it, for the section slide around it to keep as well.
+    static WHOLE: std::cell::Cell<Option<(Rectangle, Capture)>> = const { std::cell::Cell::new(None) };
+}
+pub(super) fn whole(b: Rectangle) -> Option<Capture> {
+    let (bounds, page) = WHOLE.take()?;
+    (bounds == b).then_some(page)
+}
+
 fn around(c: iced::Point, scale: f32) -> Transformation {
     Transformation::translate(c.x, c.y)
         * Transformation::scale(scale)
@@ -282,6 +293,7 @@ impl Run {
             page.rect = old.rect;
             page.cover = old.cover.take();
         }
+        let whole = page.full.clone();
         let previous = self.last.replace(page);
         if changed && let Some(mut from) = previous {
             let current = self.last.as_ref().unwrap();
@@ -337,6 +349,9 @@ impl Run {
                 paired,
                 art: Default::default(),
             });
+        }
+        if self.flight.is_none() {
+            WHOLE.set(Some((b, whole)));
         }
     }
     pub(super) fn active(&self) -> bool {

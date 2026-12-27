@@ -266,10 +266,7 @@ fn settings<'a>(app: &'a App, panel: &'a Panel, p: Palette) -> Element<'a, Messa
 fn body<'a>(app: &'a App, game: &Game, panel: &'a Panel, p: Palette) -> Element<'a, Message> {
     let mut body = column![];
     if let Some(error) = &panel.error {
-        body = body.push(crate::accessibility::alert(
-            text(error.clone()).size(tokens::TYPE_12).color(p.danger),
-            || error.clone(),
-        ))
+        body = body.push(problem(error, tokens::TYPE_12, p))
     }
     match panel.tab {
         Tab::Display | Tab::Compatibility | Tab::Advanced => {
@@ -594,23 +591,9 @@ pub(super) fn cards<'a>(app: &App, item: &Value, width: f32, p: Palette) -> Elem
         .as_array()
         .into_iter()
         .flatten()
-        .map(|card| {
-            use ui::cards::{Entry, Tier};
-            Entry {
-                name: card["label"].as_str().unwrap_or_default().into(),
-                description: card["description"].as_str().unwrap_or_default().into(),
-                tier: match card["tier"].as_str() {
-                    Some("bronze") => Some(Tier::Bronze),
-                    Some("silver") => Some(Tier::Silver),
-                    Some("gold") => Some(Tier::Gold),
-                    Some("platinum") => Some(Tier::Platinum),
-                    _ => None,
-                },
-                hidden: card["hidden"] == true,
-                unlocked: card["unlocked"] == true,
-                date: None,
-                art: icons::raster(app, &card["image"]),
-            }
+        .map(|card| ui::cards::Entry {
+            art: icons::raster(app, &card["image"]),
+            ..ui::cards::Entry::of(card)
         })
         .collect::<Vec<_>>();
     ui::cards::cards(&entries, width, p)

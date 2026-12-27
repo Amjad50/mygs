@@ -6,7 +6,8 @@
 //! with the web app's payload; the screen runs the requests and hands the replies back.
 use crate::i18n::{self, tr, tr_with};
 use crate::state::devices::ago_ms;
-use crate::state::launch::Failure;
+use crate::state::launch::{Failure, sentence};
+use crate::state::text;
 use mygs_bridge::sign_in_helper::Failure as HelperFailure;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -33,13 +34,14 @@ pub struct Entry {
     pub supported: Vec<String>,
     /// Why the store did not start on the host; it stays listed with this error.
     pub error: String,
+    /// The host's last sync of its library failed.
+    pub sync_failed: bool,
 }
 
 impl Entry {
     fn from(value: &Value) -> Option<Self> {
         let identity = &value["identity"];
         let id = identity["id"].as_str().filter(|id| !id.is_empty())?;
-        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         Some(Self {
             id: id.to_owned(),
             name: identity["name"].as_str().unwrap_or(id).to_owned(),
@@ -53,6 +55,7 @@ impl Entry {
                 .map(str::to_owned)
                 .collect(),
             error: text(&value["error"]),
+            sync_failed: value["sync_failed"] == true,
         })
     }
 
@@ -87,13 +90,7 @@ pub enum Then {
     Action(String, String),
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub op: &'static str,
-    pub payload: Value,
-    pub then: Then,
-}
+pub type Request = super::Request<Then>;
 
 fn request(op: &'static str, payload: Value, then: Then) -> Request {
     Request { op, payload, then }
@@ -120,12 +117,27 @@ pub enum Poll {
     Web,
 }
 
+/// What a sign-in asked last, so that it can be asked again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Asked {
+    /// What was typed: it is only in the form.
+    #[default]
+    Form,
+    Input(Value),
+}
+
 /// One sign-in (`SignInState`). It never holds a password: the dialog's fields send it once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignIn {
     pub store: String,
     /// The store's current step; `None` before the first answer or once stopped.
     pub step: Option<Value>,
+    /// The step that was left for one the store still prepares; an error leads back to it.
+    left: Option<Value>,
+    asked: Asked,
+    /// What the store refused until its support is there. It is asked again then, unless the
+    /// person goes another way first.
+    pub held: Option<Asked>,
     /// The methods the store offered; the first one starts, the others are switches.
     pub methods: Vec<String>,
     pub busy: bool,
@@ -138,17 +150,37 @@ pub struct SignIn {
 }
 
 impl SignIn {
+    /// Shows at once that the next step is on its way.
+    fn leave(&mut self) {
+        self.left = self.step.take();
+    }
+
     fn step_is(&self, name: &str) -> bool {
         self.step.as_ref().is_some_and(|s| s["step"] == name)
     }
+}
+
+fn cancel_web(web: &Value) -> Request {
+    let id = json!({"id": web["id"]});
+    request("store.web-sign-in.cancel", id, Then::Ignore)
 }
 
 fn terminal_web(state: &Value) -> bool {
     !matches!(state.as_str(), Some("waiting" | "exchanging"))
 }
 
-fn message(error: &Value) -> String {
-    Failure::from_error(error).message
+/// Why the store did not take a sign-in answer.
+fn refusal(error: &Value) -> String {
+    if error["code"] != "rate-limited" {
+        return sentence(error);
+    }
+    match error["retry_after"].as_f64().filter(|s| *s > 0.) {
+        Some(seconds) => {
+            let time = crate::state::downloads::wait(seconds);
+            tr_with("Too many tries. Wait {time}", &[("time", &time)])
+        }
+        None => tr("Too many tries. Wait a few minutes").to_owned(),
+    }
 }
 
 /// A store read whose failure its card shows.
@@ -217,6 +249,11 @@ impl Stores {
         ]
     }
 
+    pub fn read_account(&self, id: &str) -> Request {
+        let [account, _] = Self::load_store(id);
+        account
+    }
+
     /// Whether a saved session is still connecting: its account is soon another one.
     pub fn connecting(&self) -> bool {
         self.accounts.values().any(|a| a["waiting"] == true)
@@ -254,19 +291,49 @@ impl Stores {
         request("store.sync", payload, Then::Sync(id.to_owned()))
     }
 
+    /// The sync of a new account.
+    pub fn first_sync(&mut self, id: &str) -> Request {
+        self.sync(id, true)
+    }
+
     /// The title bar's Refresh: every connected store syncs its library.
     pub fn sync_connected(&mut self) -> Vec<Request> {
         let connected: Vec<String> = self
             .entries
             .iter()
-            .map(|e| e.id.clone())
-            .filter(|id| {
-                self.accounts
-                    .get(id)
-                    .is_some_and(|a| a["state"] == "connected")
+            .filter(|e| {
+                let account = self.accounts.get(&e.id);
+                account.is_some_and(|a| a["state"] == "connected") || self.never_synced(e)
             })
+            .map(|e| e.id.clone())
+            .filter(|id| !self.syncing.contains(id))
             .collect();
         connected.iter().map(|id| self.sync(id, false)).collect()
+    }
+
+    /// The status line while libraries sync: the first store's name, and how many more.
+    pub fn syncing_line(&self) -> Option<String> {
+        let mut all = self.entries.iter().filter(|e| self.syncing.contains(&e.id));
+        let line = tr_with("Syncing {name} library", &[("name", &all.next()?.name)]);
+        Some(match all.count() {
+            0 => line,
+            more => format!("{line} +{more}"),
+        })
+    }
+
+    /// The first sync of a signed-in store failed, so an empty library says nothing about it.
+    pub fn first_sync_failed(&self) -> bool {
+        self.entries.iter().any(|e| self.never_synced(e))
+    }
+
+    fn never_synced(&self, entry: &Entry) -> bool {
+        let account = self.accounts.get(&entry.id);
+        (entry.sync_failed || self.sync_failed.contains(&entry.id))
+            && account.is_some_and(|a| {
+                // One that ran out is signed in to again instead.
+                matches!(a["state"].as_str(), Some("connected" | "offline"))
+                    && a["synced_at"].as_f64().is_none()
+            })
     }
 
     /// The stores with accounts, in the host's order (`accountStores`).
@@ -320,12 +387,40 @@ impl Stores {
         };
         signin.busy = true;
         signin.error.clear();
+        signin.held = None;
+        signin.asked = match input["input"].as_str() {
+            Some("password" | "code") => Asked::Form,
+            _ => Asked::Input(input.clone()),
+        };
         let store = signin.store.clone();
         vec![request(
             "store.sign-in",
             json!({"store": store, "input": input}),
             Then::Step(store, revision),
         )]
+    }
+
+    /// The store needs its support for what was asked: it waits.
+    pub fn hold(&mut self) {
+        if let Some(signin) = self.sign_in.as_mut() {
+            signin.busy = false;
+            signin.error.clear();
+            signin.held = Some(std::mem::take(&mut signin.asked));
+        }
+    }
+
+    /// What was typed is not sent any more by itself.
+    pub fn release_form(&mut self) {
+        if let Some(signin) = self.sign_in.as_mut()
+            && signin.held == Some(Asked::Form)
+        {
+            signin.held = None;
+        }
+    }
+
+    /// Asks again what waited. What was typed is sent from the form.
+    pub fn ask_again(&mut self, input: Value) -> Vec<Request> {
+        self.send(input)
     }
 
     fn cancel_on_store(store: &str) -> Request {
@@ -357,11 +452,18 @@ impl Stores {
             .as_ref()
             .map_or(Value::Null, |s| s["version"].clone());
         signin.noticed = true;
+        signin.leave();
         self.send(json!({"input": "accept", "version": version}))
     }
 
     /// A method switch (`chooseMethod`).
     pub fn choose(&mut self, method: &str) -> Vec<Request> {
+        // A code to scan takes the store a while; the forms are there at once.
+        if method == "qr"
+            && let Some(signin) = self.sign_in.as_mut().filter(|s| s.step.is_some())
+        {
+            signin.leave();
+        }
         self.send(json!({"input": "choose", "method": method}))
     }
 
@@ -380,7 +482,8 @@ impl Stores {
 
     /// What waits on the store, if anything (`poll`, `pollWeb`).
     pub fn poll_due(&self) -> Option<Poll> {
-        let signin = self.sign_in.as_ref().filter(|s| !s.busy)?;
+        let signin = self.sign_in.as_ref();
+        let signin = signin.filter(|s| !s.busy && s.held.is_none())?;
         if signin
             .web
             .as_ref()
@@ -424,11 +527,7 @@ impl Stores {
         };
         let mut requests = Vec::new();
         if let Some(web) = signin.web.take().filter(|w| !terminal_web(&w["state"])) {
-            requests.push(request(
-                "store.web-sign-in.cancel",
-                json!({"id": web["id"]}),
-                Then::Ignore,
-            ));
+            requests.push(cancel_web(&web));
         }
         signin.open_window = true;
         requests.extend(self.choose("web_page"));
@@ -470,17 +569,13 @@ impl Stores {
         };
         let mut requests = Vec::new();
         if let Some(web) = signin.web.filter(|w| !terminal_web(&w["state"])) {
-            requests.push(request(
-                "store.web-sign-in.cancel",
-                json!({"id": web["id"]}),
-                Then::Ignore,
-            ));
+            requests.push(cancel_web(&web));
         }
         requests.push(Self::cancel_on_store(&signin.store));
         requests
     }
 
-    fn set_error(&mut self, id: &str, error: String) {
+    pub fn set_error(&mut self, id: &str, error: String) {
         self.errors.insert(id.to_owned(), error);
         self.sync_failed.remove(id);
     }
@@ -534,12 +629,14 @@ impl Stores {
         )]
     }
 
-    /// A finished sign-in: the account is shown; a connected one syncs its library.
+    /// A finished sign-in: the account is shown and its library syncs. It can be offline when
+    /// the store's support is not there yet.
     fn finish(&mut self, id: &str, account: Value, out: &mut Outcome) {
         self.sign_in = None;
-        let connected = account["state"] == "connected";
+        let named = account["name"].as_str().is_some_and(|n| !n.is_empty());
+        let signed = account["state"] == "connected" || (account["state"] == "offline" && named);
         self.accounts.insert(id.to_owned(), account);
-        if connected {
+        if signed {
             self.notice = tr_with("{name} account connected", &[("name", &self.name(id))]);
             out.requests.push(self.sync(id, true));
         }
@@ -553,7 +650,9 @@ impl Stores {
         let Some(signin) = self.sign_in.as_mut() else {
             return;
         };
+        signin.left = None;
         if step["step"] == "choose" {
+            signin.step = None;
             signin.methods = step["methods"]
                 .as_array()
                 .into_iter()
@@ -574,10 +673,11 @@ impl Stores {
             out.requests.push(Self::cancel_on_store(id));
             return;
         }
-        // A driven browser starts at once; the window opens at once when it was asked for.
+        // A driven browser starts at once; the window when it was asked for, or is the only way.
+        let asked = std::mem::take(&mut signin.open_window) || signin.methods.is_empty();
         let start = match step["step"].as_str() {
             Some("browser_capture") => Some("browser_capture"),
-            Some("web_page") if std::mem::take(&mut signin.open_window) => Some("web_page"),
+            Some("web_page") if asked => Some("web_page"),
             _ => None,
         };
         signin.step = Some(step);
@@ -614,7 +714,7 @@ impl Stores {
             }
             (Then::List, Err(error)) => {
                 self.loading = false;
-                self.notice = message(&error);
+                self.notice = sentence(&error);
             }
             (Then::Account(id), Ok(account)) => {
                 self.unread.remove(&Read::Account(id.clone()));
@@ -626,10 +726,10 @@ impl Stores {
                     .insert(id, games.as_array().map_or(0, Vec::len));
             }
             (Then::Account(id), Err(error)) => {
-                self.unread.insert(Read::Account(id), message(&error));
+                self.unread.insert(Read::Account(id), sentence(&error));
             }
             (Then::Library(id), Err(error)) => {
-                self.unread.insert(Read::Library(id), message(&error));
+                self.unread.insert(Read::Library(id), sentence(&error));
             }
             (Then::Page(id), Ok(reply)) => {
                 if let Some(page) = page_of(&reply) {
@@ -663,7 +763,11 @@ impl Stores {
                     Ok(step) => self.show(&id, step, now_secs, &mut out),
                     Err(error) => {
                         if let Some(signin) = self.sign_in.as_mut() {
-                            signin.error = message(&error);
+                            signin.error = refusal(&error);
+                            if let Some(left) = signin.left.take() {
+                                signin.step = Some(left);
+                                return out;
+                            }
                             // A failed poll ended the attempt on the store: stop polling and
                             // offer Try again. `busy` means the attempt still runs.
                             if (signin.step_is("qr") || signin.step_is("waiting"))
@@ -678,11 +782,7 @@ impl Stores {
             (Then::WebStarted(revision), result) => {
                 if !self.current(revision) || self.sign_in.is_none() {
                     if let Ok(web) = result {
-                        out.requests.push(request(
-                            "store.web-sign-in.cancel",
-                            json!({"id": web["id"]}),
-                            Then::Ignore,
-                        ));
+                        out.requests.push(cancel_web(&web));
                     }
                     return out;
                 }
@@ -698,7 +798,7 @@ impl Stores {
                         signin.open_window = true;
                         out.requests.extend(self.choose("web_page"));
                     }
-                    Err(error) => signin.error = message(&error),
+                    Err(error) => signin.error = sentence(&error),
                 }
             }
             (Then::WebStatus(revision), result) => {
@@ -731,7 +831,7 @@ impl Stores {
                     }
                     Err(error) => {
                         signin.web = None;
-                        signin.error = message(&error);
+                        signin.error = sentence(&error);
                     }
                 }
             }
@@ -747,7 +847,7 @@ impl Stores {
                     Err(error) => {
                         if let Some(signin) = self.sign_in.as_mut() {
                             signin.web = None;
-                            signin.error = message(&error);
+                            signin.error = sentence(&error);
                         }
                     }
                 }
@@ -758,7 +858,7 @@ impl Stores {
                     Ok(_) if self.sync_failed.contains(&id) => self.set_error(&id, String::new()),
                     Ok(_) => {}
                     Err(cause) => {
-                        self.set_error(&id, message(&cause));
+                        self.set_error(&id, sentence(&cause));
                         self.sync_failed.insert(id.clone());
                     }
                 }
@@ -775,7 +875,7 @@ impl Stores {
                             tr_with("{name} account disconnected", &[("name", &self.name(&id))]);
                     }
                     Err(error) => {
-                        self.set_error(&id, message(&error));
+                        self.set_error(&id, sentence(&error));
                     }
                 }
             }
@@ -793,7 +893,7 @@ impl Stores {
                         .map(|m| m.chars().take(200).collect());
                 }
                 Err(error) if item == ALTERNATIVE => {
-                    self.set_error(&id, message(&error));
+                    self.set_error(&id, sentence(&error));
                 }
                 Err(_) => {}
             },
@@ -1087,7 +1187,8 @@ pub fn sign_in_view(signin: Option<&SignIn>) -> (usize, View) {
     }
     if web_flow(signin) {
         return match s.web.as_ref().map(|w| w["state"].clone()) {
-            Some(state) if state == "exchanging" => (1, View::Exchanging),
+            // Connected: the account is read, then the window closes.
+            Some(state) if state == "exchanging" || state == "connected" => (1, View::Exchanging),
             Some(state) if state == "waiting" => (1, View::WebWaiting),
             _ if s.busy => (0, View::Opening),
             _ => (0, View::Open),
@@ -1099,7 +1200,7 @@ pub fn sign_in_view(signin: Option<&SignIn>) -> (usize, View) {
         Some("password") => (1, View::Password),
         Some("waiting") => (1, View::Waiting),
         Some("code") => (1, View::Code),
-        _ if s.busy => (1, View::Loading),
+        _ if s.busy || s.held.is_some() => (1, View::Loading),
         _ => (1, View::Idle),
     }
 }
@@ -1377,13 +1478,13 @@ pub mod tests {
     fn a_web_sign_in_opens_the_window_and_finishes_when_it_connects() {
         let mut stores = loaded();
         let r = stores.begin_sign_in("web");
-        step(
+        // The store has no other way, so its window opens by itself.
+        let out = step(
             &mut stores,
             r,
             json!({"step": "web_page", "url": "https://sign-in.example.test/", "finish_prefix": "https://localhost/finished"}),
         );
-        assert_eq!(sign_in_view(stores.sign_in.as_ref()), (0, View::Open));
-        let r = stores.open_web();
+        let r = out.requests;
         assert_eq!(r[0].op, "store.web-sign-in.start");
         assert_eq!(r[0].payload, json!({"store": "web", "name": "Web Store"}));
         assert_eq!(sign_in_view(stores.sign_in.as_ref()), (0, View::Opening));
@@ -1400,6 +1501,11 @@ pub mod tests {
             0.0,
         );
         assert_eq!(ops(&out.requests), ["store.account"]);
+        assert_eq!(
+            sign_in_view(stores.sign_in.as_ref()),
+            (1, View::Exchanging),
+            "it does not offer the window again"
+        );
         let out = stores.reply(
             out.requests[0].then.clone(),
             Ok(json!({"state": "connected", "name": "Web"})),
@@ -1456,8 +1562,7 @@ pub mod tests {
         // A window that opens after Cancel is closed.
         let mut stores = loaded();
         let r = stores.begin_sign_in("web");
-        step(&mut stores, r, json!({"step": "web_page"}));
-        let r = stores.open_web();
+        let r = step(&mut stores, r, json!({"step": "web_page"})).requests;
         stores.cancel_sign_in();
         let out = stores.reply(
             r[0].then.clone(),

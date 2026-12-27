@@ -2,7 +2,7 @@ package app.mygs.receiver
 import android.view.*
 import org.json.*
 /** Full-state packets; keys use Linux evdev codes rather than Android codes. */
-enum class TouchMode { TRACKPAD,NATIVE,OFF }
+enum class TouchMode { TRACKPAD,OFF }
 /** What Android reports about a controller, for [PadProfile]. */
 /** [d]'s sources without a joystick that has no sticks ([controllerSources]). */
 fun controllerSources(d:InputDevice)=controllerSources(d.sources,d.getMotionRange(MotionEvent.AXIS_X,InputDevice.SOURCE_JOYSTICK)!=null&&d.getMotionRange(MotionEvent.AXIS_Y,InputDevice.SOURCE_JOYSTICK)!=null)
@@ -112,7 +112,6 @@ class InputCapture {
  internal val touchpads=HashMap<Int,SonyTouchpad>()
  /** Fingers on a Sony pad's touchpad lift, as when pointer capture ends and its events stop. */
  @Synchronized fun touchpadLifted(){touchpads.values.forEach{it.contacts.clear();it.touches=emptyList()}}
- @Volatile var nativeTouchSupported=false
  @Volatile var relativeMouseSupported=false
  @Volatile var touchMode=TouchMode.TRACKPAD
  @Volatile var source:Source=Source.Physical()
@@ -122,7 +121,7 @@ class InputCapture {
  /** Stream pads each ride in their own slot of `controllers[]`. */
  @Volatile var slots:PadSlots?=null
  private val trackpad=TrackpadGesture()
- private val keys=mutableSetOf<Int>();private var mouseButtons=0;private var latchedMouse=0;private var carriedMouse=0;private val latchedKeys=LinkedHashSet<Int>();private var carriedKeys=LinkedHashSet<Int>();private var virtualButtons=0;private var dx=0;private var dy=0;private val fx=Fraction();private val fy=Fraction();private var sx=0;private var sy=0;private var lastMouseX:Float?=null;private var lastMouseY:Float?=null;private var touches=JSONArray()
+ private val keys=mutableSetOf<Int>();private var mouseButtons=0;private var latchedMouse=0;private var carriedMouse=0;private val latchedKeys=LinkedHashSet<Int>();private var carriedKeys=LinkedHashSet<Int>();private var virtualButtons=0;private var dx=0;private var dy=0;private val fx=Fraction();private val fy=Fraction();private var sx=0;private var sy=0;private var lastMouseX:Float?=null;private var lastMouseY:Float?=null
  @Synchronized fun key(e:KeyEvent):Boolean {
   val down=e.action==KeyEvent.ACTION_DOWN
   val pad=isPadKey(e.keyCode,e.flags and KeyEvent.FLAG_FALLBACK!=0,e.source,e.device?.let(::controllerSources)?:0)
@@ -170,17 +169,13 @@ class InputCapture {
   if(e.isFromSource(InputDevice.SOURCE_MOUSE)){mouseButtons=e.buttonState and 31;latchedMouse=latchedMouse or mouseButtons;if(e.actionMasked==MotionEvent.ACTION_SCROLL)scroll(e.getAxisValue(MotionEvent.AXIS_HSCROLL)*120f,e.getAxisValue(MotionEvent.AXIS_VSCROLL)*120f)else{lastMouseX?.let{dx+=fx.add(e.x-it)};lastMouseY?.let{dy+=fy.add(e.y-it)};lastMouseX=e.x;lastMouseY=e.y};return true};return false
  }
  @Synchronized fun touch(e:MotionEvent,width:Int,height:Int):Boolean {
- if(touchMode==TouchMode.OFF){touches=JSONArray();trackpad.cancel();return false}
- if(touchMode==TouchMode.TRACKPAD){
-  touches=JSONArray()
+  if(touchMode==TouchMode.OFF){trackpad.cancel();return false}
   val n=minOf(e.pointerCount,10);val now=android.os.SystemClock.elapsedRealtime()
   trackpad.direct=directTouch&&inputV2Supported;trackpad.sensitivity=touchSensitivity
   // An eleventh finger and later are left out.
   if(e.actionIndex<n)trackpad.touch(e.actionMasked,e.actionIndex,IntArray(n,e::getPointerId),FloatArray(n,e::getX),FloatArray(n,e::getY),now)
   tracked(width,height);return true
  }
- if(!nativeTouchSupported){touches=JSONArray();trackpad.cancel();return false}
- trackpad.cancel();val out=JSONArray();if(e.actionMasked!=MotionEvent.ACTION_CANCEL&&e.actionMasked!=MotionEvent.ACTION_UP){for(i in 0 until minOf(e.pointerCount,10)){if(e.actionMasked==MotionEvent.ACTION_POINTER_UP&&i==e.actionIndex)continue;val id=e.getPointerId(i);if(id<10)out.put(JSONObject().put("id",id).put("x",(e.getX(i)/maxOf(1,width)).coerceIn(0f,1f)).put("y",(e.getY(i)/maxOf(1,height)).coerceIn(0f,1f)).put("pressure",e.getPressure(i).coerceIn(0f,1f)))}};touches=out;return true}
  /** The trackpad's output since the last event into this snapshot's pointer, scroll and picture. */
  private fun tracked(width:Int,height:Int){
   val m=trackpad.takeMove();dx+=fx.add(m[0]);dy+=fy.add(m[1])
@@ -234,7 +229,7 @@ class InputCapture {
   */
  @Synchronized fun snapshot(lane:ControllerLane?=null):JSONObject {
   val seated=slots
-  val c=when(val s=source){
+  fun own()=when(val s=source){
    is Source.Virtual->s.pad.json()
    is Source.Physical->{
     val id=s.id?:if(seated==null)aim?.first?:pads.keys.singleOrNull() else null
@@ -247,12 +242,12 @@ class InputCapture {
   val click=mouseOptions(mouseButtons or virtualButtons or latchedMouse or carriedMouse or (if(touchMode==TouchMode.TRACKPAD&&relativeMouseSupported)trackpad.buttons(android.os.SystemClock.elapsedRealtime()) else 0),swapMouseButtons)
   carriedMouse=latchedMouse;latchedMouse=0
   val wheel=if(reverseScroll)-1 else 1
-  val v=JSONObject().put("controller",if(lane==null&&seated==null)c else padJson(null))
+  val v=JSONObject().put("controller",if(lane==null&&seated==null)own() else padJson(null))
    .put("keyboard_keys",JSONArray(if(a.keyboard)shownKeys else emptyList()))
    .put("mouse_delta",JSONArray(if(a.mouse)listOf(dx.coerceIn(-32767,32767),dy.coerceIn(-32767,32767)) else zero))
    .put("mouse_scroll",JSONArray(if(a.scroll)listOf(wheel*sx.coerceIn(-32767,32767),wheel*sy.coerceIn(-32767,32767)) else zero))
    .put("mouse_buttons",if(a.buttons)click else 0)
-   .put("touches",if(touchMode==TouchMode.NATIVE&&nativeTouchSupported)touches else JSONArray())
+   .put("touches",JSONArray())
   // Running totals beside the steps, as the desktop sends them: a lost or replaced packet delays motion, it does not lose it.
   if(a.mouse||a.scroll){
    if(a.mouse){motionTotal[0]+=dx;motionTotal[1]+=dy}
@@ -262,7 +257,7 @@ class InputCapture {
   if(inputV2Supported&&a.scroll){scrollTotal[0]+=wheel*hiX;scrollTotal[1]+=wheel*hiY;v.put("scroll_total",JSONArray(scrollTotal.toList()))}
   if(inputV2Supported&&a.mouse&&touchMode==TouchMode.TRACKPAD&&directTouch)pointer?.let{v.put("pointer",JSONArray(listOf(it[0],it[1])))}
   if(a.keyboard&&textSupported)textJson(android.os.SystemClock.uptimeMillis())?.let{v.put("text",it)}
-  if(lane!=null)v.put("controllers",lane.controllers(c))
+  if(lane!=null)v.put("controllers",if(lane.live)lane.controllers(own()) else JSONArray())
   seated?.let{p->
    val all=v.optJSONArray("controllers")?:JSONArray()
    val more=p.states{id->withBattery(padJson(id),id)}
@@ -293,7 +288,7 @@ class InputCapture {
   // South with East and West with North: bits 0..3, each pair adjacent.
   return (b and 15.inv()) or ((b and 5) shl 1) or ((b and 10) ushr 1)
  }
- @Synchronized fun clear(){typed.clear();touchpads.clear();trackpad.cancel();pads.clear();virtualOwner=null;keys.clear();latchedKeys.clear();carriedKeys.clear();mouseButtons=0;latchedMouse=0;carriedMouse=0;virtualButtons=0;touches=JSONArray();dx=0;dy=0;sx=0;sy=0;hiX=0;hiY=0;pointer=null;fx.reset();fy.reset();hfx.reset();hfy.reset();nfx.reset();nfy.reset()}
+ @Synchronized fun clear(){typed.clear();touchpads.clear();trackpad.cancel();pads.clear();virtualOwner=null;keys.clear();latchedKeys.clear();carriedKeys.clear();mouseButtons=0;latchedMouse=0;carriedMouse=0;virtualButtons=0;dx=0;dy=0;sx=0;sy=0;hiX=0;hiY=0;pointer=null;fx.reset();fy.reset();hfx.reset();hfy.reset();nfx.reset();nfy.reset()}
 }
 /** The whole motion of a captured mouse's event: Android hands over one event a frame, and every sample in it is a step of its own. */
 internal fun batched(history:Int,past:(Int)->Float,last:Float):Float{var sum=last;for(i in 0 until history)sum+=past(i);return sum}

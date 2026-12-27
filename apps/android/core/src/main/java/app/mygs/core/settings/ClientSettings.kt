@@ -24,8 +24,9 @@ data class Choice<T>(val value:T,val label:String)
  * This device's settings (TV or phone), saved at once in private preferences ("tv_settings"). An unset one
  * reads its default from [RegistryDefaults], generated from the registry.
  * Picture choices are caps and wishes: the host and the decoder decide what is possible.
+ * [ofGame]: a game's own values over these ([GameStreamSettings.forGame]).
  */
-class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=false) {
+class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=false,val ofGame:Boolean=false) {
  constructor(context:Context,tv:Boolean=false):this(context.getSharedPreferences("tv_settings",Context.MODE_PRIVATE),tv)
 
  /** Copy keys in most recently chosen order, local to this device. */
@@ -114,7 +115,6 @@ class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=
  var streamAudio by mutableStateOf(prefs.getBoolean("stream_audio",RegistryDefaults.STREAM_AUDIO));private set
  /** Audio packet length in ms, "5" or "10". */
  var audioFrame by mutableStateOf(prefs.getString("audio_frame",null)?.takeIf{v->AUDIO_FRAMES.any{it.value==v}}?:RegistryDefaults.AUDIO_FRAME);private set
- /** Library layout, the TV's: "shelf" (default) or "grid". The phone has none: Grid upright, Shelf sideways. */
  /** MyGS Launcher's Home choices. */
  val launcher=LauncherSettings(prefs)
  // The phone's own choices; the TV never reads or writes them. A stored value this build does not know reads as the default.
@@ -201,7 +201,6 @@ class ClientSettings(private val prefs:SharedPreferences,private val tv:Boolean=
  fun changeChroma(v:String){if(CHROMAS.none{it.value==v})return;chroma=v;prefs.edit().putString("chroma",v).apply()}
  fun changeStreamAudio(v:Boolean){streamAudio=v;prefs.edit().putBoolean("stream_audio",v).apply()}
  fun changeAudioFrame(v:String){if(AUDIO_FRAMES.none{it.value==v})return;audioFrame=v;prefs.edit().putString("audio_frame",v).apply()}
- /** An id this device does not offer is ignored. */
 
  fun changeOnScreen(v:OnScreen){onScreen=v;prefs.edit().putString("on_screen",v.name.lowercase()).apply()}
  fun changeHaptics(v:HapticMode){haptics=v;prefs.edit().putString("haptics",v.name.lowercase()).apply()}

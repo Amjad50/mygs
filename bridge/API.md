@@ -39,10 +39,11 @@ the same family.
 | configuration.import | {id,path} | validates the owner-only snapshot, then `page.set` per page section holding its keys; keys not on the page are skipped |
 | discovery | {} | discovery array |
 | receiver.start (removed) | | when `myclient` exits with 78 (the host refused this device as `removed` or `not-member`) the error starts with `device-revoked:` and the app clears its group |
-| backend.start / backend.stop | {} / {afterGame?:boolean} | {ok:true,stop_after_game?}; only stop owned backend, Start cancels a pending stop |
+| backend.renew | {} | {ok:true}; the app calls it once before `bootstrap`: a running host that an update replaced is stopped and the new one started when nothing runs or downloads, else `app.update-status` says `restart`. Starts no host where none runs |
+| backend.start / backend.stop | {} / {afterGame?:boolean} | {ok:true,stop_after_game?}; Stop turns hosting off, or with afterGame stops the host once its game ends; Start cancels a pending stop |
 | app.update-check | {channel} | {version,page,inPlace} for a newer release, else {}. `inPlace`: the release has a file for the way this MyGS was installed |
 | app.update-install | {version} | {ok:true} once it is installed or ready for the restart. Errors are codes (`update-download-failed`, `update-damaged`, `update-save-failed`, `update-not-allowed`, `update-no-permission`, `update-install-failed`, `update-failed`) |
-| app.update-status | {} | {step:"download",percent?} or {step:"install"} while an install runs, else null |
+| app.update-status | {} | {step:"download",percent?} or {step:"install"} while an install runs; {step:"restart"} when a new version is in place and `app.update-restart` finishes it, also after a package manager installed it while a game or download ran; else null |
 | app.update-restart | {} | {ok:true}; quits MyGS with its tray and host and starts the new version. Refused with `update-game-runs`, `update-downloads-run`, `management-active` or `update-restart-failed` |
 | shutdown | {} | {ok:true}; terminate owned receiver/backend with acknowledged exit |
 
@@ -67,17 +68,53 @@ which goes to a paired host's install route (`POST /mygs/v1/jobs/install {store,
 
 | Operation | Payload | Result |
 | --- | --- | --- |
-| store.list | {} | {stores:[{identity:{id,name,icon},capabilities:{supported,cloud},source}]}; `source` is the library source of the store's games |
+| store.list | {} | {stores:[{identity:{id,name,icon},capabilities:{supported,cloud},source,sync_failed?}]}; `source` is the library source of the store's games. `sync_failed` with no `synced_at` in the account: the first sync failed, which is not an empty library |
 | store.account | {store} | {state:signed_out\|connected\|expired\|offline\|unavailable,name?,avatar?,message?,synced_at?} |
-| store.sign-in | {store,input} | the next `SignInStep` (`notice` with `link?`, `choose`, `web_page`, `qr`, `password`, `code` with `prompt?`/`label?`, `waiting`, `done`); 120 s limit |
+| store.sign-in | {store,input} | the next `SignInStep` (`notice` with `link?`, `choose`, `web_page`, `qr`, `password`, `code` with `prompt?`/`label?`, `waiting`, `done`); 120 s limit. See below for its failures |
 | store.sign-out | {store} | {}; the app adds `clientPlaying` (starting or receiving a game), which a store that needs an idle host refuses; an open web sign-in window closes first |
-| store.library / store.sync | {store} | the store's games / {} |
-| store.install / update / verify / repair / uninstall / import | {store,game,location?,platform?,source?} | {id,kind,store,game,title,phase}; the host queue applies the store's own limit and refusals |
+| store.library / store.sync | {store} | the store's games / {}; a sync has a 300 s limit and does nothing before the store's component is there |
+| store.install / update / verify / repair / uninstall / import | {store,game,location?,platform?,source?} | {id,kind,store,game,title,phase}; the host queue applies the store's own limit and refusals. A plan that needs the store's component waits up to 20 s for it, then fails with `store-support-required` while the download goes on |
+| stores.available | {} | {stores:[{id,name,icon,added,content,step,progress,done_bytes,total_bytes,retry_at?,job,components}]}; `content` is none, ready, missing, downloading or failed. It and the progress speak of the component the sign-in needs; `components` has {name,content,needed_for:sign-in\|play} and the progress of each |
+| setup.step | {store,kind,reason?,job?} | one poll of a set-up step, see below |
 | page.get | {hostId,game or extension or store} | the viewer's page description. Store-wide pages are local owner only |
 | page.set | {hostId,game or extension or store,section,revision,values} | the refreshed description after a section write |
 | page.run | {hostId,game or extension or store,item} | the refreshed description and an optional message. A paired device can run the game buttons its host permits. The bridge checks the owner description before opening the official Steam client for an advertised desktop command |
 | store.web-sign-in.start | {store,name} | sign-in window attempt {id,state,expires_at,error}; the bridge asks the host for the `web_page` step and opens it |
 | store.web-sign-in.status / .cancel | {id} | the attempt / cancel and drain it |
+
+`setup.step` with `kind` `add_store` brings the store's own programs: with `reason` `sign-in`
+only what signing in needs, else everything. The first call has no `job` and starts the
+download or joins the one that runs. The app calls again about once a second with the `job`
+it got. Every reply counts only what this step waits for:
+
+| Field | Meaning |
+| --- | --- |
+| done | true: everything is there, and no other field is sent |
+| job | the job to pass in the next call |
+| step | `waiting` (starts in a moment), `downloading`, `retrying` (the network is away), `paused` (someone paused it: the job and its bytes stay, and it goes on when it is resumed or when the step is called without a `job`) or `unpacking` (every byte is here; checking and unpacking have no count) |
+| progress | 0 to 1 over all bytes; null while unpacking |
+| done_bytes, total_bytes | the bytes on disk and the bytes in all, also right after a restart |
+| retry_at | only with `retrying`: when the host tries again, in Unix seconds, at most 15 s ahead |
+
+A step that is not `done` goes on by itself, unless it is `paused`. When it cannot, the call fails with a
+code: `store-support-failed` (the file is missing or came wrong twice), `storage-full` (checked
+before the first byte; `choice` is {choice:`free_space`,bytes_needed}) or `client-required`
+(someone cancelled it). While a step is polled the host posts no notice about its
+job. `kind` `support` is the step of a game's set-up before Play. For Steam the same fields come
+first for its programs, then {done,job,progress} of Valve's own files; for Epic Games it is
+Legendary, needed by an installed game also when nobody is signed in.
+
+A sign-in step that needs a component which is not there fails with `store-support-required` and
+changes nothing: run `setup.step` with `reason` `sign-in` and send the same step again. Steam
+needs it for the QR code and for sending a password (not for the notice or the password form),
+Amazon Games at the start, Epic Games only for a page's code, GOG never. Epic approved by QR
+code before its component is there ends with `done` and an `offline` account that has a name: it
+is signed in, and its first sync follows by itself.
+
+Other failures of a step: `signin-rejected` (the account, password or code), `connection-required`
+(the network; the same input can be sent again), `rate-limited` with the error's `retry_after`
+in seconds when the store says how long, `signin-expired`. After a failed Steam password the store takes
+`password` again without a new start.
 
 A `web_page` step's window may go only where its `navigation` says (the page's own HTTPS
 origins, any public HTTPS host when `public_https`, popups on `popup_domains`). The window
@@ -93,7 +130,7 @@ Steam-specific launch and owner operations retain their names, including
 `steam.runtime.*` and `steam.native-saves.*`. Store settings, languages, tools and
 installed copies come from the page descriptions.
 
-Epic operations run in the host through the packaged Legendary helper. Credentials,
+Epic operations run in the host through the Legendary of its store component. Credentials,
 login codes, launch recipes and downloads never cross a paired-host route.
 
 | Operation | Payload | Result |
@@ -105,12 +142,12 @@ login codes, launch recipes and downloads never cross a paired-host route.
 
 Library entries use `source: "epicgames"`, `source_id: <app_name>` and SHA-256 of
 `epicgames:<app_name>` as their stable game ID. Owned, uninstalled titles stay in
-the library with `launch_ready:false`. Legendary is packaged with MyGS; the desktop
+the library with `launch_ready:false`. Legendary is a store component of MyGS; the desktop
 refuses its manual install/update/removal operations. External runtimes retain their
 upstream licenses.
 
 Steam operations also accept only an absent or `local` hostId. Rust supervises
-the packaged `mygs-steam-helper` with bounded newline-delimited JSON stdin/stdout;
+the `mygs-steam-helper` with bounded newline-delimited JSON stdin/stdout;
 credentials and tokens never cross a paired-host route or appear in results,
 arguments or diagnostics. Default private state is `$XDG_CONFIG_HOME/mygs/steam`
 or `~/.config/mygs/steam`. The helper uses that root through `MYGS_STEAM_ROOT`.

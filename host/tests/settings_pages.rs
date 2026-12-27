@@ -1,4 +1,4 @@
-//! MyGS's own Settings served as pages (host-described UI stage 1, Task 6) through a running
+//! MyGS's own Settings served as pages through a running
 //! host with temporary profiles only (`hermetic_home`).
 use mygs_host::host_daemon::{self, Options, supervise::Timing, wire};
 use mygs_page::{Description, Item, Kind};

@@ -24,7 +24,9 @@ import app.mygs.receiver.bluetoothInputConnected
 import app.mygs.receiver.linkAdvice
 import app.mygs.receiver.recentLinkLoss
 import app.mygs.receiver.wifiBand
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Locale
 
@@ -49,6 +51,7 @@ fun StreamStatsOverlay(player:StreamPlayer,modifier:Modifier=Modifier){
     lastAt=now
     generation=sample.generation
     val net=sample.network
+    val network=withContext(Dispatchers.Default){networkLabel(context,sample.drops?.recentLinkLoss(System.nanoTime())==true)}
     lines=buildString{
      appendLine("${facts.width}×${facts.height}@${facts.fps}  ${facts.codec.uppercase(Locale.ROOT)}  ${if(net.optBoolean("udp"))"UDP" else "QUIC"}")
      if(udpBlocked(net))appendLine(UDP_BLOCKED_TEXT)
@@ -62,7 +65,7 @@ fun StreamStatsOverlay(player:StreamPlayer,modifier:Modifier=Modifier){
      appendLine("Receiver CPU ${metric(net.number("cpu_cores"),2," cores")}")
      if(player.padMouse)appendLine("Mouse mode (hold Start to leave)")
      net.number("loss_period_secs")?.let{appendLine("Loss repeats every ${it.toLong()} s")}
-     append(networkLabel(context,sample.drops?.recentLinkLoss(System.nanoTime())==true))
+     append(network)
     }
    }else{lines="";generation=null}
    delay(1000)

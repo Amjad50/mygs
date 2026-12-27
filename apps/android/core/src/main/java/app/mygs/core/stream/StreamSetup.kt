@@ -16,8 +16,8 @@ object StreamSetup {
  /**
   * [support] caps the choices to this device; a size that is the screen's own is sent as no cap.
   * [refresh] is a phone's screen refresh rates in Hz: it offers 90 and 120 by them. Null is the TV, whose list is 30, 60 and 120.
-  * [hz] is the screen's refresh now, for Display refresh. The delivery choices MyGS fixes are sent
-  * with their fixed values ([FIXED]); the late packet window follows Latency.
+  * [hz] is the screen's refresh now, for Display refresh. The delivery choices MyGS fixes are the
+  * defaults of [StreamPreferences]; the late packet window follows Latency.
   */
  fun preferences(s:ClientSettings,support:DecodeSupport?=null,refresh:List<Float>?=null,hz:Float?=null):StreamPreferences {
   // Follow the game asks for this device's own size, as the current screen does: resolution is 0 and no exact mode.
@@ -29,55 +29,27 @@ object StreamSetup {
    bitrateKbps=s.bitrateMbps.takeIf{it>0}?.let{it*1000},
    maxBitrateMbps=s.maxBitrateMbps.takeIf{it>0},
    hdr=s.hdr,
-   audioCodec=audioWire(s),
+   // Dolby is asked for beside Opus, which plays wherever the bitstream does not apply.
+   audioCodec=if(s.audioCodec=="pcm")"raw_pcm" else "opus",
    audioChannels=when(s.audioChannels){"5.1"->6;"7.1"->8;else->2},
    dolby=s.audioCodec=="dolby",
-   videoTransport=VIDEO_TRANSPORT,
    fec=s.fec,
    fecAdaptive=s.fecMode=="adaptive",
-   lossRecovery=LOSS_RECOVERY,
    lateWindowMs=s.lateWindowMs,
-   earlyLoss=true,
-   audioFec=true,
-   frameCap=FRAME_CAP,
-   pacing=true,
-   gameMode=true,
    chroma444=s.chroma=="444",
    audio=s.streamAudio,
    audioFrameMs=s.audioFrame.toInt(),
-   packetSize=PACKET_SIZE,
+   packetSize="standard",
   )
  }
- // What MyGS decides for every stream. The request fields stay, so a 0.31.0 host reads what it always did.
- private const val VIDEO_TRANSPORT="udp"
- private const val LOSS_RECOVERY="request"
- private const val FRAME_CAP="single"
- private const val PACKET_SIZE="standard"
  /** The phone's [support] capped to its own [screen] (width and height in either orientation): it never offers a picture larger than it shows. */
  fun phoneSupport(support:DecodeSupport?,screen:Pair<Int,Int>?):DecodeSupport? {
   if(support==null||screen==null)return support
   val (long,short)=maxOf(screen.first,screen.second) to minOf(screen.first,screen.second)
   return support.copy(maxWidth=minOf(maxOf(support.maxWidth,support.maxHeight),long),maxHeight=minOf(minOf(support.maxWidth,support.maxHeight),short))
  }
- /** Dolby is asked for beside Opus, which plays wherever the bitstream does not apply. */
- private fun audioWire(s:ClientSettings)=if(s.audioCodec=="pcm")"raw_pcm" else "opus"
  /** What each attach decides on a running game, from Settings: the fields [forResume] takes from its `wanted`. */
- fun attach(s:ClientSettings):JSONObject=JSONObject()
-  .put("bitrate_kbps",s.bitrateMbps.takeIf{it>0}?.times(1000)?:JSONObject.NULL)
-  .apply{if(s.maxBitrateMbps>0)put("max_bitrate_mbps",s.maxBitrateMbps)}
-  .put("audio_codec",audioWire(s))
-  .put("fec",s.fec)
-  .apply{if(s.fecMode=="adaptive")put("fec_adaptive",true)}
-  .put("video_transport",VIDEO_TRANSPORT)
-  .put("loss_recovery",LOSS_RECOVERY)
-  .put("late_window_ms",s.lateWindowMs)
-  .put("early_loss",true)
-  .put("frame_cap",FRAME_CAP)
-  .put("pacing",true)
-  .put("audio",s.streamAudio)
-  .put("audio_frame_ms",s.audioFrame.toInt())
-  .put("packet_size",PACKET_SIZE)
-  .put("audio_fec",true)
+ fun attach(s:ClientSettings):JSONObject=preferences(s).delivery()
  private val ATTACH=listOf("bitrate_kbps","max_bitrate_mbps","audio_codec","fec","fec_adaptive","fec_scheme")
  private val DELIVERY=listOf("video_transport","loss_recovery","late_window_ms","early_loss","frame_cap","pacing","audio","audio_frame_ms","packet_size","audio_fec")
  /** [a] and [b] ask the same of an attach: no reconnect is needed. */

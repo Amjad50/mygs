@@ -25,7 +25,6 @@ pub struct Edit {
     value: Value,
     scope: &'static str,
 }
-type Call = (PanelThen, &'static str, Value);
 pub fn begin(key: &str, value: Value, scope: &'static str) -> Call {
     Edit {
         phase: Phase::Start,

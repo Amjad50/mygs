@@ -132,6 +132,9 @@ class LogicTest {
  @Test fun a_reason_shows_only_in_words_for_an_installed_game(){
   assertEquals("",parseFacts(org.json.JSONObject("""{"launch_ready":false,"installed":false,"readiness_reason":"not-installed"}""")).reason)
   assertEquals("",parseFacts(org.json.JSONObject("""{"launch_ready":false,"installed":true,"readiness_reason":"runtime-missing"}""")).reason)
+  assertEquals("Game file missing. Check its folder on its host",parseFacts(org.json.JSONObject("""{"launch_ready":false,"installed":true,"readiness_reason":"local-executable-missing"}""")).reason)
+  val damaged="Windows setup is damaged. Choose Reset Windows setup for this game on its host"
+  assertEquals("a whole sentence",damaged,parseFacts(org.json.JSONObject("""{"launch_ready":false,"installed":true}""").put("readiness_reason",damaged)).reason)
  }
 
  @Test fun a_missing_launcher_shows_its_word_and_its_question(){

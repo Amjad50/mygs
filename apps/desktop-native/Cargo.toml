@@ -1,6 +1,6 @@
 [package]
 name = "mygs"
-version = "0.53.4"
+version = "0.54.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -11,6 +11,11 @@ description = "The native MyGS desktop app on iced"
 [workspace]
 [features]
 frame-benchmark = []
+
+# A program a fifth smaller, for a longer release build.
+[profile.release]
+lto = "thin"
+codegen-units = 1
 
 [dependencies]
 mygs-bridge = { path = "../../bridge", default-features = false }

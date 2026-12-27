@@ -14,7 +14,7 @@ fun mainAction(game:Game,online:Boolean):MainAction = when {
  game.running->MainAction.RESUME
  game.ready&&online->MainAction.PLAY
  // A game waiting for an input or its setup is set up on its host: there is nothing to download.
- !game.installed&&!game.needsSetup&&online&&game.sourceId.isNotEmpty()->MainAction.INSTALL
+ !game.needsSetup&&game.downloadable{online}->MainAction.INSTALL
  else->MainAction.BACK
 }
 
@@ -77,12 +77,11 @@ fun variantStatus(c:Game,job:GameJob?,online:Boolean):String = when {
  else->stateWord(c)?:"Not installed"
 }
 
-/** What the page says once the host answered a download; [install] keeps the phone's Install wording until its page gets Download. */
-fun installNote(ok:Boolean,hostName:String?,install:Boolean=false,code:String?=null):String {
+/** What the page says once the host answered a download. */
+fun installNote(ok:Boolean,hostName:String?,code:String?=null):String {
  // The owner turned remote installs off on that host: said by the code, never the host's message.
  if(!ok&&code=="remote-install-off")return GroupWords.refusal(code,hostName,null)
- val (ing,noun)=if(install)"Installing" to "install" else "Downloading" to "download"
- return if(ok)"$ing on ${hostName?:"the host"}" else "${hostName?:"The host"} could not start the $noun"
+ return if(ok)"Downloading on ${hostName?:"the host"}" else "${hostName?:"The host"} could not start the download"
 }
 
 /** The job the page shows: only one Downloads lists, as the desktop's listedInDownloads (a game-category job keeps Download). */

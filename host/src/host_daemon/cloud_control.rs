@@ -49,7 +49,17 @@ fn submit_failed_epic(shared: &Arc<Shared>) {
     }
 }
 
+fn core_missing(shared: &Shared) -> bool {
+    super::store_content::Added::of(shared)
+        .is_ok_and(|added| added.any_missing(crate::resolver::STEAM_STORE))
+}
+
 fn submit_failed(shared: &Arc<Shared>) {
+    // Without the core each try would fail and wait an hour; the next look after it came
+    // submits them.
+    if core_missing(shared) {
+        return;
+    }
     let root = shared.stores.root().join("steam");
     let result = mygs_store_steam::standalone::cloud::SaveJournal::new(root.join("cloud-journal"))
         .failed_uploads()
@@ -75,6 +85,10 @@ pub fn start(shared: &Arc<Shared>) {
             let shared = weak
                 .upgrade()
                 .ok_or_else(|| anyhow::anyhow!("The host is stopping"))?;
+            // One left from before a restart: right after an update the core is still coming.
+            if core_missing(&shared) {
+                return Err(cloud_upload::CoreComing.into());
+            }
             let context = super::operations::HeadlessContext(shared);
             crate::operations::cloud::retry_by_id(&context, &id, stop).await
         })

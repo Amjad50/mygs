@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.mygs.core.panel.PageFeature
 import app.mygs.core.panel.pageString
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** Where a notice's one action goes on this device; null has none here. */
@@ -32,8 +35,9 @@ fun parseNotices(hostId:String,host:String,json:String?):List<HostNotice>? =runC
  }.getOrNull()}
 }.getOrNull()
 
-/** The online hosts' notifications, without their questions; UI thread, [call] on [submit]'s. */
+/** The online hosts' notifications, without their questions; UI thread, [call] on [submit]'s, a dismissal's on [send]'s. */
 class HostNotices(private val call:PageFeature,private val hosts:()->List<Pair<String,String>>,private val submit:(()->Unit)->Unit,private val post:(()->Unit)->Unit,
+ private val send:(()->Unit)->Unit={SENDS.launch{it()}},
  /** A host's open questions are not the ones its last list named. */
  private val asksChanged:(String)->Unit={}){
  /** What needs the owner first, then newest first. */
@@ -68,15 +72,24 @@ class HostNotices(private val call:PageFeature,private val hosts:()->List<Pair<S
   gone.retainAll(all.map{it.key}.toSet())
   items=all.filter{it.ask==null&&it.key !in gone}.sortedWith(compareByDescending<HostNotice>{it.needsYou}.thenByDescending{it.time})
  }
- fun dismiss(n:HostNotice){
+ /** Gone at once; listed again, and [kept] told, when its host did not take it: hidden for good here, every repeat under the same id would be missed. */
+ fun dismiss(n:HostNotice,kept:()->Unit={}){
   if(n.needsYou)return
   if(n===own)return say(null)
   gone+=n.key;publish()
-  submit{call(n.hostId,"POST","$PATH/${n.id}/dismiss",null,null)}
+  send{
+   val status=runCatching{call(n.hostId,"POST","$PATH/${n.id}/dismiss",null,null)}.getOrNull()?.status
+   // 404: it no longer has the item.
+   if(status==null||status !in 200..299&&status!=404)post{gone-=n.key;publish();kept()}
+  }
  }
  /** Clear all: every event; what needs the owner stays. */
- fun clear()=items.filter{!it.needsYou}.forEach(::dismiss)
+ fun clear()=items.filter{!it.needsYou}.forEach{dismiss(it)}
  /** "Not using the controller": its host tries the next controller type. */
  fun tryNext(n:HostNotice)=submit{call(n.hostId,"POST","$PATH/${n.id}/try",null,null);post(::refresh)}
- private companion object{const val PATH="/mygs/v1/notifications"}
+ private companion object{
+  const val PATH="/mygs/v1/notifications"
+  /** Clear all on a host that sleeps must not hold up the library's own requests, nor flood its connection. */
+  val SENDS=CoroutineScope(Dispatchers.IO.limitedParallelism(3))
+ }
 }

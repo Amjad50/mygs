@@ -467,3 +467,27 @@ fn a_resting_pointer_answers_no_dialog() {
         assert!(!dialogs_view::is_open(&app));
     }
 }
+
+#[test]
+fn the_library_is_not_empty_while_the_host_starts() {
+    let empty = |app: &App| {
+        let words = crate::test_support::texts(app.view());
+        words.iter().any(|w| w == "No games yet")
+    };
+    let boot = |up: bool| Ok(json!({"settings": {}, "localAvailable": up}));
+    let read = |app: &mut App, host: &str| {
+        let result = Ok(json!({"online": true, "games": []}));
+        let msg = library_view::Msg::Read(host.into(), result);
+        let _ = app.update(Message::Library(msg));
+    };
+    let mut app = App::default();
+    let _ = app.update(Message::Bootstrapped(boot(false)));
+    // Another host has answered before this one is up.
+    read(&mut app, "den");
+    assert!(!empty(&app));
+    let _ = app.update(Message::HostStarted(0, boot(true)));
+    assert!(!empty(&app), "its games are read first");
+    let msg = library_view::Msg::Refresh("local".into(), Ok(json!({"online": true, "games": []})));
+    let _ = app.update(Message::Library(msg));
+    assert!(empty(&app));
+}

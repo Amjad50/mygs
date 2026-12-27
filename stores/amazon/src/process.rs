@@ -16,11 +16,13 @@ use std::time::{Duration, Instant};
 
 const STDOUT_LIMIT: u64 = 1024 * 1024;
 
+pub(crate) const MISSING_TOOL: &str = "Amazon Games support is not downloaded yet.";
+
 pub(crate) fn missing_tool() -> StoreError {
     StoreError::new(
         ErrorCategory::Conflict,
         codes::ENVIRONMENT_REQUIRED,
-        "Amazon Games support unavailable. Reinstall MyGS.",
+        MISSING_TOOL,
     )
 }
 

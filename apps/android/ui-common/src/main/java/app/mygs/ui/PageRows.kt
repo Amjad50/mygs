@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,11 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -66,9 +61,6 @@ fun PageItem.boundPageJob(job: (String) -> GameJob?): GameJob? =
 fun PageItem.dispatchPageButton(accepted: Boolean, onPress: () -> Unit) {
     if (canPressPageButton() && (raw.pageString("confirm") == null || accepted)) onPress()
 }
-
-fun JSONObject.pageCardImage(): String? =
-    visiblePageCardImage()
 
 @Composable
 fun PageSectionHeading(section: PageSection) {
@@ -258,14 +250,7 @@ fun LazyListScope.lazyGamePageSection(
                 }
             }
             else -> item("$itemKey:control") {
-                val reason = lock ?: "Not while the game is running".takeIf {
-                    running && (entry.isPairedPageValue() || entry.raw.optBoolean("launch"))
-                }
-                PageEntry(assets, rowModifier) {
-                    PageItemRow(entry.lockedForPage(reason), page,
-                        onValue = { data.edit(target, section.id, entry.id, it) },
-                        onPress = { data.press(target, section.id, entry.id, launch) })
-                }
+                PageEntry(assets, rowModifier) { PageSectionItem(section, entry, page, target, data, lock, running, launch) }
             }
         }
     }
@@ -364,11 +349,7 @@ fun PageConfirmDialog(
         LaunchedEffect(Unit) { first.requestFocus() }
         Column(
             Modifier.widthIn(max = 480.dp).fillMaxWidth().clip(RoundedCornerShape(z.cardRadius))
-                .background(MygsColors.Surface).padding(16.dp).onPreviewKeyEvent {
-                    val isBack = it.key == Key.ButtonB || it.key == Key.Escape
-                    if (isBack && it.type == KeyEventType.KeyUp) back()
-                    isBack
-                },
+                .background(MygsColors.Surface).padding(16.dp).backKeys(back = back),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CText(question, z.infoTitle, maxLines = Int.MAX_VALUE)

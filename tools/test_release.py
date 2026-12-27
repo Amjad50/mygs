@@ -109,15 +109,19 @@ def ar_members(data):
 
 class BuildAndStage(unittest.TestCase):
     def test_release_builds_both_native_manifests(self):
-        with patch.object(release, 'run') as run, patch.object(release.package_tool, 'prepare'), \
-                patch.object(release.package_steam, 'prepare'), patch.object(release.package_steam_core, 'prepare'):
+        with patch.object(release, 'run') as run, patch.object(release.components.package_tool, 'prepare') as tools:
             with patch.object(subprocess, 'check_output', return_value='/sdk'), patch.object(shutil, 'copy2'), \
                     patch.dict(os.environ), patch.object(release, 'android_notices') as notices, \
                     patch.object(release, 'signing_env', return_value={'MYGS_ANDROID_KEYSTORE': '/key'}):
                 release.build(release.ROOT)
         notices.assert_called_once()
+        self.assertEqual(tools.call_count, 3)
         self.assertEqual(run.call_args_list[-1].args[2]['MYGS_ANDROID_KEYSTORE'], '/key')
         commands = [call.args[0] for call in run.call_args_list]
+        # The desktop programs are optimised as a whole; the Android build keeps its own settings.
+        self.assertEqual([call.args[2].get('CARGO_PROFILE_RELEASE_LTO') for call in run.call_args_list],
+                         ['fat' if 'mss-mynav' not in call.args[0] and call.args[0][0] == 'cargo' else None
+                          for call in run.call_args_list])
         self.assertTrue(any('mss-mynav' in c and 'x86_64-pc-windows-gnullvm' in c for c in commands))
         for manifest in (release.NATIVE, release.SIGN_IN):
             self.assertTrue(any(manifest in command and '--locked' in command for command in commands))
@@ -143,20 +147,16 @@ class BuildAndStage(unittest.TestCase):
                     path = root / item
                     path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(release.ROOT / item, path)
-                resources = root / 'local/desktop-resources'
-                for folder, tool in release.STORE_TOOLS.items():
-                    (resources / folder).mkdir(parents=True)
-                    for file in release.tool_files(tool):
-                        (resources / folder / file).write_text(file)
-                (resources / 'steam').mkdir()
-                for file in release.STEAM_FILES:
-                    (resources / 'steam' / file).write_text(file)
-                (resources / 'steam-runtime').mkdir()
-                with patch.object(release.package_tool, 'validate_bundle') as tools, \
-                        patch.object(release.package_steam, 'validate_bundle'), \
-                        patch.object(release.package_steam_core, 'validate_bundle'):
+                listed = root / 'stores/components.json'
+                listed.parent.mkdir()
+                listed.write_text('{"format": 1, "components": []}')
+                with self.assertRaisesRegex(SystemExit, 'steam-helper: not in the list'):
+                    release.stage(root, root / 'refused', 'test-build', notices=False)
+                with patch.object(release.components, 'problems', return_value=[]):
                     stage = release.stage(root, root / 'stage', 'test-build', notices=False)
-                self.assertEqual(tools.call_count, 3)
+                self.assertEqual((stage / 'share/components.json').read_bytes(), listed.read_bytes())
+                self.assertLessEqual({p.name for p in (stage / 'libexec').iterdir()},
+                                     {*release.HOST_PROGRAMS, release.MYNAV, 'vulkan-layer', 'gamescope-pts'})
                 self.assertEqual((stage / 'mygs').read_text(), 'mygs')
                 self.assertEqual((stage / 'mygs-sign-in').read_text(), 'mygs-sign-in')
                 self.assertEqual((stage / 'libexec/mynav.exe').read_text(), 'mynav.exe')
@@ -165,12 +165,35 @@ class BuildAndStage(unittest.TestCase):
                 self.assertIn('Permission is hereby granted', (stage / 'licenses/LICENSE-backhand').read_text())
                 for name in release.HOST_PROGRAMS:
                     self.assertEqual((stage / 'libexec' / name).read_text(), name)
-                for tool in release.STORE_TOOLS.values():
-                    self.assertEqual((stage / 'libexec' / tool).read_text(), tool)
                 self.assertIn('Exec=mygs\n', (stage / 'share/app.mygs.desktop.desktop').read_text())
                 self.assertTrue(os.access(stage / 'bin/check-system', os.X_OK))
                 self.assertTrue(os.access(stage / 'bin/install-update', os.X_OK))
                 self.assertIn('libxres\n', (stage / 'share/packages/arch').read_text())
+
+    def test_function_names_leave_the_programs_and_are_kept_beside_the_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree, symbols = Path(directory) / 'mygs', Path(directory) / 'symbols'
+            (tree / 'libexec').mkdir(parents=True)
+            source = tree.parent / 'main.c'
+            source.write_text('int named_function(void) { return 3; } int main(void) { return named_function(); }')
+            subprocess.run(['cc', '-O0', '-o', tree / 'mygs', source], check=True)
+            for name in ('mygs-sign-in', *(f'libexec/{name}' for name in release.HOST_PROGRAMS)):
+                shutil.copy2(tree / 'mygs', tree / name)
+            release.strip_programs(tree, symbols)
+            names = lambda path: subprocess.run(['nm', path], capture_output=True, text=True).stdout
+            self.assertNotIn('named_function', names(tree / 'libexec/myhost'))
+            self.assertIn('named_function', names(symbols / 'myhost.debug'))
+            self.assertEqual(subprocess.run([tree / 'libexec/myhost']).returncode, 3)
+
+    def test_a_streamscope_build_with_video_encoders_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from test_package_linux import runtime_fixture
+            runtime = Path(directory) / 'runtime'
+            runtime_fixture(runtime)
+            release.streaming_bundle.validate_runtime(runtime)
+            (runtime / 'lib/libavif.so.16').write_bytes(b'')
+            with self.assertRaisesRegex(ValueError, 'AVIF'):
+                release.streaming_bundle.validate_runtime(runtime)
 
     def test_a_streamscope_build_with_test_hooks_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -236,7 +259,7 @@ class BuildAndStage(unittest.TestCase):
     def test_the_rpm_asks_for_nothing_the_bundled_libraries_need(self):
         spec = (release.PACKAGING / 'mygs.spec').read_text()
         pattern = re.search(r'__requires_exclude_from (.*)', spec).group(1).replace('%{prefix}', '/usr/lib/mygs')
-        self.assertRegex('/usr/lib/mygs/libexec/gamescope-pts/lib/libavif.so.16', pattern)
+        self.assertRegex('/usr/lib/mygs/libexec/gamescope-pts/lib/libinput.so.10', pattern)
         self.assertNotRegex('/usr/lib/mygs/libexec/gamescope-pts/bin/streamscope', pattern)
 
     def test_iced_runtime_dependencies_are_declared(self):
@@ -323,6 +346,10 @@ class Packages(unittest.TestCase):
         for name in ('sdl3', 'gst-plugin-pipewire', 'gst-plugins-bad', 'gst-libav', 'libpulse', 'seatd', 'luajit'):
             self.assertIn(name, depends.split())
         self.assertIn('!strip', options.split())
+        # Arch removes the running kernel's drivers with an update, so only its package loads them at boot.
+        drivers = pkgdir / 'usr/lib/modules-load.d/mygs.conf'
+        self.assertIn('hid_microsoft', drivers.read_text())
+        shutil.rmtree(drivers.parent)
         self.assertEqual(listing(pkgdir), self.expected)
         deb_root = release.install_root(self.tree, self.work / 'deb-root')
         self.assertEqual(listing(deb_root), self.expected)
@@ -509,8 +536,13 @@ class InstallScript(unittest.TestCase):
         autostart = self.write('.config/autostart/mygs.desktop', f'Exec="{self.app}/bin/mygs-desktop" --tray\n')
         other = self.write('.config/systemd/user/mygs-host.service', 'ExecStart=/usr/lib/mygs/libexec/myhost\n')
         settings = self.write('.config/mygs/settings.json', '{}')
+        part = self.write('.local/share/mygs/store-content/steam/part', 'downloaded')
+        save = self.write('.local/share/mygs/saves/game', 'kept')
+        uninstall = self.app / 'install.sh'
+        uninstall.write_text(uninstall.read_text().replace('/usr/lib/mygs', str(self.home / 'no-package')))
         self.run_script('--uninstall', tree=self.app)
-        self.assertFalse(any(os.path.lexists(p) for p in (self.app, self.wrapper, autostart)))
+        self.assertFalse(any(os.path.lexists(p) for p in (self.app, self.wrapper, autostart, part.parents[1])))
+        self.assertTrue(save.is_file())
         self.assertTrue(other.is_file() and settings.is_file())
 
     def test_another_install_is_left_alone(self):

@@ -11,16 +11,13 @@ import app.mygs.core.library.canAskDownload
 import app.mygs.core.library.coverStatus
 import app.mygs.core.library.isFinished
 import app.mygs.core.library.jobStep
+import app.mygs.core.library.mainAction
 import app.mygs.core.library.pageJob
 import app.mygs.core.library.pageJobActions
 
-internal fun phoneMainAction(game: Game, online: Boolean, targets: List<Game>): MainAction = when {
- game.running -> MainAction.RESUME
- game.ready && online -> MainAction.PLAY
- // A game waiting for an input or its setup is set up on its host: there is nothing to download.
- targets.isNotEmpty() && !game.needsSetup -> MainAction.INSTALL
- else -> MainAction.BACK
-}
+/** The shared [mainAction]; no Download when the page left the copy out of [targets] ([app.mygs.core.library.importLeft]). */
+internal fun phoneMainAction(game: Game, online: Boolean, targets: List<Game>): MainAction =
+ mainAction(game, online).takeUnless { it == MainAction.INSTALL && targets.isEmpty() } ?: MainAction.BACK
 
 /** Resume or Retry, the main button in place of Download, while this copy's download is stopped and this device may start it again. */
 internal fun stoppedWord(job: GameJob?) = pageJob(job)?.let { pageJobActions(it, installed = false).toggle }?.takeIf { it != "Pause" }

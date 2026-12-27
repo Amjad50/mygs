@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,7 +42,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -93,12 +91,6 @@ fun SheetRow(label:String,onClick:(()->Unit)?,modifier:Modifier=Modifier,ink:Col
   BasicText(label,Modifier.weight(1f),style=Phone.Row.copy(color=ink),maxLines=1,overflow=TextOverflow.Ellipsis)
   end()
  }
-}
-
-/** A row with a value on its right; [onClick] when it does something. */
-@Composable
-fun ValueRow(label:String,value:String,modifier:Modifier=Modifier,onClick:(()->Unit)?=null)=SheetRow(label,onClick,modifier){
- BasicText(value,Modifier.width(140.dp),style=Phone.Caption.copy(textAlign=TextAlign.End),maxLines=1,overflow=TextOverflow.Ellipsis)
 }
 
 /**

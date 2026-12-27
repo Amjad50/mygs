@@ -119,8 +119,8 @@ internal fun AnchoredMenu(app:TvApp,anchor:Rect,anchorId:String,choices:List<Men
  fun close(then:()->Unit={}){if(state[1])return;state[1]=true;scope.launch{open.animateTo(0f,spec);onClosed();then()}}
  val frost=LocalHomeFrost.current
  DisposableEffect(frost,anchorId){
-  val clear=frost?.show(anchorId){open.value}
-  onDispose{clear?.invoke()}
+  val clear=frost.show(anchorId){open.value}
+  onDispose{clear()}
  }
  LaunchedEffect(Unit){open.animateTo(1f,spec)}
  // Focus the first choice, and again once the first direction key leaves touch mode (a touch long press opens it with nothing focusable).
@@ -128,11 +128,7 @@ internal fun AnchoredMenu(app:TvApp,anchor:Rect,anchorId:String,choices:List<Men
  LaunchedEffect(inputMode){
   if(inputMode==InputMode.Keyboard)repeat(10){if(state[0])return@LaunchedEffect;runCatching{first.requestFocus()};kotlinx.coroutines.delay(30)}
  }
- DisposableEffect(Unit){
-  val hook={close();true}
-  app.nav.onBack=hook;app.nav.panelOpen=true
-  onDispose{if(app.nav.onBack===hook)app.nav.onBack=null;app.nav.panelOpen=false}
- }
+ BackLayer(over=true){close();true}
  val density=LocalDensity.current
  val panelShape=remember{RoundedCornerShape(Tv.CardRadius)}
  BoxWithConstraints(Modifier.fillMaxSize()){

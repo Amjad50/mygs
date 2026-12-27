@@ -59,15 +59,25 @@ export PATH="$(python3 dependencies/llvm-mingw/fetch.py):$PATH"
 cargo build --release --locked -p mss-mynav --target x86_64-pc-windows-gnullvm
 ```
 
-## Streamscope and the store tools
+## Streamscope
 
 ```sh
 python3 dependencies/gamescope-pts/build.py --output local/runtime/streamscope   # needs what gamescope needs
-cd apps/desktop/tools
-python3 package_epic.py && python3 package_tool.py gogdl && python3 package_tool.py nile
-python3 package_steam.py          # needs Bun
-python3 package_steam_core.py     # fetches the pinned .NET SDK
 ```
+
+## Store parts
+
+The packages hold no store programs. MyGS downloads them when a store needs them, from the releases of
+[components](https://github.com/my-game-station/components). `stores/components.json` names the exact version and SHA-256 of
+each part this version uses.
+
+```sh
+tools/components.py               # check the list against this source
+tools/components.py --build       # build the parts and write their checksums; needs Bun, zstd and the pinned .NET SDK
+```
+
+A published part never changes. After a change to the Steam helper or the Steam core, raise that part's version in the list,
+build again and publish the part before the release. `tools/release.py` refuses a list that does not match the source.
 
 The results go to `local/`, which git ignores.
 

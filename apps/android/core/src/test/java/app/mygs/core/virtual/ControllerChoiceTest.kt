@@ -23,7 +23,7 @@ class ControllerChoiceTest {
  @Test fun on_keeps_virtual_with_a_pad() {
   val c = ControllerChoice(OnScreen.ON, vc())
   c.physicalConnected(4, ControllerType.DUALSENSE, pad)
-  assertTrue(c.showing); assertTrue(c.drain().isEmpty())
+  assertTrue(c.showing); assertFalse(c.drain())
  }
  @Test fun off_with_no_pad_has_no_controller() {
   val c = ControllerChoice(OnScreen.OFF, vc())
@@ -31,31 +31,17 @@ class ControllerChoiceTest {
   c.physicalConnected(4, ControllerType.XBOX, pad)
   assertEquals(ControllerChoice.Active.Physical(4, ControllerType.XBOX), c.active)
  }
- @Test fun swap_releases_before_the_new_one() {
+ @Test fun a_swap_is_told_once() {
   val c = ControllerChoice(OnScreen.AUTO, vc())
   c.physicalConnected(4, ControllerType.XBOX, pad)
-  val e = c.drain()
-  assertEquals(1, e.size); assertTrue(e[0].releaseFirst); assertEquals(ControllerType.XBOX, e[0].type)
-  assertTrue(c.drain().isEmpty())
- }
- @Test fun kind_change_reconnects() {
-  val c = ControllerChoice(OnScreen.AUTO, vc(Kind.XBOX))
-  c.physicalConnected(4, ControllerType.DUALSENSE, pad)
-  assertTrue(c.drain().single().reconnects)
-  c.pick(vc(Kind.KEYBOARD_MOUSE)); c.setOnScreen(OnScreen.ON)
-  val e = c.drain().single(); assertTrue(e.reconnects); assertNull(e.type); assertNull(e.caps)
- }
- @Test fun same_kind_does_not() {
-  val c = ControllerChoice(OnScreen.AUTO, vc(Kind.XBOX))
-  c.physicalConnected(4, ControllerType.XBOX, pad)
-  assertFalse(c.drain().single().reconnects)
+  assertTrue(c.drain()); assertFalse(c.drain())
  }
  @Test fun first_pad_plays_then_next_takes_over() {
   val c = ControllerChoice(OnScreen.AUTO, vc())
   c.physicalConnected(1, ControllerType.XBOX, pad); c.physicalConnected(2, ControllerType.DUALSENSE, pad)
   assertEquals(1, (c.active as ControllerChoice.Active.Physical).deviceId)
   c.drain(); c.physicalGone(1)
-  assertEquals(2, (c.active as ControllerChoice.Active.Physical).deviceId); assertTrue(c.drain().single().releaseFirst)
+  assertEquals(2, (c.active as ControllerChoice.Active.Physical).deviceId); assertTrue(c.drain())
  }
  @Test fun virtual_capabilities() {
   assertEquals(Capabilities(false, false, true), ControllerChoice.capabilities(vc(Kind.XBOX)))
@@ -68,11 +54,11 @@ class ControllerChoiceTest {
   val c = ControllerChoice(OnScreen.ON, vc())
   val tuned = vc().copy(gyro = GyroSetting(GyroMode.STICK, 2f))
   c.pick(tuned)
-  assertEquals(ControllerChoice.Active.Virtual(tuned), c.active); assertTrue(c.drain().isEmpty())
+  assertEquals(ControllerChoice.Active.Virtual(tuned), c.active); assertFalse(c.drain())
   // Motion on a DualSense layout changes what it can do: it arrives again.
   val ps5 = vc(Kind.PS5); c.pick(ps5); c.drain()
   c.pick(ps5.copy(gyro = GyroSetting(GyroMode.MOTION)))
-  assertEquals(1, c.drain().size)
+  assertTrue(c.drain())
  }
 
  @Test fun with_controller_lays_the_layout_over_a_connected_pad() {
@@ -84,7 +70,7 @@ class ControllerChoiceTest {
   assertEquals(ControllerChoice.Active.Physical(4, ControllerType.DUALSENSE), c.active)
   assertTrue(c.showing); assertTrue(c.combined)
   // The host sees the pad: its type and capabilities.
-  assertEquals(ControllerType.DUALSENSE, c.drain().single().type); assertEquals(pad, c.capsOf(c.active))
-  c.setOnScreen(OnScreen.AUTO); assertFalse(c.showing); assertFalse(c.combined); assertTrue(c.drain().isEmpty())
+  assertTrue(c.drain()); assertEquals(ControllerType.DUALSENSE, c.typeOf(c.active)); assertEquals(pad, c.capsOf(c.active))
+  c.setOnScreen(OnScreen.AUTO); assertFalse(c.showing); assertFalse(c.combined); assertFalse(c.drain())
  }
 }

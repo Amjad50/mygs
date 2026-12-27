@@ -43,6 +43,7 @@ const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EpicGamesLau
 const POPUP_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
 const LOGIN_LIFETIME: Duration = Duration::from_secs(600);
 const EXCHANGE_LIFETIME: Duration = Duration::from_secs(100);
+const SUPPORT_POLL: Duration = Duration::from_secs(1);
 const HISTORY_LIMIT: usize = 8;
 /// One main window plus up to three provider pop-ups.
 pub const MAX_WINDOWS: usize = 4;
@@ -66,24 +67,26 @@ pub struct Page {
     pub popup_domains: Vec<String>,
 }
 
+/// An address a step names: HTTPS without credentials or fragment.
+fn https(address: &serde_json::Value) -> Result<Url> {
+    let url = Url::parse(address.as_str().unwrap_or_default()).context(Failure::InvalidPage)?;
+    ensure!(
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none(),
+        Failure::InvalidPage
+    );
+    Ok(url)
+}
+
 impl Page {
     /// The page of a `web_page` step, checked: HTTPS addresses only, the finish address
     /// without credentials, query or fragment.
     pub fn from_step(step: &serde_json::Value) -> Result<Self> {
         ensure!(step["step"] == "web_page", Failure::MissingPage);
-        let https = |text: &str| -> Result<Url> {
-            let url = Url::parse(text).context(Failure::InvalidPage)?;
-            ensure!(
-                url.scheme() == "https"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.fragment().is_none(),
-                Failure::InvalidPage
-            );
-            Ok(url)
-        };
-        let url = https(step["url"].as_str().unwrap_or_default())?;
-        let finish = https(step["finish_prefix"].as_str().unwrap_or_default())?;
+        let url = https(&step["url"])?;
+        let finish = https(&step["finish_prefix"])?;
         ensure!(finish.query().is_none(), Failure::InvalidPage);
         let navigation = &step["navigation"];
         let list = |key: &str| -> Vec<String> {
@@ -121,6 +124,13 @@ struct Inner {
     history: VecDeque<Snapshot>,
     running: Option<Running>,
     closed: bool,
+}
+impl Inner {
+    fn cancel_running(&mut self) -> Option<Running> {
+        let running = self.running.take()?;
+        update(self, &running.id, "cancelled", None);
+        Some(running)
+    }
 }
 struct Running {
     id: String,
@@ -170,6 +180,7 @@ impl Drop for CloseView {
 enum Outcome {
     Connected,
     Failed,
+    TimedOut,
 }
 type Authorizer =
     Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Outcome> + Send>> + Send + Sync>;
@@ -188,6 +199,11 @@ impl Drop for StopCapture {
     }
 }
 
+fn needs_support(error: &anyhow::Error) -> bool {
+    use mygs_store_contract::codes::STORE_SUPPORT_REQUIRED;
+    crate::bridge::error_value(error)["code"] == STORE_SUPPORT_REQUIRED
+}
+
 /// Sends the attempt's result to the store as `first(result)`, then `continue` until `done`.
 fn authorizer(
     request: Requester,
@@ -198,20 +214,35 @@ fn authorizer(
         let (request, store) = (request.clone(), store.clone());
         Box::pin(async move {
             let mut input = first(result);
+            let mut until = tokio::time::Instant::now() + EXCHANGE_LIFETIME;
             loop {
-                let step = request("store.sign-in", json!({"store": store, "input": input})).await;
+                let step = request("store.sign-in", json!({"store": store, "input": input}));
+                let Ok(step) = tokio::time::timeout_at(until, step).await else {
+                    break Outcome::TimedOut;
+                };
                 match step {
                     Ok(step) if step["step"] == "waiting" => {
                         input = json!({"input": "continue"});
                     }
                     Ok(step) if step["step"] == "done" => {
-                        break if step["account"]["state"] == "connected" {
+                        // Offline with a name: signed in before the store's support was there.
+                        let account = &step["account"];
+                        let named = account["name"].as_str().is_some_and(|n| !n.is_empty());
+                        let state = account["state"].as_str();
+                        break if state == Some("connected") || (state == Some("offline") && named) {
                             Outcome::Connected
                         } else {
                             Outcome::Failed
                         };
                     }
                     Ok(_) => break Outcome::Failed,
+                    // The store's support is on its way. The page gave its answer only once, so
+                    // it is offered again until then.
+                    Err(error) if needs_support(&error) => {
+                        tokio::time::sleep(SUPPORT_POLL).await;
+                        // That wait is the download's: the store has its whole time after it.
+                        until = tokio::time::Instant::now() + EXCHANGE_LIFETIME;
+                    }
                     Err(_) => {
                         let account = request("store.account", json!({"store": store})).await;
                         break if account.is_ok_and(|a| a["state"] == "connected") {
@@ -505,14 +536,7 @@ impl Manager {
         self.status(id)
     }
     async fn stop_running(&self) {
-        let running = {
-            let mut inner = self.inner.lock().unwrap();
-            let running = inner.running.take();
-            if let Some(running) = &running {
-                update(&mut inner, &running.id, "cancelled", None);
-            }
-            running
-        };
+        let running = self.inner.lock().unwrap().cancel_running();
         if let Some(running) = running {
             running.cancel.notify_one();
             let _ = running.task.await;
@@ -529,11 +553,7 @@ impl Manager {
         let running = {
             let mut inner = self.inner.lock().unwrap();
             inner.closed = true;
-            let running = inner.running.take();
-            if let Some(running) = &running {
-                update(&mut inner, &running.id, "cancelled", None);
-            }
-            running
+            inner.cancel_running()
         };
         if let Some(running) = running {
             running.task.abort();
@@ -586,12 +606,12 @@ async fn run(
     let outcome = tokio::select! {
         biased;
         _ = session.cancel.notified() => return,
-        result = tokio::time::timeout(EXCHANGE_LIFETIME, authorize(code)) => result.ok(),
+        outcome = authorize(code) => outcome,
     };
     let (state, error) = match outcome {
-        Some(Outcome::Connected) => ("connected", None),
-        Some(Outcome::Failed) => ("failed", Some(Failure::Exchange.code())),
-        None => ("failed", Some(Failure::Timeout.code())),
+        Outcome::Connected => ("connected", None),
+        Outcome::Failed => ("failed", Some(Failure::Exchange.code())),
+        Outcome::TimedOut => ("failed", Some(Failure::Timeout.code())),
     };
     update(
         &mut session.inner.lock().unwrap(),

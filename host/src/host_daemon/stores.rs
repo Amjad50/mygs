@@ -31,6 +31,7 @@ const CLIENT_GAMING: Duration = Duration::from_secs(30);
 pub struct Stores {
     /// `<config>/mygs`: the scheduler root, with `steam/` and `epic/` below it.
     pub(super) root: PathBuf,
+    data_home: PathBuf,
     steam_helper: Option<PathBuf>,
     scheduler: OnceLock<Arc<mygs_downloads::Scheduler>>,
     steam: tokio::sync::Mutex<Option<SteamService>>,
@@ -53,6 +54,8 @@ pub struct Stores {
     pub client_update: Mutex<Option<super::update_play::ClientUpdate>>,
     /// One owned-library sync per store at a time; a request while one runs joins it.
     syncs: super::store_ops::SyncSlots,
+    /// MyGS's part of a store's play support arrived: the rest can follow.
+    pub(super) play_support: Arc<tokio::sync::Notify>,
     /// Library reloads after store syncs: syncs ending close together share one.
     reloads: super::store_sync::ReloadBatch,
     /// Each store's library as the last reload after its sync read it.
@@ -169,6 +172,7 @@ impl Stores {
         tools.attach_jobs(registry.clone());
         Ok(Self {
             root,
+            data_home: data_home.to_owned(),
             steam_helper,
             scheduler,
             steam: Default::default(),
@@ -179,6 +183,7 @@ impl Stores {
             registry,
             tools,
             syncs: Default::default(),
+            play_support: Default::default(),
             reloads: Default::default(),
             marks: Default::default(),
             stores: OnceLock::new(),
@@ -213,8 +218,15 @@ impl Stores {
             platform: None,
             source: None,
         };
-        match super::store_ops::queue(&self.registry, self.store_registry()?, store, request, None)
-            .await
+        match super::store_ops::queue(
+            &self.registry,
+            self.store_registry()?,
+            store,
+            request,
+            None,
+            super::store_parts::PLAN_WAIT,
+        )
+        .await
         {
             Ok(record) => {
                 super::update_play::queue_first(&self.registry, &record.id)?;
@@ -328,7 +340,7 @@ impl Stores {
         let root = self.root.join("steam");
         let service = match &self.steam_helper {
             Some(path) => SteamService::new(root, path.clone())?,
-            None => SteamService::for_root(root)?,
+            None => SteamService::for_root(root, self.data_home.clone())?,
         };
         service.attach_jobs(self.registry.clone());
         *slot = Some(service.clone());
@@ -440,13 +452,16 @@ pub async fn start(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
     match super::store_registry::host_stores(shared) {
         Ok(registry) => {
             let registry = Arc::new(registry);
+            // Only the built-in stores the owner added are in use. Before the stores' own
+            // workers: a game job left from before a restart starts with them, and it may need
+            // a component first.
+            super::store_content::start(shared, &registry).await;
             super::store_ops::register_workers(
                 &registry,
                 &stores.registry,
                 &super::store_ops::HostStores(shared.clone()),
             );
-            // Only the built-in stores the owner added are in use.
-            super::store_content::start(shared, &registry).await;
+            super::store_parts::go_on_after_update(&registry, &stores.registry);
             // The catalogue lists the games of every store without an older cache of its own.
             let catalogue = registry.clone();
             shared
@@ -455,6 +470,11 @@ pub async fn start(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
                 .await;
             shared.library.set_store_registry(registry.clone()).await;
             let _ = stores.stores.set(registry);
+            super::store_content::announce_waiting(shared);
+            if shared.options.network {
+                super::store_content::keep(shared);
+                super::store_parts::keep_play_support(shared);
+            }
             let shared = shared.clone();
             tokio::spawn(async move { super::extension_store::attach_all(&shared).await });
         }
@@ -639,6 +659,10 @@ pub async fn tool_maintenance_loop(shared: Arc<Shared>) {
                 .post(&key, Kind::Event, Severity::Info, &notice, "", None);
         }
         if daily.is_some_and(|last| last.elapsed() < Duration::from_secs(24 * 60 * 60)) {
+            continue;
+        }
+        // Asked again in a minute.
+        if shared.stores.registry.someone_waits() {
             continue;
         }
         daily = Some(Instant::now());
@@ -1024,6 +1048,9 @@ pub(super) async fn steam_runtime(shared: Weak<Shared>, operation: &str) -> Resu
     match operation {
         "runtime.status" => Ok(mygs_store_steam::standalone::package::status().await),
         "runtime.setup" => mygs_store_steam::standalone::package::setup().await,
+        "runtime.setup-in-background" => {
+            mygs_store_steam::standalone::package::setup_in_background().await
+        }
         "runtime.pause" => mygs_store_steam::standalone::package::pause().await,
         "runtime.resume" => mygs_store_steam::standalone::package::resume().await,
         "runtime.cancel" => mygs_store_steam::standalone::package::cancel().await,
@@ -1507,19 +1534,36 @@ for line in sys.stdin:
 
     /// With MyGS's Steam signed out, a game the Steam app installed is listed from
     /// local files and its launch through the Steam client is accepted; MyGS's Steam support
-    /// (helper and core) is never built.
-    #[tokio::test]
+    /// (helper and core) is never built. Its component is not there either, and the account
+    /// loop starts nothing for it and has nothing to log.
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_steam_app_game_stays_while_steam_is_signed_out() {
         use super::super::store_ops::tests::{page_host_for, registered_host};
         use super::super::store_registry::HostPolicy;
         use crate::host_library::Viewer;
         use crate::resolver::STEAM_SOURCE;
         use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("config/mygs/steam");
+        std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+        // The real store, without its component.
+        let service = SteamService::for_root(state.clone(), dir.path().join("data")).unwrap();
+        let steam = mygs_store_steam::SteamStore::new(
+            service,
+            tokio::runtime::Handle::current(),
+            mygs_store_steam::HostFacts::with_state(Some(&state)),
+        );
+        let syncs = Arc::new(AtomicUsize::new(0));
+        let counted = syncs.clone();
         let fixture = registered_host(
-            Box::new(mygs_store_contract::testing::TestStore::new()),
+            Box::new(steam),
             HostPolicy {
                 library_source: Some(STEAM_SOURCE.into()),
                 legacy_catalogue: true,
+                sync: Some(Arc::new(move || {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Box::pin(async { Ok(json!({})) })
+                })),
                 ..HostPolicy::default()
             },
             false,
@@ -1579,5 +1623,89 @@ for line in sys.stdin:
             shared.stores.steam.lock().await.is_none(),
             "no MyGS Steam support"
         );
+        let (mut tracked, mut logged) = Default::default();
+        for _ in 0..3 {
+            let started = account_tick(&shared, &mut tracked, &mut logged).await;
+            assert!(started.is_empty());
+        }
+        assert!(logged.is_empty(), "{logged:?}");
+        // Signed in while the component is still on its way: one line, no sync, and the
+        // account is known without the helper.
+        std::fs::write(
+            state.join("session.json"),
+            json!({"version": 2, "steamId": "76561197960287930", "accountName": "player", "credentialRef": "ab".repeat(32)}).to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            state.join("session.json"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        let stores = shared.stores.store_registry().unwrap();
+        assert!(super::super::store_ops::signed_in(stores, "steam").await);
+        for _ in 0..3 {
+            let started = account_tick(&shared, &mut tracked, &mut logged).await;
+            assert!(started.is_empty());
+        }
+        assert!(logged.len() <= 1, "{logged:?}");
+        assert_eq!(syncs.load(Ordering::SeqCst), 0);
+    }
+
+    /// The one Steam service of a host works as soon as its component is there: the sign-in
+    /// that was waiting for the download goes on in the same process.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn steam_signs_in_right_after_its_component_arrives() {
+        use mygs_store_contract::{SignInInput, SignInStep, Store as _, content};
+        use std::os::unix::fs::PermissionsExt;
+        let Some(component) = content::components("steam").into_iter().next() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let stores = Stores::new(dir.path().join("config/mygs"), &data, None).unwrap();
+        let steam = mygs_store_steam::SteamStore::new(
+            stores.steam_service().await.unwrap(),
+            tokio::runtime::Handle::current(),
+            mygs_store_steam::HostFacts::with_state(Some(&stores.root.join("steam"))),
+        );
+        let steam = Arc::new(steam);
+        let step = async |input| {
+            let steam = steam.clone();
+            blocking(move || steam.sign_in_step(input)).await
+        };
+        let notice = step(SignInInput::Start).await.unwrap();
+        let SignInStep::Notice { version, .. } = notice else {
+            panic!("{notice:?}");
+        };
+        step(SignInInput::Accept { version }).await.unwrap();
+        let qr = || SignInInput::Choose {
+            method: mygs_store_contract::SignInMethod::Qr,
+        };
+        let waits = step(qr()).await.unwrap_err();
+        assert_eq!(
+            waits.code,
+            mygs_store_contract::codes::STORE_SUPPORT_REQUIRED
+        );
+        let folder = content::content_root(&data)
+            .join("steam")
+            .join(component.folder());
+        std::fs::create_dir_all(&folder).unwrap();
+        let helper = folder.join("mygs-steam-helper");
+        std::fs::write(
+            &helper,
+            r#"#!/usr/bin/env python3
+import sys,json
+for line in sys.stdin:
+ r=json.loads(line)
+ login={'id':'1','state':'guard','guards':[],'expires_at':1,'qr_url':'https://s.team/q/1/x'}
+ print(json.dumps({'id':r['id'],'ok':True,'result':login if r['operation']=='login.start' else {}}),flush=True)
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The same step again.
+        let shown = step(qr()).await.unwrap();
+        assert!(matches!(shown, SignInStep::Qr { .. }), "{shown:?}");
+        stores.shutdown().await;
     }
 }

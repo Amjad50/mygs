@@ -1,6 +1,7 @@
 //! Tab follows the visible window controls, page and footer. The pad's
 //! directional groups stay independent, and a modal keeps its own cycle.
 use super::*;
+use crate::state::navigation::SECTIONS;
 
 impl App {
     fn window_buttons(&self) -> Vec<Chrome> {

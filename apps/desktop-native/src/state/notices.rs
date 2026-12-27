@@ -81,6 +81,14 @@ pub fn host_action(value: &Value) -> Option<Action> {
             let id = text.filter(|s| s.len() == 32 && s.bytes().all(lower_hex))?;
             Some(Action::GroupJoin(id.to_owned()))
         }
+        "sign_in" => {
+            let store = text.filter(|s| {
+                shaped(s, 32, |b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
+                })
+            })?;
+            Some(Action::SignIn(store.to_owned()))
+        }
         "open_game" | "open_job" => {
             let id = text
                 .filter(|s| !s.is_empty() && s.len() <= 1024)?
@@ -244,6 +252,7 @@ pub fn action_label(language: Language, action: &Action) -> String {
             };
             return t_with(language, "notif.tryController", &[("name", name)]);
         }
+        Action::SignIn(_) => return crate::i18n::tr("Sign in").to_owned(),
         Action::OpenGame(_) => "notif.openGame",
         Action::OpenJob(_) => "notif.viewDownloads",
     };
@@ -329,7 +338,7 @@ pub fn category(item: &Toast) -> Category {
         Some(Action::Ask(_) | Action::GroupJoin(_) | Action::JoinControllers { .. }) => {
             Category::Device
         }
-        Some(Action::OpenJob(_)) => Category::Download,
+        Some(Action::OpenJob(_) | Action::SignIn(_)) => Category::Download,
         Some(Action::ExtensionUpdate { .. }) => Category::Emulator,
         Some(Action::OpenGame(_)) => Category::Game,
         _ if item.about.is_some() => match item.about {
@@ -511,6 +520,11 @@ impl Notices {
             }
         }
     }
+    /// No read of the poll is out.
+    pub fn answered(&self) -> bool {
+        self.monitor.is_none() && !self.polling
+    }
+
     /// Every poll reads the list and the notifications the host held back.
     pub fn poll(&mut self) -> Vec<Request> {
         if self.polling {
@@ -588,6 +602,8 @@ pub enum Open {
     Nothing,
     Game(String),
     Job(String),
+    /// The sign-in of a store.
+    SignIn(String),
     Devices,
     Downloads,
     AppUpdate,
@@ -650,6 +666,7 @@ pub fn take_action(
     let open = match action {
         Action::OpenGame(target) => Open::Game(target),
         Action::OpenJob(target) => Open::Job(target),
+        Action::SignIn(store) => Open::SignIn(store),
         Action::AppUpdate(_) => Open::AppUpdate,
         Action::ExtensionUpdate {
             id, agreed: None, ..

@@ -10,12 +10,7 @@ pub struct Drag {
 
 impl Downloads {
     pub(super) fn local_order(&self) -> Vec<String> {
-        self.groups()
-            .queued
-            .into_iter()
-            .filter(|j| j.host_id.is_none())
-            .map(|j| j.id)
-            .collect()
+        self.own_queue().into_iter().map(|j| j.id).collect()
     }
     pub fn begin_drag(&mut self, id: String) {
         let order = self.local_order();

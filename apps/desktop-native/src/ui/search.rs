@@ -4,6 +4,35 @@ use iced::{
     Alignment, Border, Element, Length, Pixels,
     widget::{container, row, text, text_input},
 };
+/// The box itself, without a ground: what holds it draws that.
+fn typing<'a, M: Clone + 'a>(
+    input: iced::widget::TextInput<'a, M>,
+    label: &str,
+    value: &str,
+    expanded: bool,
+    lit: bool,
+    p: Palette,
+) -> Element<'a, M> {
+    let input = input
+        .font(tokens::FONT)
+        .line_height(Pixels(tokens::KEY_SIZE))
+        .padding(0)
+        .width(Length::Fill)
+        .style(move |_, _| text_input::Style {
+            background: iced::Color::TRANSPARENT.into(),
+            border: Border::default(),
+            icon: p.muted,
+            placeholder: if lit { p.muted } else { p.placeholder },
+            value: p.fg,
+            selection: p.accent_soft,
+        });
+    crate::accessibility::mark(input.into(), || crate::accessibility::Spec {
+        interactive: true,
+        expanded: Some(expanded),
+        value: Some(value.to_owned()),
+        ..crate::accessibility::Spec::new(accesskit::Role::SearchInput, label)
+    })
+}
 pub fn search<'a, M: Clone + 'a>(
     input: iced::widget::TextInput<'a, M>,
     label: &str,
@@ -33,32 +62,14 @@ pub fn search<'a, M: Clone + 'a>(
         })
         .into()
     });
-    let input = input
-        .size(tokens::TYPE_14)
-        .font(tokens::FONT)
-        .line_height(Pixels(tokens::KEY_SIZE))
-        .padding(0)
-        .width(Length::Fill)
-        .style(move |_, _| text_input::Style {
-            background: iced::Color::TRANSPARENT.into(),
-            border: Border::default(),
-            icon: p.muted,
-            placeholder: if lit { p.muted } else { p.placeholder },
-            value: p.fg,
-            selection: p.accent_soft,
-        });
+    let input = input.size(tokens::TYPE_14);
     let field = container(
         row![
             super::motion::layer(
                 super::icon("search", tokens::SWATCH, p.muted),
                 super::motion::Effect::SnapIcon
             ),
-            crate::accessibility::mark(input.into(), || crate::accessibility::Spec {
-                interactive: true,
-                expanded: Some(expanded),
-                value: Some(value.to_owned()),
-                ..crate::accessibility::Spec::new(accesskit::Role::SearchInput, label)
-            }),
+            typing(input, label, value, expanded, lit, p),
             cap
         ]
         .spacing(tokens::UTILITY_GAP)
@@ -100,26 +111,7 @@ pub fn float<'a, M: Clone + 'static>(
         .padding(tokens::SPACE_1)
         .on_press(press)
         .style(|_, _| iced::widget::button::Style::default());
-    let input = input
-        .size(tokens::TYPE_16)
-        .font(tokens::FONT)
-        .line_height(Pixels(tokens::KEY_SIZE))
-        .padding(0)
-        .width(Length::Fill)
-        .style(move |_, _| text_input::Style {
-            background: iced::Color::TRANSPARENT.into(),
-            border: Border::default(),
-            icon: p.muted,
-            placeholder: p.muted,
-            value: p.fg,
-            selection: p.accent_soft,
-        });
-    let input = crate::accessibility::mark(input.into(), || crate::accessibility::Spec {
-        interactive: true,
-        expanded: Some(true),
-        value: Some(value.to_owned()),
-        ..crate::accessibility::Spec::new(accesskit::Role::SearchInput, label)
-    });
+    let input = typing(input.size(tokens::TYPE_16), label, value, true, true, p);
     let field = container(
         row![super::icon("search", tokens::SWATCH, p.muted), input, close]
             .spacing(tokens::SPACE_3)

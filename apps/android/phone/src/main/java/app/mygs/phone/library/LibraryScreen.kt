@@ -79,7 +79,7 @@ fun LibraryScreen(app:PhoneApp){
  val model=app.model
  val titles=model.titles
  if(model.views.isEmpty())return Empty("No host paired","Devices"){app.go(Route.Devices)}
- val wakeHost=libraryFilters.host.takeIf{model.offline(it)&&model.canWake(it)}
+ val wakeHost=libraryFilters.host.takeIf(model::wakes)
  if(wakeHost!=null)return Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
   BasicText(model.wakeStatus[wakeHost]?:"${model.host(wakeHost)?.name.orEmpty()} is offline",style=Phone.Row)
   EmptyAction("Wake"){model.wakeHost(wakeHost)}
@@ -90,18 +90,12 @@ fun LibraryScreen(app:PhoneApp){
   if(model.titlesPending||model.views.any{it.status==HostStatus.CHECKING})return Box(Modifier.fillMaxSize(),Alignment.Center){BasicText("Looking for games",style=Phone.ScreenTitle)}
   return Empty(if(model.views.any{it.status==HostStatus.ONLINE})"No games yet" else "No games on your hosts","Devices"){app.go(Route.Devices)}
  }
- // With one host paired the Host row is gone, so a host picked earlier no longer narrows the shelf.
- val filters=libraryFilters.inEffect(titles){model.views.size>1&&model.host(it)!=null}
- // A poll that changes nothing leaves views as they were, so the shelf is not worked out again.
- val views=model.views
+ val filters=app.tiles.filters()
  val query=app.query
- val playFirst=model.playFirst
- val tiles=rememberShelf(titles,filters,views,query,playFirst){
-  shelf(search(titles,query),filters,{!model.offline(it)},model::jobs,{model.host(it)?.name},playFirst,model::online)
- }
+ val tiles=app.tiles.shown(query)
  // The covers further down are downloaded to their files in the background; again when a host comes online. Only once
  // the tile width is known: the kind follows it, and a full-size pass first would download every cover twice.
- val online=views.filter{it.status==HostStatus.ONLINE}.map{it.host.id}
+ val online=model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id}
  LaunchedEffect(tiles,online,app.tilePx){if(app.tilePx>0)app.art.warm(tiles.map{it.game},app.tilePx)}
  val upright=LocalUpright.current
  if(tiles.isNotEmpty())app.keepPlace(tiles,upright)
@@ -169,12 +163,6 @@ private fun PhoneApp.keepPlace(tiles:List<Shown>,upright:Boolean){
   if(i>=0)libraryRow.requestScrollToItem(i)
  }
 }
-
-/** The covers a page may show, for [libraryPage]. */
-private const val PAGE_COVERS=18
-/** The games of the Library's page from tile [first], as the app opens on it: [PhoneActivity] decodes their covers before the tiles are composed. */
-fun libraryPage(model:LibraryModel,first:Int=0):List<Game> =
- shelf(model.titles,libraryFilters.inEffect(model.titles){model.views.size>1&&model.host(it)!=null},{!model.offline(it)},model::jobs,{model.host(it)?.name},model.playFirst,model::online).drop(first).take(PAGE_COVERS).map{it.game}
 
 /**
  * The kept covers [w] wide after the last one on screen ([last]) are decoded before they scroll in ([DecodeAhead]);

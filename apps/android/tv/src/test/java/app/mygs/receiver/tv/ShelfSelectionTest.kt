@@ -36,15 +36,6 @@ class ShelfSelectionTest {
   assertEquals(0,shelfSelection(keys,null,-3))
  }
 
- // The details follow focus 220 ms late: A acts on the cover that has focus, never on the game they still show.
- @Test fun aOnCoverActsOnFocusedGame(){
-  // A on "c" while the details still hold "b": wait, never run "b".
-  assertEquals(MainRun.WAIT,mainFor(runFor="c",bodyKey="b",shownKey="b"))
-  // The body key moved to "c" but its state still belongs to "b" for a frame: still wait.
-  assertEquals(MainRun.WAIT,mainFor(runFor="c",bodyKey="c",shownKey="b"))
-  assertEquals(MainRun.RUN,mainFor(runFor="c",bodyKey="c",shownKey="c"))
-  assertEquals(MainRun.SKIP,mainFor(runFor=null,bodyKey="c",shownKey="c"))
- }
  // Back from a game whose cover a filter hides: the Shelf on its first cover, not the game page, not a crash.
  @Test fun endedGameNotShownSelectsFirst(){
   val nav=TvNav().apply{shelfKey="b";focus["shelf"]="more"}

@@ -76,39 +76,25 @@ fn round(bg: Color) -> container::Style {
 #[derive(Clone, Copy)]
 pub enum Pill {
     Device,
-    Account,
-    Waiting,
-    Chip,
     Tag,
 }
 pub fn pill<'a, M: 'a>(label: &str, kind: Pill, ink: Color, p: Palette) -> Element<'a, M> {
     let (size, height, gap) = match kind {
         Pill::Device => (tokens::TYPE_12, tokens::SPACE_6, tokens::SPACE_2),
-        Pill::Account | Pill::Waiting => (tokens::TYPE_11, tokens::SPACE_5, tokens::QR_CELL),
-        Pill::Chip => (tokens::TYPE_14, tokens::TYPE_28, tokens::QR_CELL),
         Pill::Tag => (tokens::TYPE_11, tokens::TYPE_16, tokens::SPACE_1),
     };
     let bg = match kind {
         Pill::Tag => p.accent_soft,
-        Pill::Chip if ink == p.muted => p.raised,
-        Pill::Chip => ink.scale_alpha(0.14),
         _ if ink == p.info => p.accent_soft,
         _ => ink.scale_alpha(0.12),
     };
     let mut line = row![].spacing(gap).align_y(iced::Alignment::Center);
-    if matches!(kind, Pill::Waiting) {
-        line = line.push(super::loading::spinner(tokens::TYPE_11, ink, 0.));
-    } else if matches!(kind, Pill::Device | Pill::Account) {
-        let dot = if matches!(kind, Pill::Device) {
-            tokens::DOT
-        } else {
-            tokens::QR_CELL
-        };
-        let hollow = matches!(kind, Pill::Device) && ink == p.muted;
+    if matches!(kind, Pill::Device) {
+        let hollow = ink == p.muted;
         line = line.push(
             container(Space::new())
-                .width(dot)
-                .height(dot)
+                .width(tokens::DOT)
+                .height(tokens::DOT)
                 .style(move |_| container::Style {
                     background: (!hollow).then_some(ink.into()),
                     border: Border {
@@ -158,18 +144,9 @@ mod tests {
         }
     }
     #[test]
-    fn account_and_device_pills_have_their_own_heights() {
-        for (variant, h) in [(Pill::Account, 20.), (Pill::Device, 24.)] {
-            assert_eq!(
-                crate::input::layout_boxes(pill::<()>(
-                    "Online",
-                    variant,
-                    tokens::DARK.ok,
-                    tokens::DARK
-                ))[0]
-                    .height,
-                h
-            );
-        }
+    fn a_device_pill_has_its_own_height() {
+        let ok = tokens::DARK.ok;
+        let pill = pill::<()>("Online", Pill::Device, ok, tokens::DARK);
+        assert_eq!(crate::input::layout_boxes(pill)[0].height, 24.);
     }
 }

@@ -746,7 +746,7 @@ fn metadata_launch(
             }
         }
     }
-    anyhow::bail!("This Steam game needs a supported launch configuration with installed files")
+    anyhow::bail!(NO_WAY_TO_START)
 }
 
 /// The app id of a shared-app prerequisite (`steam_shared_app:<id>`).
@@ -869,11 +869,11 @@ pub fn owned_launch_with_roots(
         let config = per_game.effective_runtime(compatibility_root)?;
         ensure!(
             config.default_runner == mygs_runners::RunnerKind::Proton,
-            "This Windows Steam game requires Proton; select it in Game options"
+            CHOOSE_PROTON
         );
         let runner = config
             .resolve(&runtime_catalogue(&config)?)?
-            .context("Choose an installed Windows compatibility tool in Settings")?;
+            .context(CHOOSE_PROTON)?;
         let library = game_library(&install).context("Steam library unavailable")?;
         let client = client_root(roots).context("The selected Steam runtime is unavailable")?;
         let store = mygs_runners::EnvironmentStore::with_config_root(compatibility_root.into())?;
@@ -945,7 +945,7 @@ pub fn owned_launch_with_roots(
                     .join("_v2-entry-point")
             })
             .find(|p| p.is_file())
-            .context("Install this game's required Steam Linux Runtime before playing")?;
+            .context(STEAM_RUNTIME_MISSING)?;
         if platform != "windows" {
             args.splice(
                 0..0,
@@ -1015,13 +1015,38 @@ pub fn merge_owned_with_roots(
 
 /// Why a scan found no way to start a game. A missing compatibility tool is the contract's
 /// code: the host asks what to use when the game is pinned to it.
+/// A reason with what to do about it, for the person on any device.
+#[derive(Clone, Copy, Debug)]
+struct Advice(&'static str);
+impl std::fmt::Display for Advice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Advice {}
+const CHOOSE_PROTON: Advice =
+    Advice("This game requires Proton. Choose a version in its settings on its host");
+const STEAM_RUNTIME_MISSING: Advice =
+    Advice("This game needs the Steam Linux Runtime. Install it in Steam on its host");
+const NO_WAY_TO_START: Advice =
+    Advice("Files to start this game are missing. Verify it on its host");
+const STEAM_TOOL_MISSING: Advice =
+    Advice("Steam's selected compatibility tool is missing. Install it in Steam on its host");
+
 fn scan_reason(app: &str, error: &anyhow::Error) -> String {
     if error.is::<mygs_runners::ToolMissing>() {
         let cause = format!("no way to start {app}: {error:#}");
         mygs_library::log::line("steam", &mygs_library::log::redact(&cause));
         mygs_store_contract::codes::RUNTIME_REQUIRED.into()
+    } else if let Some(words) = error.downcast_ref::<Advice>() {
+        words.to_string()
+    } else if let Some(words) = error.downcast_ref::<mygs_runners::EnvironmentNotReady>() {
+        words.to_string()
     } else {
-        error.to_string()
+        // Every device shows this reason, so the cause itself stays in the log.
+        let cause = format!("no way to start {app}: {error:#}");
+        mygs_library::log::line("steam", &mygs_library::log::redact(&cause));
+        "Setup needed. Open this game on its host".into()
     }
 }
 
@@ -1334,7 +1359,7 @@ fn official_proton(
                 .and_then(|value| value_path(value, &["extended", "compat_tools", "proton-stable"]))
                 .map(|_| "proton-stable".to_owned())
         })
-        .context("Choose this game's compatibility tool in Steam, then refresh the MyGS library")?;
+        .context(CHOOSE_PROTON)?;
     anyhow::ensure!(
         !name.contains('\0') && name.len() <= 256,
         "Steam compatibility tool name is invalid"
@@ -1385,12 +1410,9 @@ fn official_proton(
                     .or_else(|| v.as_u64().map(|v| v.to_string()))
             })
             .context("Steam compatibility tool app identity is invalid")?;
-        return installed_tool(libraries, &app)
-            .context("Install the selected compatibility tool in Steam, then refresh MyGS");
+        return installed_tool(libraries, &app).context(STEAM_TOOL_MISSING);
     }
-    anyhow::bail!(
-        "Steam's selected compatibility tool is unavailable. Open Steam to install it, then refresh MyGS"
-    )
+    anyhow::bail!(STEAM_TOOL_MISSING)
 }
 fn local_metadata_launch(
     game: &SteamGame,
@@ -1470,7 +1492,7 @@ fn local_metadata_launch(
                     .join("_v2-entry-point")
             })
             .find(|path| path.is_file())
-            .context("Install this game's required Steam Linux Runtime before playing")?;
+            .context(STEAM_RUNTIME_MISSING)?;
         args.splice(
             0..0,
             [
@@ -1582,7 +1604,7 @@ fn merge_local_appinfo_from(games: &mut [SteamGame], roots: &[PathBuf], info: &L
                     game.reason.clear();
                 }
                 Err(error) => {
-                    game.reason = error.to_string();
+                    game.reason = scan_reason(&game.app_id, &error);
                 }
             }
         }
@@ -1875,11 +1897,11 @@ fn with_compatibility_stoppable(
         // A Wine/native global default cannot satisfy Steam's Proton contract.
         anyhow::ensure!(
             config.default_runner == mygs_runners::RunnerKind::Proton,
-            "This Steam Windows recipe requires a Proton runtime; select Proton in Game options"
+            CHOOSE_PROTON
         );
         let runner = config
             .resolve(&runtime_catalogue(&config)?)?
-            .context("Steam requires an installed Proton runtime")?;
+            .context(CHOOSE_PROTON)?;
         let app_id = launch
             .env
             .get("SteamAppId")
@@ -2024,6 +2046,15 @@ pub fn with_compatibility_for_launch(
 
 #[cfg(test)]
 mod app_type_tests {
+    #[test]
+    fn a_reason_every_device_shows_is_in_words() {
+        let updating = mygs_runners::EnvironmentNotReady::Updating;
+        let error = anyhow::Error::new(updating).context("prepare");
+        assert_eq!(super::scan_reason("620", &error), updating.to_string());
+        let raw = super::scan_reason("620", &anyhow::anyhow!("/home/x: Steam client root"));
+        assert_eq!(raw, "Setup needed. Open this game on its host");
+    }
+
     use super::*;
     #[test]
     fn steam_installed_counts_fully_installed_with_pending_updates() {

@@ -870,7 +870,8 @@ async fn config_survives_service_recreation_and_symlinks_are_rejected() {
         )
         .await
         .unwrap();
-    let restored = EpicService::for_root(dir.path().join("epic")).unwrap();
+    // Without a Legendary of MyGS for this machine the chosen one counts.
+    let restored = EpicService::new(dir.path().join("epic"), dir.path().join("none"));
     assert_eq!(
         restored.request("epic.status", json!({})).await.unwrap()["available"],
         true
@@ -1383,7 +1384,12 @@ async fn bundled_helper_takes_precedence_over_legacy_override() {
     let missing = EpicService::with_bundled_helper(root, dir.path().join("missing-package-helper"));
     let status = missing.request("status", json!({})).await.unwrap();
     assert_eq!(status["available"], false);
-    assert!(status["error"].as_str().unwrap().contains("Reinstall MyGS"));
+    assert!(
+        status["error"]
+            .as_str()
+            .unwrap()
+            .contains("not downloaded yet")
+    );
 }
 
 #[tokio::test]

@@ -123,6 +123,15 @@ fn bad_body() -> WireReply {
 }
 
 /// A refusal's text for the client: the host's own message, unless it names a path.
+/// The code of a refused download. The device asks again when the store's support is still on
+/// its way, which goes on meanwhile.
+fn install_refusal(error: &anyhow::Error) -> &'static str {
+    match error.downcast_ref::<mygs_store_contract::StoreError>() {
+        Some(error) if error.code == codes::STORE_SUPPORT_REQUIRED => codes::STORE_SUPPORT_REQUIRED,
+        _ => "install-refused",
+    }
+}
+
 fn refused(status: u16, code: &str, message: &str) -> WireReply {
     let safe = if message.contains('/') {
         "The host could not do that"
@@ -464,14 +473,17 @@ async fn install(shared: &Arc<Shared>, body: &Map<String, Value>) -> WireReply {
         platform: None,
         source: None,
     };
-    match super::store_ops::queue(shared.stores.registry(), registry, store, request, None).await {
+    let jobs = shared.stores.registry();
+    let wait = super::store_parts::PAIRED_PLAN_WAIT;
+    match super::store_ops::queue(jobs, registry, store, request, None, wait).await {
         // Paired devices never get host paths: the job id only.
         Ok(job) => WireReply::json(200, &json!({"id": job.id})),
         Err(error) => {
+            let code = install_refusal(&error);
             let reply = super::store_ops::reply(Err(error));
             refused(
                 409,
-                "install-refused",
+                code,
                 super::errors::reply_message(&reply).unwrap_or(""),
             )
         }
@@ -527,6 +539,19 @@ async fn uninstall(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_learns_that_the_stores_support_is_still_coming() {
+        use mygs_store_contract::{ErrorCategory, StoreError};
+        let refusal =
+            |code| install_refusal(&StoreError::new(ErrorCategory::Conflict, code, "no").into());
+        assert_eq!(
+            refusal(codes::STORE_SUPPORT_REQUIRED),
+            "store-support-required"
+        );
+        assert_eq!(refusal(codes::BUSY), "install-refused");
+        assert_eq!(install_refusal(&anyhow::anyhow!("no")), "install-refused");
+    }
 
     fn off(ini: &str, install: bool) -> Option<WireReply> {
         refusal_if_off(&Ok(super::super::prefs::Preferences::parse(ini)), install)

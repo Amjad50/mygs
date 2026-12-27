@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.Vibrator
+import java.util.concurrent.FutureTask
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import app.mygs.core.group.GroupController
@@ -31,6 +32,7 @@ import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import app.mygs.core.stream.DeviceStream
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
@@ -71,7 +73,7 @@ import app.mygs.ui.Sounds
 import app.mygs.core.start.StartLog
 import app.mygs.core.library.LibrarySnapshot
 import app.mygs.ui.MenuKeys
-import app.mygs.phone.library.libraryPage
+import app.mygs.phone.library.LibraryTiles
 import app.mygs.core.art.ArtKind
 import app.mygs.core.settings.HostGameValues
 import app.mygs.core.updates.ClientUpdates
@@ -92,6 +94,7 @@ import app.mygs.receiver.InputCapture
 import app.mygs.ui.localPadFamily
 import app.mygs.receiver.StatsTap
 import app.mygs.ui.TriggerKeys
+import app.mygs.ui.MulticastLocks
 
 /**
  * The phone app: one immersive landscape activity, wired like the TV's. While a game plays, [PlayService] keeps
@@ -111,8 +114,11 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
 
  override fun onCreate(savedInstanceState:Bundle?){
   StartLog.once("create")
-  // The first frame shows the kept libraries: their file is read while the window is set up.
-  val kept=LibrarySnapshot(java.io.File(filesDir,"library.json")).also{Thread(it::read,"library-kept").start()}
+  // The first frame shows the kept libraries: they are read, joined and sorted beside this while the window is set up.
+  val post:(()->Unit)->Unit={block->runOnUiThread(block)}
+  val scope=lifecycleScope
+  val loading=FutureTask{load(post,scope)}
+  Thread(loading,"mygs-start").start()
   super.onCreate(savedInstanceState)
   MenuKeys.bit={app.player.input.menuBit(it)}
   volumeControlStream=AudioManager.STREAM_MUSIC
@@ -125,19 +131,13 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(Build.VERSION.SDK_INT>=29)window.isNavigationBarContrastEnforced=false
   @Suppress("DEPRECATION") run{window.navigationBarColor=android.graphics.Color.TRANSPARENT;window.statusBarColor=android.graphics.Color.TRANSPARENT}
   WindowInsetsControllerCompat(window,window.decorView).apply{hide(WindowInsetsCompat.Type.systemBars());systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE}
-  val settings=ClientSettings(this)
+  val start=loading.get();val settings=start.settings;val group=start.group;val model=start.model;val tiles=start.tiles
   val sounds=Sounds(this).apply{enabled=settings.sounds;volume=settings.volume/100f}
-  val post:(()->Unit)->Unit={block->runOnUiThread(block)}
-  val name=cleanDeviceName(getSharedPreferences("group",MODE_PRIVATE).getString("name",null)
-   ?:Settings.Global.getString(contentResolver,Settings.Global.DEVICE_NAME)?:Build.MODEL?:"Phone")
-  val group=GroupController(NativeGroup,filesDir.absolutePath,name,deviceKind(resources.configuration.smallestScreenWidthDp),ContextCompat.getMainExecutor(this),
-   saveName={getSharedPreferences("group",MODE_PRIVATE).edit().putString("name",it).apply()})
-  val model=LibraryModel({group.current()?.hosts().orEmpty()},::withMulticast,post,kept,mergeScope=lifecycleScope,clientSettings=settings)
   StartLog.once("model","titles=${model.titles.size}")
   val art=ArtCache(this,model,ArtCache.phoneBytes(this))
   // The first page's kept covers, at the width the Library last drew them, are decoded while the rest of the start runs.
   val tilePx=prefs.getInt(TILE_PX,0)
-  val first=if(tilePx>0)libraryPage(model) else emptyList()
+  val first=if(tilePx>0)tiles.page("") else emptyList()
   art.preload(first,ArtKind.COVER,tilePx,post)
   window.decorView.viewTreeObserver.addOnPreDrawListener(object:android.view.ViewTreeObserver.OnPreDrawListener{
    override fun onPreDraw():Boolean {
@@ -158,7 +158,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   app=PhoneApp(model,group,settings,VirtualControllers(this),art,player,sounds,LocalPadMonitor(),post,exit={finish()},startPlay=::play,joiner=joiner,startJoin=::join,
    games=games,hostValues=hostValues,
    seenAsks=prefs.getString(SEEN_ASKS,null)?.lines().orEmpty(),keepAsks={prefs.edit().putString(SEEN_ASKS,it.joinToString("\n")).apply()},
-   say={Toast.makeText(this,tr(it),Toast.LENGTH_SHORT).show()})
+   say={Toast.makeText(this,tr(it),Toast.LENGTH_SHORT).show()},tiles=tiles)
   app.askMicrophone={askMicrophone()}
   // A finished job's one notice ("<game> uninstalled"); none during play, where banners are not shown.
   model.notify={_,_,text->if(!player.active&&!joiner.active)Toast.makeText(this,tr(text),Toast.LENGTH_SHORT).show()}
@@ -186,6 +186,19 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(savedInstanceState==null)openLink(intent)
   Shortcuts.sign(this)
   askNotificationsOnce()
+ }
+
+ /** What the first frame is drawn from. */
+ private class Start(val settings:ClientSettings,val group:GroupController,val model:LibraryModel,val tiles:LibraryTiles)
+ /** Touches no window, so it runs beside the activity's own set-up. */
+ private fun load(post:(()->Unit)->Unit,scope:CoroutineScope):Start {
+  val settings=ClientSettings(this)
+  val names=getSharedPreferences("group",MODE_PRIVATE)
+  val name=cleanDeviceName(names.getString("name",null)?:Settings.Global.getString(contentResolver,Settings.Global.DEVICE_NAME)?:Build.MODEL?:"Phone")
+  val group=GroupController(NativeGroup,filesDir.absolutePath,name,deviceKind(resources.configuration.smallestScreenWidthDp),ContextCompat.getMainExecutor(this),
+   saveName={names.edit().putString("name",it).apply()})
+  val model=LibraryModel({group.current()?.hosts().orEmpty()},multicast::during,post,LibrarySnapshot(java.io.File(filesDir,"library.json")),mergeScope=scope,clientSettings=settings)
+  return Start(settings,group,model,LibraryTiles(model).also{it.shown("")})
  }
 
  /** The running-game notification (Return, Close) needs it: asked once, when the app first opens, never over a starting stream. */
@@ -239,7 +252,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
    val display=forced?:PlayingDisplayProbe.playingDisplay(this@PhoneActivity,g,phone=true)?:return@launch app.cue(Cue.ERROR)
    if(app.updates?.beforePlay()==false)return@launch app.cue(Cue.ERROR)
    app.playSettings=g
-   app.player.haptics(HapticSettings(mode=s.haptics),ClientSettings.hapticGain(s.strength))
+   app.player.haptics(s)
    padSettings(app.player.input,g)
    app.player.microphoneAllowed={app.playSettings.microphone&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED}
    val choice=ControllerChoice(s.onScreen,defaultController(app,title,game.source))
@@ -258,7 +271,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
    if(!app.player.active)return@launch
    // Game mode is always on.
    gameModeActive=true
-   groupBackground()
+   multicast.groupBackground()
    app.model.pause()
    app.art.pause(title.copies.firstOrNull{it.hasLogo}?:game)
    GameMode.enter(this@PhoneActivity)
@@ -326,7 +339,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   app.art.preload(listOf(game),ArtKind.COVER,PAGE_COVER_PX,app.post)
   if(game.hasLogo)app.art.preload(listOf(game),ArtKind.TITLE,ArtKind.TITLE_WIDTH,app.post)
   val first=if(app.libraryUpright==true)app.libraryGrid.firstVisibleItemIndex else app.libraryRow.firstVisibleItemIndex
-  if(app.tilePx>0)app.art.preload(libraryPage(app.model,first),ArtKind.COVER,app.tilePx,app.post)
+  if(app.tilePx>0)app.art.preload(app.tiles.page(app.query,first),ArtKind.COVER,app.tilePx,app.post)
  }
  private fun leaveGameMode(){
   if(!gameModeActive)return
@@ -334,7 +347,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   GameMode.leave(this)
   if(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){
    app.model.resume()
-   groupForeground()
+   multicast.groupForeground()
   }
  }
  /** Game audio; losing focus (a call, another app's sound) mutes the stream and closes the input gate until it returns. */
@@ -365,7 +378,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   super.onStart()
   if(BuildConfig.TEST_HOOKS)matrix=PhoneMatrix(this,app){t,g,d->play(t,g,null,d)}.also{it.register()}
   if(BuildConfig.TEST_HOOKS)groupAsk=GroupAskHook(this,app.group,"app.mygs.phone.GROUP_ASK").also{it.register()}
-  if(!gameModeActive)groupForeground()
+  if(!gameModeActive)multicast.groupForeground()
   // A permanent loss is never followed by a gain: ask again on return.
   if(app.player.active)audioFocus()
   app.player.session.foreground();app.joiner.foreground();app.sounds.open()
@@ -378,7 +391,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onStop(){
   matrix?.unregister();matrix=null
   groupAsk?.unregister();groupAsk=null
-  groupBackground()
+  multicast.groupBackground()
   app.asks.dropPlay()
   val player=app.player
   // Neutral first, then the gate closes and the sound mutes; the stream stays while the service keeps MyGS running.
@@ -478,11 +491,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(app.nav.top is Route.PadTest&&app.padMonitor.motion(e))return true
   // Outside a game the triggers reach the screens as LT and RT keys, as on the TV (tv TvActivity). They are read
   // during the game too, so a trigger still held when the panel opens or the game ends is not a new press.
-  val keys=if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.action==MotionEvent.ACTION_MOVE){
-   // The pad's own trigger axes (a DualSense on the generic layout has them on RX and RY), or the usual ones.
-   val own=app.player.input.menuTriggers(e)
-   triggers.motion(e.deviceId,maxOf(own?.get(0)?:0f,e.getAxisValue(MotionEvent.AXIS_LTRIGGER),e.getAxisValue(MotionEvent.AXIS_BRAKE)),maxOf(own?.get(1)?:0f,e.getAxisValue(MotionEvent.AXIS_RTRIGGER),e.getAxisValue(MotionEvent.AXIS_GAS)))
-  }else emptyList()
+  val keys=triggers.motion(e,app.player.input::menuTriggers)
   if(app.nav.top==Route.Playing&&app.player.motion(e))return true
   if(app.nav.top is Route.Join&&app.joiner.motion(e))return true
   for((code,down) in keys){
@@ -496,21 +505,6 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onInputDeviceChanged(id:Int){InputDevice.getDevice(id)?.let{app.player.padAdded(it);app.joiner.padAdded(it)}}
  override fun onInputDeviceRemoved(id:Int){app.player.padGone(id);app.joiner.padGone(id)}
 
- /** The group listens and announces while this phone is in front and plays nothing, under a multicast lock. */
- private var groupLock:android.net.wifi.WifiManager.MulticastLock?=null
- private fun groupForeground(){
-  if(groupLock==null)groupLock=runCatching{applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-   ?.createMulticastLock("mygs-phone-group")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  app.group.onForeground()
- }
- private fun groupBackground(){
-  app.group.onBackground()
-  runCatching{groupLock?.takeIf{it.isHeld}?.release()};groupLock=null
- }
- private fun withMulticast(block:()->Unit){
-  val wifi=applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-  val lock=runCatching{wifi?.createMulticastLock("mygs-phone")?.apply{setReferenceCounted(false);acquire()}}.getOrNull()
-  try{block()}finally{runCatching{if(lock?.isHeld==true)lock.release()}}
- }
+ private val multicast=MulticastLocks(this,"mygs-phone"){app.group}
  private companion object { const val NOTIFICATIONS=20;const val TILE_PX="tile_px";const val SEEN_ASKS="seen_asks" }
 }

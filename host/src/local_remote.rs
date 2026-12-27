@@ -93,7 +93,10 @@ pub fn find_compositor(proc: &Path, launcher: u32) -> Result<u32> {
         .collect();
     match found.as_slice() {
         [pid] => Ok(*pid),
-        [] => bail!("the local game has no compositor"),
+        [] => Err(
+            crate::launch_resolver::refusal(mygs_store_contract::codes::GAME_NOT_OPEN)
+                .context("the local game has no compositor"),
+        ),
         _ => bail!("the local game has more than one compositor"),
     }
 }

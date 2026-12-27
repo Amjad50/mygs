@@ -45,6 +45,25 @@ pub enum EnvironmentState {
     RecoveryRequired,
 }
 
+/// Why a game's Windows setup cannot be used now. The words are for the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvironmentNotReady {
+    /// Another compatibility tool is being applied to it.
+    Updating,
+    Damaged,
+}
+impl std::fmt::Display for EnvironmentNotReady {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Updating => "Windows setup is being updated. Try again in a moment",
+            Self::Damaged => {
+                "Windows setup is damaged. Choose Reset Windows setup for this game on its host"
+            }
+        })
+    }
+}
+impl std::error::Error for EnvironmentNotReady {}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentProfile {
@@ -66,10 +85,11 @@ impl EnvironmentProfile {
     }
     pub fn ensure_ready(&self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.state == EnvironmentState::Ready,
-            "Environment requires recovery"
-        );
+        match self.state {
+            EnvironmentState::Ready => {}
+            EnvironmentState::Migrating => return Err(EnvironmentNotReady::Updating.into()),
+            EnvironmentState::RecoveryRequired => return Err(EnvironmentNotReady::Damaged.into()),
+        }
         ensure!(self.prefix.is_dir(), "Environment prefix is missing");
         ensure!(
             !self.prefix.join(".mygs-components/pending.json").exists(),

@@ -38,13 +38,15 @@ pub(crate) use requests::pasted_code;
 const SETUP_URL: &str = "https://github.com/derrod/legendary#installation";
 const LOGIN_URL: &str = "https://legendary.gl/epiclogin";
 // The store contract code signin-required depends on this text (contract.rs `classify`).
+pub(crate) const MISSING_HELPER: &str = "Epic Games support is not downloaded yet";
 const SIGNED_OUT: &str = "Connect Epic Games in Accounts first";
 static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
 
 struct Inner {
     root: PathBuf,
     legendary: PathBuf,
-    bundled: bool,
+    /// The Legendary MyGS brought, asked at each run: it may arrive while the host runs.
+    bundled: Bundled,
     initialized: Mutex<bool>,
     /// The host job registry; downloads run as its jobs.
     jobs: OnceLock<Arc<dyn JobSink>>,
@@ -57,6 +59,8 @@ struct Inner {
     /// All cloud steps before a game starts together.
     cloud_limit: Duration,
 }
+
+type Bundled = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
 /// A clone shares its queue, cancellation handles and configuration locks.
 #[derive(Clone)]
@@ -192,15 +196,16 @@ fn chosen_runtime(kind: RunnerKind, path: Option<PathBuf>) -> mygs_runners::Comp
 }
 impl EpicService {
     pub fn new(root: PathBuf, legendary: PathBuf) -> Self {
-        Self::configured(root, legendary, false)
+        Self::configured(root, legendary, Arc::new(|| None))
     }
 
     /// The app owns this helper; stale manual configuration must not replace it.
     pub fn with_bundled_helper(root: PathBuf, legendary: PathBuf) -> Self {
-        Self::configured(root, legendary, true)
+        let bundled = legendary.clone();
+        Self::configured(root, legendary, Arc::new(move || Some(bundled.clone())))
     }
 
-    fn configured(root: PathBuf, legendary: PathBuf, bundled: bool) -> Self {
+    fn configured(root: PathBuf, legendary: PathBuf, bundled: Bundled) -> Self {
         let inner = Inner {
             accounts: Accounts::new(
                 root.clone(),
@@ -258,20 +263,24 @@ impl EpicService {
 
     pub fn for_root(root: PathBuf) -> Result<Self> {
         private_dir(&root)?;
-        if let Some(helper) = std::env::var_os("MYGS_LEGENDARY_BINARY") {
-            let helper = PathBuf::from(helper);
-            absolute(&helper, "Packaged Epic support")?;
-            return Ok(Self::with_bundled_helper(root, helper));
-        }
-        if let Ok(executable) = std::env::current_exe()
-            && let Some(directory) = executable.parent()
-        {
-            let helper = directory.join("legendary");
-            if process::is_executable(&helper) {
-                return Ok(Self::with_bundled_helper(root, helper));
-            }
-        }
-        Ok(Self::new(root, PathBuf::from("legendary")))
+        let data = mygs_library::home::get().data()?.to_owned();
+        let beside: Vec<_> = std::env::current_exe()
+            .ok()
+            .and_then(|executable| Some(executable.parent()?.join("legendary")))
+            .into_iter()
+            .collect();
+        // While its component is on its way the place it goes to stands for it, so no other
+        // Legendary of this machine ever works on MyGS's session.
+        let bundled = move || {
+            use mygs_store_contract::content;
+            content::program("MYGS_LEGENDARY_BINARY", &data, "epic", "legendary", &beside)
+                .or_else(|| content::expected(&data, "epic", "legendary"))
+        };
+        Ok(Self::configured(
+            root,
+            PathBuf::from("legendary"),
+            Arc::new(bundled),
+        ))
     }
 
     pub fn root(&self) -> &Path {
@@ -285,7 +294,7 @@ impl EpicService {
     fn private_config(&self) -> Result<EpicConfig> {
         let mut config: EpicConfig =
             read_json(&self.0.root.join("config.json"))?.unwrap_or_default();
-        if self.0.bundled {
+        if (self.0.bundled)().is_some() {
             config.legendary_executable = None;
         }
         Ok(config)
@@ -305,7 +314,7 @@ impl EpicService {
         _settings: &BTreeMap<String, Value>,
     ) -> Result<mygs_runners::ProviderToolReferences> {
         let mut paths = vec![];
-        if !self.0.bundled {
+        if (self.0.bundled)().is_none() {
             paths.extend(config.legendary_executable.iter().cloned());
         }
         paths.sort();
@@ -329,10 +338,10 @@ impl EpicService {
         )
     }
     pub(crate) fn helper(&self) -> Result<PathBuf> {
-        if self.0.bundled {
-            return process::executable(&self.0.legendary)
+        if let Some(bundled) = (self.0.bundled)() {
+            return process::executable(&bundled)
                 // The store contract code environment-required depends on this text (contract.rs `classify`).
-                .map_err(|_| anyhow::anyhow!("Epic Games support is unavailable. Reinstall MyGS"));
+                .map_err(|_| anyhow::anyhow!(MISSING_HELPER));
         }
         let config = self.private_config()?;
         if let Some(selected) = config.legendary_executable.as_deref() {
@@ -345,7 +354,13 @@ impl EpicService {
         {
             return Ok(managed);
         }
-        process::executable(&self.0.legendary)
+        process::executable(&self.0.legendary).map_err(|error| {
+            if self.0.legendary == Path::new("legendary") {
+                anyhow::anyhow!(MISSING_HELPER)
+            } else {
+                error
+            }
+        })
     }
 
     /// Uses the same host root as the other store adapters.
@@ -764,6 +779,28 @@ fn validate_settings(settings: &RuntimeSettings) -> Result<()> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    /// While MyGS's own Legendary is on its way, one from an old setting is not used for it.
+    #[test]
+    fn another_legendary_never_stands_in_for_the_component() {
+        if mygs_store_contract::content::components("epic").is_empty() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("epic");
+        private_dir(&root).unwrap();
+        let old = dir.path().join("legendary");
+        fs::write(&old, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+        let config = EpicConfig {
+            legendary_executable: Some(old.clone()),
+            ..EpicConfig::default()
+        };
+        write_json(&root.join("config.json"), &config).unwrap();
+        let service = EpicService::for_root(root.clone()).unwrap();
+        assert_eq!(service.helper().unwrap_err().to_string(), MISSING_HELPER);
+        assert_eq!(service.config().unwrap().legendary_executable, None);
+    }
 
     #[tokio::test]
     async fn launch_never_initializes_jobs_or_scheduler_even_when_state_is_unreadable() {

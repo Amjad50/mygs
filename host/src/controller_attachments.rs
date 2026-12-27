@@ -1,6 +1,6 @@
 //! `Action::AttachControllers`: a trusted device brings its controllers to a running game
 //! on a connection of their own. Admission, the connection role and epochs live
-//! here; seating the controllers on host players is `controller_seats` (A2).
+//! here; seating the controllers on host players is `controller_seats`.
 //!
 //! An attached connection has the controllers role for the rest of its life: it may attach
 //! again (announce controllers, or retry after a lost reply) and leave, nothing else. The
@@ -249,7 +249,12 @@ impl Attachments {
             }
             // The raw offer must match the kind selected for typed input.
             let typed = arrival.raw.as_ref().is_some_and(|offer| {
-                myinput::raw_family::raw_refused(game.plan, game.virtual_pad, game.supported, offer)
+                crate::controller_drivers::raw_refused(
+                    game.plan,
+                    game.virtual_pad,
+                    game.supported,
+                    offer,
+                )
             });
             if arrival.raw.is_some() && !typed && !raw_taken && reply.raw.is_none() {
                 reply.raw = Some(arrival.slot);

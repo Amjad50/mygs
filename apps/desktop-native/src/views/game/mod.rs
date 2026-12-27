@@ -57,6 +57,8 @@ pub enum Msg {
     Seated(Request, bool),
     RosterPoll,
     ToolPoll,
+    /// The store job this game key waits for.
+    AskAgain(String),
 
     Installer(maintenance::Edit),
     MaintenancePoll,
@@ -167,6 +169,13 @@ pub(crate) fn run(requests: Vec<Request>) -> Task<Message> {
             Message::Game(Msg::Reply(then.clone(), result))
         })
     }))
+}
+
+/// Asked again, a second later: a host that answers at once is not asked without a pause.
+fn ask_again(key: String) -> Task<Message> {
+    Task::perform(tokio::time::sleep(Duration::from_secs(1)), move |()| {
+        Message::Game(Msg::AskAgain(key.clone()))
+    })
 }
 
 fn run_panel(instance: u64, requests: Vec<(PanelThen, &'static str, Value)>) -> Task<Message> {
@@ -422,10 +431,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
             }
         }
         None if ours => {
-            app.route.modal.clear();
-            if let Some(key) = app.route.focus_before.take() {
-                app.focus.focus(key);
-            }
+            crate::views::leave_window(app);
         }
         _ => {}
     }
@@ -667,7 +673,13 @@ fn press(app: &mut App, key: &str) -> Task<Message> {
     match key {
         "game:back" => return Task::done(Message::Navigate(InputMode::Mouse, "back")),
         "game:play" if app.game.playable(&game) => return play(app, None),
-        "game:cancel" => return run(app.game.cancel()),
+        "game:cancel" => {
+            let key = current(app).map(Game::key).unwrap_or_default();
+            if app.game.cancel_asked(&key) {
+                return Task::none();
+            }
+            return run(app.game.cancel());
+        }
         "game:download" => return run(app.game.download(&game, &host)),
         inputs::KEY => return inputs::press(app, &game),
         "game:setup" => return run(app.game.set_up(&game)),
@@ -1028,10 +1040,21 @@ pub fn text_field(app: &App, key: &str) -> Option<crate::osk::Field> {
 
 /// A control the pointer can land focus on (`hoverGame`'s rule for every control).
 fn hot<'a>(content: Element<'a, Message>, key: &str) -> Element<'a, Message> {
-    mouse_area(ui::found(key, content))
-        .on_enter(Message::Hover(key.to_owned()))
-        .on_exit(Message::Unhover(key.to_owned()))
-        .into()
+    crate::views::pointed(ui::found(key, content), key)
+}
+
+/// An error's code for the log; anything that does not look like one stays out of it.
+fn code(error: &Value) -> &str {
+    let safe = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+    let code = error["code"].as_str();
+    let code = code.filter(|code| code.len() <= 80 && code.bytes().all(safe));
+    code.unwrap_or("unclassified")
+}
+
+/// What went wrong, in red and said at once.
+fn problem<'a>(words: &str, size: f32, p: Palette) -> Element<'a, Message> {
+    let line = text(words.to_owned()).size(size).color(p.danger);
+    crate::accessibility::alert(line, || words.to_owned())
 }
 
 fn press_msg(key: &str) -> Message {

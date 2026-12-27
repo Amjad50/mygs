@@ -67,16 +67,16 @@ invoke external [Legendary](https://github.com/legendary-gl/legendary) and
 [UMU](https://github.com/Open-Wine-Components/umu-launcher) executables (GPL-3.0),
 and may download upstream Wine-GE/GE-Proton packages on request. Those packages
 retain their upstream licenses, including Wine and the other Proton components.
-No Heroic or Legendary implementation is copied into MyGS code. The application
-package ships a pinned Legendary companion with its license and source provenance;
+No Heroic or Legendary implementation is copied into MyGS code. MyGS downloads
+a pinned Legendary with its license and source provenance when it is needed;
 compatibility tools remain separate downloads.
 
 The GOG and Amazon stores are independently written MIT code. They invoke the external
 [gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl) and
 [nile](https://github.com/imLinguin/nile) executables (GPL-3.0) as separate programs. No gogdl,
-nile or Heroic implementation is copied into MyGS code. Native desktop packages include
-the pinned helpers, upstream licenses and links to the corresponding source revisions.
-A host without the bundled helpers downloads the hash-checked upstream release when needed.
+nile or Heroic implementation is copied into MyGS code. MyGS downloads
+the pinned, hash-checked programs when they are needed; their licenses and links to the corresponding source
+revisions are published beside them.
 
 The Proton families MyGS can download at run time (GE-Proton, Proton-CachyOS and
 [Proton-Wineland](https://github.com/nanomatters/proton-salkim), listed in

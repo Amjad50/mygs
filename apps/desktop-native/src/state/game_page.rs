@@ -8,9 +8,9 @@ mod move_installation;
 pub mod recovery;
 pub mod setup;
 mod status;
-use crate::i18n::{tr, tr_with};
+use crate::i18n::{later, tr, tr_with};
 use crate::state::downloads::{self, Job};
-use crate::state::launch::{self, Answer, Failure, LaunchState, TakeOver};
+use crate::state::launch::{self, Answer, Failure, LaunchState, TakeOver, sentence};
 use crate::state::play_record;
 use crate::state::titles::Game;
 use serde_json::{Value, json};
@@ -44,6 +44,8 @@ pub enum Then {
     Screenshot(String),
     /// A store job was queued: the game's title and the job.
     Queued(String, String),
+    /// A store job for this game key was asked for (`GamePage::asked`).
+    Asked(String),
     /// The recent list was saved; the library keeps it.
     Recent(Vec<String>),
     LocalGames,
@@ -69,13 +71,7 @@ pub enum Then {
     Ignore,
 }
 
-/// One bridge call.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Request {
-    pub then: Then,
-    pub op: &'static str,
-    pub payload: Value,
-}
+pub type Request = super::Request<Then>;
 
 fn request(then: Then, op: &'static str, payload: Value) -> Request {
     Request { then, op, payload }
@@ -151,7 +147,19 @@ fn readiness(game: &Game) -> Option<String> {
             };
             return Some(tr_with("{name} missing", &[("name", &name)]));
         }
-        _ => return None,
+        // Sentences of the host (`EnvironmentNotReady`, `Advice`), here on that host itself.
+        words => {
+            let words = words.strip_suffix(" on its host").unwrap_or(words);
+            let known = [
+                later("Windows setup is being updated. Try again in a moment"),
+                later("Windows setup is damaged. Choose Reset Windows setup for this game"),
+                later("This game requires Proton. Choose a version in its settings"),
+                later("Steam's selected compatibility tool is missing. Install it in Steam"),
+                later("This game needs the Steam Linux Runtime. Install it in Steam"),
+                later("Files to start this game are missing. Verify it"),
+            ];
+            tr(known.into_iter().find(|known| *known == words)?)
+        }
     };
     Some(words.into())
 }
@@ -294,6 +302,8 @@ pub struct GamePage {
     /// The open game while its setup runs.
     pub building: Option<String>,
     pub uninstall_error: HashMap<String, String>,
+    /// By game key, the store jobs the host was asked for and has not queued yet.
+    pub asked: HashMap<String, Asked>,
     /// The games being uninstalled now, by key: nothing else is offered for them.
     pub uninstalling: HashSet<String>,
 
@@ -336,6 +346,29 @@ pub struct GamePage {
     last_end: String,
 }
 
+/// A store job the host was asked for.
+#[derive(Debug)]
+pub struct Asked {
+    /// How it shows until the host has queued it.
+    shown: Job,
+    job: String,
+    op: &'static str,
+    payload: Value,
+    queued: bool,
+    /// Cancelled while the host still plans it: a job that comes of it is cancelled there.
+    cancelled: bool,
+}
+
+impl Asked {
+    fn on_this_host(&self) -> bool {
+        self.payload.get("hostId").is_none()
+    }
+
+    fn request(&self, key: String) -> Request {
+        request(Then::Asked(key), self.op, self.payload.clone())
+    }
+}
+
 /// A game's id within its store (`storeGameId`).
 pub fn store_game_id(game: &Game) -> Option<String> {
     let scalar = |v: &Value| match v {
@@ -362,11 +395,6 @@ pub(crate) fn supports(store: &Value, capability: &str) -> bool {
 /// The game key's host (`<hostId>:<id>`).
 fn host_of(key: &str) -> &str {
     key.split_once(':').map_or(key, |(host, _)| host)
-}
-
-/// The cause's sentence of a failed call.
-fn sentence(error: &Value) -> String {
-    Failure::from_error(error).message
 }
 
 impl GamePage {
@@ -456,19 +484,18 @@ impl GamePage {
         let Some(store) = self.store_of(game) else {
             return Caps::default();
         };
-        let local = game.host_id == "local";
         let installed = game.installed();
         let declared = game.raw["install_capabilities"].as_array();
         let allows = |kind: &str| declared.is_none_or(|list| list.iter().any(|k| k == kind));
         // Repair and Move only where the store declares them (`installationCapabilities`).
-        let declares = |kind| local && installed && allows(kind) && supports(store, kind);
+        let declares = |kind| installed && allows(kind) && supports(store, kind);
         Caps {
-            download: local && !installed && allows("install"),
-            update: local && installed && allows("update"),
-            verify: local && installed && allows("verify"),
+            download: !installed && allows("install"),
+            update: installed && allows("update"),
+            verify: installed && allows("verify"),
             repair: declares("repair") && supports(store, "verify"),
             move_to: declares("move"),
-            uninstall: local && installed && allows("uninstall"),
+            uninstall: installed && allows("uninstall"),
         }
     }
 
@@ -483,7 +510,10 @@ impl GamePage {
     }
 
     /// A launch failure: a take-over question, else a choice on the strip, else the line.
-    fn launch_failed(&mut self, failure: Failure, title: &str, local: bool) {
+    fn launch_failed(&mut self, failure: Failure) {
+        let game = self.last.as_ref().map(|l| &l.game);
+        let title = game.map_or("", |g| &g.title);
+        let local = game.is_some_and(|g| g.host_id == "local");
         if let (Some(code), Some(details)) = (&failure.code, &failure.take_over)
             && launch::take_over_prompt(code, details, title, local).is_some()
         {
@@ -494,6 +524,10 @@ impl GamePage {
             });
             return;
         }
+        self.show_failure(failure);
+    }
+
+    fn show_failure(&mut self, failure: Failure) {
         match &mut self.launch {
             Some(launch) if launch.choice.is_none() => {
                 launch.choice = Some(launch::failure_choice(&failure.message));
@@ -530,6 +564,13 @@ impl GamePage {
         if self.uninstalling.contains(&game.key()) {
             return vec![];
         }
+        if wanted != "uninstall"
+            && let Some(asked) = self.asked.get_mut(&game.key())
+        {
+            // The answer to the first press is still out, also when it was cancelled since.
+            asked.cancelled = false;
+            return vec![];
+        }
         if game.host_id != "local" {
             let caps = self.caps(game);
             let op = match wanted {
@@ -540,11 +581,8 @@ impl GamePage {
             let Some(id) = store_game_id(game) else {
                 return vec![];
             };
-            return vec![request(
-                Then::Queued(game.title.clone(), wanted.into()),
-                op,
-                json!({"store":game.raw["store"],"game":id,"hostId":game.host_id}),
-            )];
+            let payload = json!({"store":game.raw["store"],"game":id,"hostId":game.host_id});
+            return vec![self.ask(game, wanted, op, payload)];
         }
         let Some(store) = self.store_of(game) else {
             self.notify(tr("This game does not support managed downloads."), true);
@@ -584,11 +622,80 @@ impl GamePage {
             "uninstall" => "store.uninstall",
             _ => "store.repair",
         };
-        vec![request(
-            Then::Queued(game.title.clone(), job.to_owned()),
+        let payload = json!({"store": store_id, "game": id});
+        vec![self.ask(game, job, op, payload)]
+    }
+
+    /// Sends a store job. The host can take a while to plan it, so the game shows at once that
+    /// it is on its way, as a job without a button.
+    fn ask(&mut self, game: &Game, job: &str, op: &'static str, payload: Value) -> Request {
+        if job == "uninstall" {
+            return request(Then::Queued(game.title.clone(), job.into()), op, payload);
+        }
+        let shown = Job {
+            id: "asked".into(),
+            kind: downloads::ASKED.into(),
+            state: "running".into(),
+            step: Some(tr("Preparing game").into()),
+            title: Some(game.title.clone()),
+            category: Some("downloads".into()),
+            ..Job::default()
+        };
+        let asked = Asked {
+            shown,
+            job: job.to_owned(),
             op,
-            json!({"store": store_id, "game": id}),
-        )]
+            payload,
+            queued: false,
+            cancelled: false,
+        };
+        let request = asked.request(game.key());
+        self.asked.insert(game.key(), asked);
+        request
+    }
+
+    /// The job the host was asked for, as it shows until it is queued.
+    pub fn asked_for(&self, key: &str) -> Option<&Job> {
+        let asked = self.asked.get(key).filter(|asked| !asked.cancelled);
+        asked.map(|asked| &asked.shown)
+    }
+
+    /// The host has waited for the store's support, which is still loading: once more, unless
+    /// it was cancelled meanwhile.
+    pub fn ask_again(&mut self, key: &str) -> Vec<Request> {
+        if self.asked.get(key).is_some_and(|asked| asked.cancelled) {
+            self.asked.remove(key);
+        }
+        let asked = self.asked.get(key);
+        asked.map(|a| a.request(key.into())).into_iter().collect()
+    }
+
+    /// This device's stores that a job waits for.
+    pub fn waits_for_support(&self) -> bool {
+        self.asked.values().any(|asked| asked.on_this_host())
+    }
+
+    /// Why the jobs wait, from the state of every store's support (`stores.available`).
+    pub fn support_is(&mut self, stores: &[Value]) {
+        for asked in self.asked.values_mut().filter(|asked| asked.on_this_host()) {
+            let store = stores.iter().find(|v| v["id"] == asked.payload["store"]);
+            let loading = store.filter(|v| v["content"] != "ready");
+            let held = loading.and_then(|v| setup::held(&v["step"]));
+            // Nothing runs in the bar of one that is held up.
+            let state = if held.is_some() {
+                "waiting_retry"
+            } else {
+                "running"
+            };
+            asked.shown.state = state.into();
+            asked.shown.step = Some(held.unwrap_or(tr("Preparing game")).into());
+        }
+    }
+
+    /// The host's jobs were read: what it has queued shows by itself now.
+    pub fn listed_jobs(&mut self, games: &HashSet<String>) {
+        self.asked
+            .retain(|key, asked| !asked.queued && !games.contains(key));
     }
 
     /// The reads a page makes when it opens (stores once, the launch check, the record).
@@ -692,6 +799,10 @@ impl GamePage {
             if downloads::job_actions(j).cancel {
                 hero.push(Hero::JobCancel(format!("job:{}:cancel", j.key())));
             }
+            if j.kind == downloads::ASKED {
+                // The button stays, so the focus does too; another press does nothing.
+                hero.extend([Hero::Download { enabled: true }, Hero::Cancel]);
+            }
         } else if game.installed()
             // A game running on this host's own screen offers Close game, not Play; one played
             // on another device offers Play, which brings it back here.
@@ -740,6 +851,9 @@ impl GamePage {
             && let Some(j) = listed
         {
             hero.extend(toggle(j, false));
+            if j.kind == downloads::ASKED && launch.is_none() {
+                hero.push(Hero::Cancel);
+            }
             if downloads::is_setup(j) {
                 hero.push(Hero::JobCancel(format!("job:{}:cancel", j.key())));
             }
@@ -867,6 +981,11 @@ impl GamePage {
                     json!({}),
                 )
             })
+    }
+
+    pub fn cancel_asked(&mut self, key: &str) -> bool {
+        let asked = self.asked.get_mut(key).filter(|a| !a.cancelled);
+        asked.map(|asked| asked.cancelled = true).is_some()
     }
 
     pub fn cancel(&mut self) -> Vec<Request> {
@@ -998,6 +1117,9 @@ impl GamePage {
     }
     pub fn download(&mut self, game: &Game, host_name: &str) -> Vec<Request> {
         use super::dialogs::{Download, download_rule};
+        if self.asked_for(&game.key()).is_some() {
+            return vec![];
+        }
         match download_rule(
             Some("local"),
             &game.host_id,

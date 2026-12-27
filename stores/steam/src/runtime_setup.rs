@@ -55,7 +55,8 @@ impl Job {
 }
 
 struct Service {
-    config: RuntimeConfig,
+    /// `binary` changes when Steam support arrives or changes while the host runs.
+    config: Mutex<RuntimeConfig>,
     record: PathBuf,
     scheduler: Arc<Scheduler>,
     job: Mutex<Option<Job>>,
@@ -109,6 +110,8 @@ impl Stamp {
 }
 
 struct Verification {
+    /// The package this was checked with.
+    binary: PathBuf,
     ready: bool,
     last_verified_at: Option<u64>,
     files: Vec<Stamp>,
@@ -285,7 +288,7 @@ impl Service {
         )?;
         let (stopping, _) = watch::channel(false);
         Ok(Arc::new(Self {
-            config,
+            config: Mutex::new(config),
             record,
             scheduler,
             job: Mutex::new(job),
@@ -297,6 +300,18 @@ impl Service {
             stopping,
             _owner: owner,
         }))
+    }
+
+    fn config(&self) -> RuntimeConfig {
+        self.config.lock().unwrap().clone()
+    }
+
+    fn use_binary(&self, binary: PathBuf) {
+        let mut config = self.config.lock().unwrap();
+        if config.binary != binary {
+            config.binary = binary;
+            self.native_repaired.store(false, Ordering::Relaxed);
+        }
     }
 
     fn current(&self) -> Option<Job> {
@@ -323,9 +338,10 @@ impl Service {
 
     async fn ready(&self, force: bool) -> Result<bool> {
         let mut cached = self.verification.lock().await;
-        let unchanged = cached
-            .as_ref()
-            .is_some_and(|cached| cached.files.iter().all(Stamp::unchanged));
+        let config = self.config();
+        let unchanged = cached.as_ref().is_some_and(|cached| {
+            cached.binary == config.binary && cached.files.iter().all(Stamp::unchanged)
+        });
         let retry = cached.as_ref().and_then(|cached| cached.repair_after);
         if !force && unchanged && retry.is_none_or(|at| Instant::now() < at) {
             return Ok(cached.as_ref().unwrap().ready);
@@ -334,13 +350,13 @@ impl Service {
         let mut code = if !force && unchanged && retry.is_some() {
             Some(EXIT_NATIVE_STALE)
         } else {
-            provision(&self.config, "--check").await?
+            provision(&config, "--check").await?
         };
         let mut repair_after = None;
         // The core is installed and only its native tools are from another MyGS
         // build: copy this build's tools, once per process, never downloading.
         if code == Some(EXIT_NATIVE_STALE) && !self.native_repaired.load(Ordering::Relaxed) {
-            match provision(&self.config, "--native-only").await {
+            match provision(&config, "--native-only").await {
                 Ok(Some(EXIT_BUSY)) => repair_after = Some(Instant::now() + REPAIR_RETRY),
                 result => {
                     self.native_repaired.store(true, Ordering::Relaxed);
@@ -349,7 +365,7 @@ impl Service {
                             "steam-runtime",
                             "repaired native helper for this MyGS build",
                         );
-                        code = provision(&self.config, "--check").await?;
+                        code = provision(&config, "--check").await?;
                     } else {
                         mygs_library::log::line(
                             "steam-runtime",
@@ -366,9 +382,10 @@ impl Service {
             cached.as_ref().and_then(|cached| cached.last_verified_at)
         };
         *cached = Some(Verification {
+            files: verification_files(&config),
+            binary: config.binary,
             ready,
             last_verified_at,
-            files: verification_files(&self.config),
             repair_after,
         });
         Ok(ready)
@@ -378,8 +395,8 @@ impl Service {
     /// Never with no core (setup downloads) or while a setup job is unfinished.
     async fn repair_native(&self) {
         if !self.native_repaired.load(Ordering::Relaxed)
-            && package_available(&self.config)
-            && require_payload(&self.config).is_ok()
+            && package_available(&self.config())
+            && require_payload(&self.config()).is_ok()
             && !self.current().is_some_and(|job| !job.terminal())
         {
             let _ = self.ready(false).await;
@@ -387,10 +404,12 @@ impl Service {
     }
 
     async fn record_verified(&self) {
+        let config = self.config();
         *self.verification.lock().await = Some(Verification {
+            files: verification_files(&config),
+            binary: config.binary,
             ready: true,
             last_verified_at: Some(timestamp()),
-            files: verification_files(&self.config),
             repair_after: None,
         });
     }
@@ -439,13 +458,14 @@ impl Service {
         if *initialized {
             return Ok(());
         }
+        let config = self.config();
         if let Some(mut job) = self.current() {
             let queue = self
                 .scheduler
                 .snapshots()
                 .into_iter()
                 .find(|state| state.key == job.key());
-            if !job.terminal() && (job.root != self.config.root || job.home != self.config.home) {
+            if !job.terminal() && (job.root != config.root || job.home != config.home) {
                 self.update(
                     &job.id,
                     "failed",
@@ -505,14 +525,10 @@ impl Service {
 
     async fn snapshot(&self) -> Value {
         let job = self.observed_job();
-        let available = package_available(&self.config);
+        let available = package_available(&self.config());
         let pending = job.as_ref().is_some_and(|job| !job.terminal());
         let mut result = if !available {
-            response(
-                "unavailable",
-                false,
-                "Reinstall MyGS to restore Steam support",
-            )
+            response("unavailable", false, crate::process::MISSING_HELPER)
         } else if pending {
             response(
                 "setting_up",
@@ -559,8 +575,8 @@ impl Service {
         self.initialize().await?;
         ensure!(!*self.stopping.borrow(), "MyGS is shutting down");
         ensure!(
-            package_available(&self.config),
-            "Reinstall MyGS to restore Steam support"
+            package_available(&self.config()),
+            crate::process::MISSING_HELPER
         );
         if let Some(observed) = self.observed_job().filter(|job| job.terminal())
             && self.current().is_some_and(|job| !job.terminal())
@@ -570,13 +586,14 @@ impl Service {
         if self.current().is_some_and(|job| !job.terminal()) || self.ready(false).await? {
             return Ok(self.snapshot().await);
         }
+        let config = self.config();
         let job = Job {
             id: format!(
                 "steam-core-{}",
                 SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
             ),
-            root: self.config.root.clone(),
-            home: self.config.home.clone(),
+            root: config.root,
+            home: config.home,
             state: "queued".into(),
             phase: "queued".into(),
             progress: None,
@@ -739,13 +756,12 @@ impl Service {
         admission: &mut watch::Receiver<JobState>,
         stopping: &mut watch::Receiver<bool>,
     ) -> Result<Outcome> {
-        let bundle = self
-            .config
+        let config = self.config();
+        let bundle = config
             .binary
             .parent()
             .context("Steam runtime package unavailable")?;
-        let cache = self
-            .config
+        let cache = config
             .root
             .parent()
             .context("Steam runtime directory unavailable")?
@@ -754,9 +770,9 @@ impl Service {
         command
             .arg(bundle.join("package_steam_runtime.py"))
             .arg("--root")
-            .arg(&self.config.root)
+            .arg(&config.root)
             .arg("--home")
-            .arg(&self.config.home)
+            .arg(&config.home)
             .arg("--bundle")
             .arg(bundle)
             .arg("--cache")
@@ -908,6 +924,7 @@ fn service_at(root: PathBuf) -> Result<Arc<Service>> {
     let registry = SERVICES.get_or_init(|| Mutex::new(BTreeMap::new()));
     let mut registry = registry.lock().unwrap();
     if let Some(service) = registry.get(&root) {
+        service.use_binary(RuntimeConfig::from_env()?.binary);
         return Ok(service.clone());
     }
     let service = Service::new(RuntimeConfig::from_env()?, root.clone())?;
@@ -927,6 +944,14 @@ pub async fn status(recover: bool) -> Value {
 }
 pub async fn setup() -> Result<Value> {
     service()?.enqueue().await
+}
+pub async fn setup_in_background() -> Result<Value> {
+    let service = service()?;
+    let status = service.enqueue().await?;
+    if let Some(job) = service.current().filter(|job| !job.terminal()) {
+        service.scheduler.only_while_idle(&job.key())?;
+    }
+    Ok(status)
 }
 pub async fn initialize() -> Result<()> {
     service()?.initialize().await
@@ -960,6 +985,17 @@ pub async fn shutdown() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    /// Steam support that arrives while the host runs is used without a restart.
+    #[tokio::test]
+    async fn a_package_that_arrives_later_is_used() {
+        let (_directory, service) = fixture("complete");
+        let binary = service.config().binary;
+        service.use_binary(binary.with_file_name("gone"));
+        assert_eq!(service.snapshot().await["state"], "unavailable");
+        service.use_binary(binary);
+        assert_eq!(service.snapshot().await["state"], "setup_required");
+    }
 
     fn fixture(mode: &str) -> (tempfile::TempDir, Arc<Service>) {
         let directory = tempfile::tempdir().unwrap();
@@ -1131,7 +1167,7 @@ print(json.dumps({'phase':'complete'}),flush=True)
         service.enqueue().await.unwrap();
         wait_for(|| service.current().unwrap().phase == "downloading").await;
         service.control("pause").await.unwrap();
-        let config = service.config.clone();
+        let config = service.config();
         let root = service.record.parent().unwrap().to_path_buf();
         let id = service.current().unwrap().id;
         service.shutdown().await;
@@ -1159,7 +1195,7 @@ print(json.dumps({'phase':'complete'}),flush=True)
         let (directory, service) = fixture("fail");
         service.enqueue().await.unwrap();
         wait_for(|| service.current().unwrap().state == "failed").await;
-        let config = service.config.clone();
+        let config = service.config();
         let root = service.record.parent().unwrap().to_path_buf();
         let old_id = service.current().unwrap().id;
         service.shutdown().await;
@@ -1207,7 +1243,7 @@ print(json.dumps({'phase':'complete'}),flush=True)
         let (directory, service) = fixture("wait");
         assert!(
             Service::new(
-                service.config.clone(),
+                service.config(),
                 service.record.parent().unwrap().to_path_buf()
             )
             .is_err()
@@ -1254,20 +1290,20 @@ print(json.dumps({'phase':'complete'}),flush=True)
         let (directory, service) = fixture("complete");
         let bundle = directory.path().join("bundle");
         fs::write(bundle.join("ready"), "ready").unwrap();
-        fs::create_dir_all(service.config.root.join("native")).unwrap();
-        fs::create_dir_all(service.config.home.join(".steam")).unwrap();
-        fs::write(service.config.root.join("verified.so"), "as installed").unwrap();
+        fs::create_dir_all(service.config().root.join("native")).unwrap();
+        fs::create_dir_all(service.config().home.join(".steam")).unwrap();
+        fs::write(service.config().root.join("verified.so"), "as installed").unwrap();
         fs::write(
-            service.config.root.join(".mygs-steam-runtime.json"),
+            service.config().root.join(".mygs-steam-runtime.json"),
             r#"{"files":{"verified.so":"fixture hash"}}"#,
         )
         .unwrap();
         let checks = || fs::read_to_string(bundle.join("checks")).unwrap();
         assert!(service.ready(false).await.unwrap());
         for folder in [
-            service.config.root.clone(),
-            service.config.home.clone(),
-            service.config.home.join(".steam"),
+            service.config().root.clone(),
+            service.config().home.clone(),
+            service.config().home.join(".steam"),
         ] {
             tokio::time::sleep(Duration::from_millis(20)).await;
             fs::write(folder.join("local.vdf"), "written by the core").unwrap();
@@ -1275,10 +1311,10 @@ print(json.dumps({'phase':'complete'}),flush=True)
             assert_eq!(checks(), "1", "{}", folder.display());
         }
         // A verified file that changed, and a folder others may read, are still looked at.
-        fs::write(service.config.root.join("verified.so"), "changed").unwrap();
+        fs::write(service.config().root.join("verified.so"), "changed").unwrap();
         service.ready(false).await.unwrap();
         assert_eq!(checks(), "2");
-        fs::set_permissions(&service.config.root, fs::Permissions::from_mode(0o711)).unwrap();
+        fs::set_permissions(&service.config().root, fs::Permissions::from_mode(0o711)).unwrap();
         service.ready(false).await.unwrap();
         assert_eq!(checks(), "3");
         service.shutdown().await;
@@ -1346,7 +1382,7 @@ print(json.dumps({'phase':'complete'}),flush=True)
             "native/sdk64/steamclient.so",
             "package/steam_client_ubuntu12.manifest",
         ] {
-            let path = service.config.root.join(file);
+            let path = service.config().root.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "payload fixture").unwrap();
         }

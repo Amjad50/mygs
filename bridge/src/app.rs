@@ -49,7 +49,11 @@ pub async fn app_call(
         }
         "app.update-install" => {
             let version = text("version", "");
-            blocking(move || update::install(&version)).await
+            let installed = blocking(move || update::install(&version)).await;
+            if installed.is_ok() {
+                update::fetch_components().await;
+            }
+            installed
         }
         "app.update-status" => Ok(update::status()),
         "app.update-restart" => update::restart().await.map_err(told),
@@ -151,13 +155,6 @@ fn epic_activation(url: &str) -> bool {
             (4..=16).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric())
         })
 }
-/// Resolve the executable to start the app with later. An AppImage is started from its own
-/// file, which an update replaces; its wrapper is only this build's copy. Else prefer the wrapper
-/// the installer exports via `MYGS_LAUNCHER_WRAPPER` (so the autostart inherits
-/// the wrapper environment: MYGS_CLIENT_BINARY,
-/// TMPDIR). Only accept it when it is an absolute path
-/// to a regular file this user owns and that is executable; otherwise fall back
-/// to the current executable.
 /// This program's path for starting another copy of it. After an update replaced the
 /// binary on disk, Linux reports the running one as `<path> (deleted)`; the file now at
 /// `<path>` is the installed one, so that is started instead.
@@ -173,6 +170,13 @@ fn live_exe(exe: PathBuf) -> PathBuf {
         _ => exe,
     }
 }
+/// Resolve the executable to start the app with later. An AppImage is started from its own
+/// file, which an update replaces; its wrapper is only this build's copy. Else prefer the wrapper
+/// the installer exports via `MYGS_LAUNCHER_WRAPPER` (so the autostart inherits
+/// the wrapper environment: MYGS_CLIENT_BINARY,
+/// TMPDIR). Only accept it when it is an absolute path
+/// to a regular file this user owns and that is executable; otherwise fall back
+/// to the current executable.
 pub fn launcher_exec() -> Result<PathBuf, String> {
     use std::os::unix::fs::MetadataExt;
     use std::os::unix::fs::PermissionsExt;
@@ -194,10 +198,23 @@ pub fn launcher_exec() -> Result<PathBuf, String> {
     own_exe().map_err(|e| e.to_string())
 }
 
+/// The process leads its own session, so this one's session and signals never reach it.
+pub(crate) fn own_session(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Start `exe args` in its own session. The process can outlive the launcher.
 /// Drain stderr with the shared bounded logger while the parent is alive.
 pub fn spawn_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
-    use std::os::unix::process::CommandExt;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -213,15 +230,7 @@ pub fn spawn_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
     for (name, _) in crate::webview_gpu::not_for_children() {
         command.env_remove(name);
     }
-    // SAFETY: setsid is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    own_session(&mut command);
     let child = {
         let _entered = runtime.enter();
         tokio::process::Command::from(command).spawn()
@@ -282,8 +291,6 @@ fn autostart_with_config(
     config: &std::path::Path,
     resolve_exec: impl FnOnce() -> Result<PathBuf, String>,
 ) -> Result<Value, String> {
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     let path = if identity.app_id == "app.mygs.steam-standalone" {
         if !config.is_absolute() {
             return Err("Session configuration directory must be absolute".to_string());
@@ -298,14 +305,7 @@ fn autostart_with_config(
         if enabled {
             let exec = resolve_exec()?;
             let text = autostart_desktop_entry(&exec.to_string_lossy(), identity.title);
-            // Write atomically so a crash mid-write cannot leave a half entry.
-            let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-            temp.as_file()
-                .set_permissions(std::fs::Permissions::from_mode(0o644))
-                .map_err(|e| e.to_string())?;
-            temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-            temp.as_file().sync_all().map_err(|e| e.to_string())?;
-            temp.persist(&path).map_err(|e| e.to_string())?;
+            crate::bridge::write_entry(&path, &text).map_err(|e| e.to_string())?;
         } else if path.exists() {
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         }

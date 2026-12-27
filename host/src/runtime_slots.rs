@@ -207,7 +207,16 @@ impl Controllers {
         // Counts creations, not slots: a replaced device briefly coexists with its successor.
         let counter = std::sync::atomic::AtomicU8::new(0);
         let shown = devices.clone();
-        let make: MakeEmulator = Arc::new(move |kind, _slot| {
+        let make: MakeEmulator = Arc::new(move |requested, _slot| {
+            let kind = crate::controller_drivers::playable(requested);
+            if kind != requested {
+                mygs_library::log::line(
+                    "host",
+                    &format!(
+                        "no {requested:?} driver until this computer restarts: an Xbox 360 pad plays instead"
+                    ),
+                );
+            }
             let index = counter
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 .wrapping_add(1);
@@ -233,7 +242,10 @@ impl Controllers {
                     }
                     EmulatorKind::Xbox => Box::new(VirtualXbox::create(owned.clone(), index)?),
                     EmulatorKind::Plain => Box::new(LinuxInjector::new()?),
-                    EmulatorKind::Xbox360 => Box::new(LinuxInjector::xbox_360()?),
+                    EmulatorKind::Xbox360 => Box::new(StandIn {
+                        pad: LinuxInjector::xbox_360()?,
+                        requested,
+                    }),
                 },
             )
         });
@@ -253,7 +265,7 @@ impl Controllers {
     /// The game's controller type, or Automatic through the game's list, gives this raw
     /// offer's pad another kind: it plays typed.
     pub fn raw_refused(&self, offer: &myinput::DualSenseHidOffer) -> bool {
-        myinput::raw_family::raw_refused(&self.plan, self.virtual_pad, &self.supported, offer)
+        crate::controller_drivers::raw_refused(&self.plan, self.virtual_pad, &self.supported, offer)
     }
     fn plan_kind(&self) -> EmulatorKind {
         emulator_for(

@@ -83,4 +83,4 @@ internal fun rememberHomeFrost(strength:()->Float):HomeFrost{
 private const val BLUR_STEPS=12
 
 internal const val GAME_FROST_ANCHOR="game"
-internal val LocalHomeFrost=staticCompositionLocalOf<HomeFrost?>{null}
+internal val LocalHomeFrost=staticCompositionLocalOf<HomeFrost>{error("HomeFrost not provided")}

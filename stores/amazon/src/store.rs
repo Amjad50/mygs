@@ -368,17 +368,21 @@ impl AmazonStore {
     }
 
     fn account_now(&self) -> Account {
-        if !process::is_executable(&self.inner.nile) {
-            return Account {
-                state: AccountState::Unavailable,
-                message: Some("Amazon Games support unavailable. Reinstall MyGS.".into()),
-                ..Account::signed_out()
-            };
-        }
+        let missing = !process::is_executable(&self.inner.nile);
         match self.inner.data.account() {
             Some(a) => Account {
-                state: AccountState::Connected,
+                // Offline while nile is still on its way.
+                state: if missing {
+                    AccountState::Offline
+                } else {
+                    AccountState::Connected
+                },
                 name: a["name"].as_str().map(str::to_owned),
+                ..Account::signed_out()
+            },
+            None if missing => Account {
+                state: AccountState::Unavailable,
+                message: Some(process::MISSING_TOOL.into()),
                 ..Account::signed_out()
             },
             None => Account::signed_out(),
@@ -393,6 +397,9 @@ impl AmazonStore {
                 ALREADY_SIGNED_IN,
                 "Sign out of Amazon Games first",
             ));
+        }
+        if !process::is_executable(&inner.nile) {
+            return Err(content::support_required());
         }
         // nile refuses a new sign-in over a session MyGS no longer keeps.
         inner.data.drop_session();

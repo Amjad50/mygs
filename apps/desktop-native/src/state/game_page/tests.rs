@@ -1110,3 +1110,113 @@ fn a_retry_ignores_the_launch_before_it_until_its_own_fails() {
     p.reply(Then::HostStatus, Ok(status(7, "New failure")));
     assert_eq!(failure(&p).as_deref(), Some("New failure"));
 }
+
+#[test]
+fn a_job_that_was_asked_for_shows_at_once_and_outlasts_a_store_that_is_not_ready() {
+    let mut page = GamePage::default();
+    page.reply(Then::Stores, Ok(stores()));
+    let g = game(
+        "local",
+        json!({"id": "steam:1145360", "source_id": 1145360, "installed": false}),
+    );
+    let first = page.download(&g, "This host");
+    assert!(page.asked_for(&g.key()).is_some());
+    assert!(page.download(&g, "This host").is_empty(), "asked once");
+    // The host has waited; the store's support is still loading.
+    let refused = json!({"code": "store-support-required", "message": "Not there"});
+    assert!(page.reply(first[0].then.clone(), Err(refused)).is_empty());
+    let again = page.ask_again(&g.key());
+    assert_eq!(again, first, "the same job");
+    assert!(page.notice.is_none() && page.asked_for(&g.key()).is_some());
+    page.reply(again[0].then.clone(), Ok(json!({"id": "j1"})));
+    assert_eq!(page.notice, Some(("Hades: Download queued".into(), false)));
+    assert!(page.asked.contains_key(&g.key()), "until the job is listed");
+    page.listed_jobs(&HashSet::from([g.key()]));
+    assert!(page.asked.is_empty());
+    // A failure of its own ends it and is said.
+    let next = page.download(&g, "This host");
+    page.reply(next[0].then.clone(), Err(json!({"message": "No space"})));
+    assert!(page.asked.is_empty());
+    assert_eq!(page.notice, Some(("No space".into(), true)));
+}
+
+#[test]
+fn a_job_that_was_asked_for_can_be_cancelled_at_any_moment() {
+    let mut page = GamePage::default();
+    page.reply(Then::Stores, Ok(stores()));
+    let g = game(
+        "local",
+        json!({"id": "steam:1145360", "source_id": 1145360, "installed": false}),
+    );
+    let refused = || Err(json!({"code": "store-support-required"}));
+    let asked = |page: &mut GamePage| page.download(&g, "This host")[0].then.clone();
+    let hero = |page: &GamePage| {
+        let job = page.asked_for(&g.key()).cloned();
+        page.hero_for(&g, 1, job.as_ref()).contains(&Hero::Cancel)
+    };
+    // The host has queued it in the meantime: the job goes.
+    let then = asked(&mut page);
+    assert!(hero(&page));
+    assert!(page.cancel_asked(&g.key()));
+    assert!(!hero(&page) && page.asked_for(&g.key()).is_none());
+    let next = page.reply(then, Ok(json!({"id": "j1"})));
+    assert_eq!(ops(&next), ["jobs.cancel"]);
+    assert_eq!(next[0].payload["id"], "j1");
+    assert!(page.notice.is_none() && page.asked.is_empty());
+    // It is still being planned, or waits to be asked again: nothing more is sent or said.
+    let then = asked(&mut page);
+    page.cancel_asked(&g.key());
+    page.reply(then, refused());
+    assert!(page.asked.is_empty() && page.ask_again(&g.key()).is_empty());
+    let then = asked(&mut page);
+    page.reply(then, refused());
+    page.cancel_asked(&g.key());
+    assert!(page.ask_again(&g.key()).is_empty() && page.asked.is_empty());
+    let then = asked(&mut page);
+    page.cancel_asked(&g.key());
+    page.reply(then, Err(json!({"message": "No space"})));
+    assert!(page.notice.is_none());
+    // An update of an installed game waits in the same way.
+    let mut installed = g.clone();
+    installed.raw["installed"] = json!(true);
+    let job = Job {
+        kind: downloads::ASKED.into(),
+        state: "running".into(),
+        category: Some("downloads".into()),
+        ..Job::default()
+    };
+    let row = page.hero_for(&installed, 1, Some(&job));
+    assert!(row.contains(&Hero::Cancel));
+    // Pressed again before the first answer: that answer counts.
+    let then = asked(&mut page);
+    page.cancel_asked(&g.key());
+    assert!(page.download(&g, "This host").is_empty());
+    assert!(page.asked_for(&g.key()).is_some());
+    assert!(page.reply(then, Ok(json!({"id": "j2"}))).is_empty());
+    assert_eq!(page.notice, Some(("Hades: Download queued".into(), false)));
+}
+
+#[test]
+fn a_job_that_waits_says_why() {
+    let mut page = GamePage::default();
+    page.reply(Then::Stores, Ok(stores()));
+    let g = game(
+        "local",
+        json!({"id": "steam:1145360", "source_id": 1145360, "installed": false}),
+    );
+    assert!(!page.waits_for_support());
+    page.download(&g, "This host");
+    assert!(page.waits_for_support());
+    let mut says = |content: &str, step: &str| {
+        page.support_is(&[json!({"id": "steam", "content": content, "step": step})]);
+        let job = page.asked_for(&g.key()).unwrap();
+        (job.step().unwrap().to_owned(), downloads::tone(job))
+    };
+    use downloads::Tone::{Queued, Running};
+    let at = |words: &str, tone| (words.to_owned(), tone);
+    let normal = at("Preparing game", Running);
+    assert_eq!(says("downloading", "downloading"), normal);
+    assert_eq!(says("downloading", "retrying"), at("No connection", Queued));
+    assert_eq!(says("downloading", "paused"), at("Paused", Queued));
+    assert_eq!(says("ready", "retrying"), normal);
+}

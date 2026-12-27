@@ -25,8 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
@@ -56,12 +54,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.delay
 import app.mygs.phone.Phone
 import app.mygs.phone.Motion
@@ -78,10 +74,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import app.mygs.phone.library.GameTitle
 import app.mygs.ui.PlayingDisplayProbe
-import app.mygs.receiver.AudioEffects
-import app.mygs.ui.VsyncTicks
-import app.mygs.receiver.PointerCapture
 import app.mygs.ui.LeftToRight
+import app.mygs.ui.ConnectionChip
+import app.mygs.ui.ReconnectingPill
+import app.mygs.core.stream.titleAndGame
+import app.mygs.ui.streamSurfaceEffects
 import app.mygs.ui.StreamCover
 import app.mygs.ui.rememberShownSteps
 import app.mygs.ui.AppDirection
@@ -114,22 +111,8 @@ fun PlayScreen(app:PhoneApp){
  LaunchedEffect(Unit){player.session.refresh(app.virtuals.all())}
  val view=remember{arrayOfNulls<SurfaceView>(1)}
  val facts=player.facts
- // Ask the display for the stream's rate, so 60 fps plays on a 60 Hz cadence.
  val activity=LocalContext.current as Activity
- // The playing values: the panel edits them, so the refresh match, the decoder, the audio effects and Frame pacing follow at once.
- val match=app.playSettings
- LaunchedEffect(facts?.fps,facts?.fpsMillis,match.matchRefreshMode){
-  val fps=facts?.fps?:return@LaunchedEffect
-  PlayingDisplayProbe.matchRefresh(activity,view[0]?.holder?.surface,fps,match,facts?.fpsMillis)
- }
- DisposableEffect(Unit){onDispose{PlayingDisplayProbe.restoreRefresh(activity)}}
- AudioEffects.context=if(match.systemAudioEffects)activity.applicationContext else null
- VsyncTicks(match.framePacing!="off")
- // An attached mouse is locked to the stream while it plays; the panel gets the pointer back.
- val captured=player.phase is Phase.Playing&&!player.menu&&app.playSettings.captureMouse
- // Android ends the capture when the window loses focus: it is asked for again when focus returns.
- val focused=LocalWindowInfo.current.isWindowFocused
- LaunchedEffect(captured,focused){if(!captured||focused)view[0]?.let{PointerCapture.set(it,captured,player::motion)};if(!captured||!focused)player.input.touchpadLifted()}
+ val captured=streamSurfaceEffects(player,app.playSettings,view,player::motion)
  LeftToRight{BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).clipToBounds(),contentAlignment=Alignment.Center){
   val size=fit(constraints.maxWidth,constraints.maxHeight,facts?.width?:0,facts?.height?:0,pictureFitFor(app.playSettings.pictureFit,player.joined))
   val viewW=constraints.maxWidth;val viewH=constraints.maxHeight
@@ -164,8 +147,7 @@ fun PlayScreen(app:PhoneApp){
   }
   // Until the first picture, as on the TV; the name, the steps and the status sit in the centre, clear of the cutout and the edges.
   val phase=player.phase
-  val cover=(phase as? Phase.Starting)?.game?:(phase as? Phase.Asking)?.game?:(phase as? Phase.LauncherNeeded)?.game?:(phase as? Phase.Playing)?.game
-  val coverTitle=(phase as? Phase.Starting)?.title?:(phase as? Phase.Asking)?.title?:(phase as? Phase.LauncherNeeded)?.title?:(phase as? Phase.Playing)?.title
+  val (coverTitle,cover)=phase.titleAndGame?:(null to null)
   val coverPx=with(LocalDensity.current){maxOf(maxWidth,maxHeight).roundToPx()}
   AnimatedVisibility(phase is Phase.Starting||phase is Phase.Asking||phase is Phase.LauncherNeeded,Modifier.matchParentSize(),enter=fadeIn(Motion.micro()),exit=fadeOut(Motion.drill())){
    StreamCover(app.art,cover,coverPx,app.post){
@@ -184,15 +166,12 @@ fun PlayScreen(app:PhoneApp){
   }
   if(player.session.notSeated)BasicText("Controller not accepted by the host",Modifier.align(Alignment.TopCenter).padding(top=8.dp),style=Phone.Caption.copy(color=MygsColors.Warn))
   // A live change reattaches the stream, as on the TV.
-  if(player.reconnecting)Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(Phone.CardRadius)).background(MygsColors.Scrim.copy(alpha=0.6f)).padding(horizontal=16.dp,vertical=10.dp),
-   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-   Spinner(16.dp);BasicText("Reconnecting",style=Phone.Row)
-  }
+  if(player.reconnecting)ReconnectingPill(Modifier.align(Alignment.Center))
   // A picture-in-picture window shows the game alone.
   if(player.phase is Phase.Playing&&!player.session.pip){
    TextEntry(player,(player::motion).takeIf{captured})
    Overlay(app)
-   if(app.playSettings.statsOverlay)
+   if(app.playSettings.statsOverlay&&player.session.shown)
     StreamStatsOverlay(player,Modifier.align(Alignment.TopStart).padding(start=8.dp,top=48.dp))
   }
  }}

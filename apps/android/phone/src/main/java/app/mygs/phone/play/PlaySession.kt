@@ -74,7 +74,7 @@ class PlaySession(private val port:Port,val capture:InputCapture,val lane:Contro
 
  /** A new stream with [choice] deciding its controller. */
  fun begin(choice:ControllerChoice){
-  this.choice=choice;choice.drain();showing=choice.showing;virtual=choice.virtual;onScreen=choice.setting
+  this.choice=choice;choice.drain();showing=choice.showing;virtual=choice.virtual;onScreen=choice.setting;guide()
   attached=false;streaming=false;waiting=false;arrivals.clear();notSeated=false;lane.leave();touch=null;needsSeat=false
   source();update()
  }
@@ -85,7 +85,8 @@ class PlaySession(private val port:Port,val capture:InputCapture,val lane:Contro
  fun foreground(){shown=true;update()}
 
  /** A controller plays (not Keyboard & mouse, not none): the panel offers its Guide button. */
- val hasGuide get()=choice?.let{it.typeOf(it.active)}!=null
+ var hasGuide by mutableStateOf(false);private set
+ private fun guide(){hasGuide=choice?.let{it.typeOf(it.active)}!=null}
  /** The playing physical controller's device; null while the on-screen controller plays. */
  val padId get()=(choice?.active as? ControllerChoice.Active.Physical)?.deviceId
  /** Buttons the panel's Guide button holds on the on-screen controller, kept beside [pad]: the on-screen controller rewrites [pad] whole. */
@@ -99,7 +100,7 @@ class PlaySession(private val port:Port,val capture:InputCapture,val lane:Contro
  fun swaps(){
   choice?.drain()
   showing=choice?.showing==true
-  choice?.let{virtual=it.virtual;onScreen=it.setting}
+  choice?.let{virtual=it.virtual;onScreen=it.setting};guide()
   source()
   capture.slots?.takeIf{it.firstSlot!=firstPadSlot}?.let{slots->
    val released=slots.setFirstSlot(firstPadSlot)

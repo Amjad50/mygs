@@ -28,10 +28,7 @@ enum class PadKey(val label:String){
  R2("RT"),
  START("Start"),
  SELECT("Select"),
- DPAD("D-pad"),
  HORIZONTAL("Left / Right"),
- VERTICAL("Up / Down"),
- UP("Up"),
  DOWN("Down"),
  LEFT("Left"),
  RIGHT("Right"),
@@ -49,38 +46,33 @@ internal enum class PadIcons(private val glyphs:List<Int>){
  XBOX(listOf(
   R.drawable.pad_xbox_a,R.drawable.pad_xbox_b,R.drawable.pad_xbox_x,R.drawable.pad_xbox_y,
   R.drawable.pad_xbox_lb,R.drawable.pad_xbox_rb,R.drawable.pad_xbox_l2,R.drawable.pad_xbox_r2,
-  R.drawable.pad_xbox_start,R.drawable.pad_xbox_select,R.drawable.pad_xbox_dpad,R.drawable.pad_xbox_horizontal,
-  R.drawable.pad_xbox_vertical,R.drawable.pad_xbox_up,R.drawable.pad_xbox_down,R.drawable.pad_xbox_left,
-  R.drawable.pad_xbox_right
+  R.drawable.pad_xbox_start,R.drawable.pad_xbox_select,R.drawable.pad_xbox_horizontal,
+  R.drawable.pad_xbox_down,R.drawable.pad_xbox_left,R.drawable.pad_xbox_right
  )),
  PS5(listOf(
   R.drawable.pad_ps_a,R.drawable.pad_ps_b,R.drawable.pad_ps_x,R.drawable.pad_ps_y,
   R.drawable.pad_ps_lb,R.drawable.pad_ps_rb,R.drawable.pad_ps_l2,R.drawable.pad_ps_r2,
-  R.drawable.pad_ps_start,R.drawable.pad_ps_select,R.drawable.pad_ps_dpad,R.drawable.pad_ps_horizontal,
-  R.drawable.pad_ps_vertical,R.drawable.pad_ps_up,R.drawable.pad_ps_down,R.drawable.pad_ps_left,
-  R.drawable.pad_ps_right
+  R.drawable.pad_ps_start,R.drawable.pad_ps_select,R.drawable.pad_ps_horizontal,
+  R.drawable.pad_ps_down,R.drawable.pad_ps_left,R.drawable.pad_ps_right
  )),
  PS4(listOf(R.drawable.pad_ps4_a,R.drawable.pad_ps4_b,R.drawable.pad_ps4_x,R.drawable.pad_ps4_y)),
  SWITCH(listOf(
   R.drawable.pad_switch_a,R.drawable.pad_switch_b,R.drawable.pad_switch_x,R.drawable.pad_switch_y,
   R.drawable.pad_switch_lb,R.drawable.pad_switch_rb,R.drawable.pad_switch_l2,R.drawable.pad_switch_r2,
-  R.drawable.pad_switch_start,R.drawable.pad_switch_select,R.drawable.pad_switch_dpad,R.drawable.pad_switch_horizontal,
-  R.drawable.pad_switch_vertical,R.drawable.pad_switch_up,R.drawable.pad_switch_down,R.drawable.pad_switch_left,
-  R.drawable.pad_switch_right
+  R.drawable.pad_switch_start,R.drawable.pad_switch_select,R.drawable.pad_switch_horizontal,
+  R.drawable.pad_switch_down,R.drawable.pad_switch_left,R.drawable.pad_switch_right
  )),
  STEAM(listOf(
   R.drawable.pad_steam_a,R.drawable.pad_steam_b,R.drawable.pad_steam_x,R.drawable.pad_steam_y,
   R.drawable.pad_steam_lb,R.drawable.pad_steam_rb,R.drawable.pad_steam_l2,R.drawable.pad_steam_r2,
-  R.drawable.pad_steam_start,R.drawable.pad_steam_select,R.drawable.pad_steam_dpad,R.drawable.pad_steam_horizontal,
-  R.drawable.pad_steam_vertical,R.drawable.pad_steam_up,R.drawable.pad_steam_down,R.drawable.pad_steam_left,
-  R.drawable.pad_steam_right
+  R.drawable.pad_steam_start,R.drawable.pad_steam_select,R.drawable.pad_steam_horizontal,
+  R.drawable.pad_steam_down,R.drawable.pad_steam_left,R.drawable.pad_steam_right
  )),
  STEAM_DECK(listOf(
   R.drawable.pad_deck_a,R.drawable.pad_deck_b,R.drawable.pad_deck_x,R.drawable.pad_deck_y,
   R.drawable.pad_deck_lb,R.drawable.pad_deck_rb,R.drawable.pad_deck_l2,R.drawable.pad_deck_r2,
-  R.drawable.pad_deck_start,R.drawable.pad_deck_select,R.drawable.pad_deck_dpad,R.drawable.pad_deck_horizontal,
-  R.drawable.pad_deck_vertical,R.drawable.pad_deck_up,R.drawable.pad_deck_down,R.drawable.pad_deck_left,
-  R.drawable.pad_deck_right
+  R.drawable.pad_deck_start,R.drawable.pad_deck_select,R.drawable.pad_deck_horizontal,
+  R.drawable.pad_deck_down,R.drawable.pad_deck_left,R.drawable.pad_deck_right
  ));
 
  fun icon(key:PadKey):Int?=when{

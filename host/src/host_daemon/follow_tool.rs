@@ -68,22 +68,35 @@ async fn sweep(weak: &Weak<Shared>, why: &str) -> bool {
     .await;
     let line = |text: String| mygs_library::log::line("environments", &text);
     match swept {
-        Ok(Ok(done)) => {
-            for (id, result) in done {
-                line(match result {
-                    Ok(()) => {
-                        format!("compatibility tool changed ({why}): environment={id} prepared")
-                    }
-                    Err(error) => format!(
-                        "compatibility tool changed ({why}): environment={id} not prepared: {error:#}"
-                    ),
-                });
-            }
-        }
+        Ok(Ok(done)) => settle(&shared, done, why).await,
         Ok(Err(error)) => line(format!(
             "compatibility tool check failed ({why}): {error:#}"
         )),
         Err(error) => line(format!("compatibility tool check stopped ({why}): {error}")),
     }
     true
+}
+
+/// After a sweep. A read of the library meanwhile found the setups in use and took Play away on
+/// every device, so it is read again, after undoing a change that stopped halfway.
+pub(super) async fn settle(
+    shared: &Arc<Shared>,
+    done: Vec<(String, anyhow::Result<()>)>,
+    why: &str,
+) {
+    if done.is_empty() {
+        return;
+    }
+    for (id, result) in done {
+        let outcome = match result {
+            Ok(()) => "prepared".to_owned(),
+            Err(error) => format!("not prepared: {error:#}"),
+        };
+        mygs_library::log::line(
+            "environments",
+            &format!("compatibility tool changed ({why}): environment={id} {outcome}"),
+        );
+    }
+    super::operations::recover_dead_game_leases(shared).await;
+    super::stores::reload_library(shared, "environments prepared").await;
 }

@@ -561,9 +561,11 @@ async fn round_trip_units(
         let mut fec = FecDecoder::default();
         let mut units = AccessUnitReassembler::default();
         let mut output = Vec::new();
+        // One instant for all: an unoptimised build takes longer over a large unit than its
+        // pieces are kept for, and only a loss may fail these tests.
+        let now = Instant::now();
         loop {
             let packet = connection.read_datagram().await?;
-            let now = Instant::now();
             if let Some(frame) = fragments.push(&packet, now)? {
                 for shard in fec.push(frame, now)? {
                     if let Some(unit) = units.push(shard, now)? {

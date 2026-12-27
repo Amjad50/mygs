@@ -21,15 +21,10 @@ pub(crate) fn hero_button<'a>(app: &'a App, hero: &Hero, palette: Palette) -> El
         (!app.game.busy && app.downloads.acting == 0)
             .then(|| Message::Downloads(crate::views::downloads::Msg::Press(key.to_owned())))
     };
-    let large = |label: String, icon: Option<&str>, look, lit, palette, on| {
-        ui::button::Action {
-            large: true,
-            look,
-            width: None,
-        }
-        .view(label, icon, lit, palette, on)
-    };
-    let button = match hero {
+    let free = on(!app.game.busy);
+    let main = Look::main;
+    let words = |key: &str| crate::i18n::t(app.language, key);
+    let (label, icon, look, press) = match hero {
         Hero::Play {
             label,
             enabled,
@@ -41,138 +36,93 @@ pub(crate) fn hero_button<'a>(app: &'a App, hero: &Hero, palette: Palette) -> El
                 && current(app).is_some_and(|g| {
                     !g.running() && crate::state::game_page::setup_action(g).is_some()
                 });
-            large(
-                (*label).into(),
-                Some(icon),
-                if second {
-                    Look::Secondary
-                } else {
-                    Look::Primary
-                },
-                lit,
-                palette,
-                on(*enabled),
-            )
+            ((*label).into(), Some(icon), main(!second), on(*enabled))
         }
-        Hero::Cancel => large(
-            tr("Cancel").into(),
-            None,
-            Look::Secondary,
-            lit,
-            palette,
-            on(!app.game.busy),
-        ),
-        Hero::Choice(_, label, primary) => {
-            let look = if *primary {
-                Look::Primary
+        Hero::Cancel => (tr("Cancel").into(), None, Look::Secondary, free),
+        Hero::Choice(_, label, primary) => (label.clone(), None, main(*primary), free),
+        Hero::Download { enabled } => {
+            let asked = |g: &Game| app.game.asked_for(&g.key()).is_some();
+            let icon = if current(app).is_some_and(asked) {
+                "loader-circle"
             } else {
-                Look::Secondary
+                "download"
             };
-            large(label.clone(), None, look, lit, palette, on(!app.game.busy))
+            let label = tr("Download").into();
+            (label, Some(icon), Look::Primary, on(*enabled))
         }
-        Hero::Download { enabled } => large(
-            tr("Download").into(),
-            Some("download"),
-            Look::Primary,
-            lit,
-            palette,
-            on(*enabled),
-        ),
-        Hero::Needs(label) => large(
-            label.clone(),
-            Some("circle-alert"),
-            Look::Primary,
-            lit,
-            palette,
-            None,
-        ),
-        Hero::Choose => large(
-            crate::i18n::t(app.language, "game.choose"),
-            Some("folder"),
-            Look::Primary,
-            lit,
-            palette,
-            on(!app.game.choosing),
-        ),
+        Hero::Needs(label) => (label.clone(), Some("circle-alert"), Look::Primary, None),
+        Hero::Choose => {
+            let press = on(!app.game.choosing);
+            (words("game.choose"), Some("folder"), Look::Primary, press)
+        }
         Hero::Setup(action) => {
             let label = if *action == "build" {
                 "game.setup"
             } else {
                 "game.rebuild"
             };
-            large(
-                crate::i18n::t(app.language, label),
-                Some("wrench"),
-                Look::Primary,
-                lit,
-                palette,
-                on(!app.game.choosing),
-            )
+            let press = on(!app.game.choosing);
+            (words(label), Some("wrench"), Look::Primary, press)
         }
-        Hero::SetupOptions => large(
-            crate::i18n::t(app.language, "game.setupOptions"),
-            Some("sliders-horizontal"),
-            Look::Secondary,
-            lit,
-            palette,
-            on(true),
-        ),
+        Hero::SetupOptions => {
+            let (label, icon) = (words("game.setupOptions"), "sliders-horizontal");
+            (label, Some(icon), Look::Secondary, on(true))
+        }
         Hero::Job {
             action, primary, ..
         } => {
             let (label, icon) = toggle_words(action);
-            let look = if *primary {
-                Look::Primary
-            } else {
-                Look::Secondary
-            };
-            large(label.into(), Some(icon), look, lit, palette, job(&key))
+            (label.into(), Some(icon), main(*primary), job(&key))
         }
-        Hero::JobCancel(_) => large(
-            tr("Cancel").into(),
-            Some("x"),
-            Look::Secondary,
-            lit,
-            palette,
-            job(&key),
-        ),
-        Hero::Variants(count) => large(
-            tr_with("Variants {n}", &[("n", &count)]),
-            Some("layers"),
-            Look::Secondary,
-            lit,
-            palette,
-            on(!app.game.busy),
-        ),
-        Hero::CloseGame { enabled } => large(
-            tr("Close game").into(),
-            Some("x"),
-            Look::Danger,
-            lit,
-            palette,
-            on(*enabled),
-        ),
-        Hero::More => large(
+        Hero::JobCancel(_) => (tr("Cancel").into(), Some("x"), Look::Secondary, job(&key)),
+        Hero::Variants(count) => {
+            let label = tr_with("Variants {n}", &[("n", &count)]);
+            (label, Some("layers"), Look::Secondary, free)
+        }
+        Hero::CloseGame { enabled } => {
+            let label = tr("Close game").into();
+            (label, Some("x"), Look::Danger, on(*enabled))
+        }
+        Hero::More => (
             tr("More").into(),
             Some("more-horizontal"),
             Look::Secondary,
-            lit,
-            palette,
-            on(!app.game.busy),
+            free,
         ),
         Hero::Favorite => {
             let favorite = current(app)
                 .and_then(|g| title_of(app, &g.key()))
                 .is_some_and(|t| app.library.marked(&t, Mark::Favorite));
-            favorite_button(favorite, lit, palette, press_msg(&key))
+            return hot(
+                favorite_button(favorite, lit, palette, press_msg(&key)),
+                &key,
+            );
         }
     };
+    let button = large(label, icon, look, lit, palette, press);
     let button = if matches!(hero, Hero::Play { .. }) {
         depth::mark(Slot::Play, button)
     } else {
         button
     };
     hot(button, &key)
+}
+
+/// A button of the hero.
+fn large<'a>(
+    label: String,
+    icon: Option<&str>,
+    look: Look,
+    lit: bool,
+    palette: Palette,
+    press: Option<Message>,
+) -> Element<'a, Message> {
+    ui::button::Action {
+        look,
+        width: None,
+        large: true,
+    }
+    .view(label, icon, lit, palette, press)
 }
 
 pub(crate) fn favorite_button<'a>(
@@ -248,14 +198,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 };
                 let msg = Message::Downloads(crate::views::downloads::Msg::Press(key.clone()));
                 hero_buttons = hero_buttons.push(hot(
-                    ui::button::Action {
-                        look: Look::Secondary,
-                        width: None,
-                        large: true,
-                    }
-                    .view(
+                    large(
                         label,
                         Some(icon),
+                        Look::Secondary,
                         lit(app, &key),
                         palette,
                         Some(msg),
@@ -272,14 +218,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 app,
                 &item["icon"],
                 hot(
-                    ui::button::Action {
-                        look: Look::Secondary,
-                        width: None,
-                        large: true,
-                    }
-                    .view(
+                    large(
                         item["label"].as_str().unwrap_or_default().into(),
                         None,
+                        Look::Secondary,
                         lit(app, key),
                         palette,
                         (!app.game.busy).then(|| press_msg(key)),
@@ -398,10 +340,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         let line = crate::i18n::t(app.language, &refused.words);
         copy = copy
             .push(Space::new().height(tokens::SPACE_2))
-            .push(crate::accessibility::alert(
-                text(line.clone()).size(tokens::TYPE_14).color(p.danger),
-                || line,
-            ));
+            .push(problem(&line, tokens::TYPE_14, p));
     }
     if let Some(status) = super::download::status(app, game, p) {
         copy = copy.push(Space::new().height(tokens::SPACE_4)).push(status);
@@ -412,10 +351,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(line) = app.game.uninstall_error.get(&game.key()) {
         copy = copy
             .push(Space::new().height(tokens::SPACE_4))
-            .push(crate::accessibility::alert(
-                text(line.clone()).size(tokens::TYPE_14).color(p.danger),
-                || line.clone(),
-            ));
+            .push(problem(line, tokens::TYPE_14, p));
     }
     let mut buttons = column![ui::motion::layer(
         hero_buttons.wrap().vertical_spacing(tokens::SPACE_3),
@@ -572,10 +508,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         )
     }
     if let Some(error) = &app.game.page_error {
-        page = page.push(crate::accessibility::alert(
-            text(error.clone()).size(tokens::TYPE_14).color(p.danger),
-            || error.clone(),
-        ))
+        page = page.push(problem(error, tokens::TYPE_14, p))
     }
     for section in app.game.source["sections"]
         .as_array()

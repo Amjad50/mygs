@@ -1,7 +1,7 @@
 //! Join a game on another host with this device's controllers only. The daemon owns the
 //! relay (`controllers.join` on its control socket); the app lends its native navigation
 //! first and gets it back only when the daemon reports idle (`navigation::LOAN`).
-use super::{connection, control, control_within, host, remote, text};
+use super::{connection, control, control_within, host, local_only, remote, text};
 use crate::navigation::LOAN;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -48,10 +48,7 @@ pub(super) async fn swap(p: &Value) -> Result<Value> {
 }
 /// Join with controller on this host's own panel: `{sessionId}` of the game running here.
 pub(super) async fn join_host(p: &Value) -> Result<Value> {
-    ensure!(
-        host(p) == "local",
-        "only this host adds its own controllers"
-    );
+    local_only(p, "only this host adds its own controllers")?;
     control(
         json!({"session_id":text(p, "sessionId")?}),
         "controllers.join_host",
@@ -64,10 +61,7 @@ pub(super) async fn leave_host(p: &Value) -> Result<Value> {
     control(leave_host_request(p)?, "controllers.leave_host").await
 }
 fn leave_host_request(p: &Value) -> Result<Value> {
-    ensure!(
-        host(p) == "local",
-        "only this host frees its own controllers"
-    );
+    local_only(p, "only this host frees its own controllers")?;
     let player = p["player"]
         .as_u64()
         .filter(|n| (1..=4).contains(n))

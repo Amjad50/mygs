@@ -8,6 +8,7 @@ use super::page_standard::effective;
 mod standard_launch;
 use super::{Entry, HostLibrary, InProcessLibrary};
 use crate::host_daemon::settings_control::Roots as SettingsRoots;
+use crate::host_daemon::store_content::Reason;
 use crate::resolver::{LaunchRequest, ResolveError, ResolvedLaunch, SessionKind, SessionPlan};
 use anyhow::{Context, Result, bail, ensure};
 use mss_session::{Game, ProcessVisibility};
@@ -856,7 +857,12 @@ pub struct LaunchCheck {
 /// The inputs of an early check, taken under the library lock and checked without it.
 pub(crate) enum CheckTarget {
     Unknown,
-    Plain(Box<Entry>),
+    /// `support`: the id and name of its store, whose program the launch runs and which is
+    /// not downloaded yet.
+    Plain {
+        entry: Box<Entry>,
+        support: Option<(String, String)>,
+    },
     Steam {
         entry: Box<Entry>,
         steam: Box<mygs_store_steam::steam::SteamGame>,
@@ -904,9 +910,34 @@ impl HostLibrary {
                 steam: Box::new(steam.clone()),
                 root: self.inputs.steam_root(),
             },
-            _ => CheckTarget::Plain(Box::new(entry)),
+            _ => {
+                let stores = self.store_registry.as_ref();
+                let support = stores.and_then(|stores| {
+                    let id = stores.by_library_source(&entry.game.source)?;
+                    let missing = stores.part_missing(id.as_str());
+                    let name = stores.declared(id.as_str()).ok()?.0.name;
+                    missing.then(|| (id.to_string(), name))
+                });
+                CheckTarget::Plain {
+                    entry: Box::new(entry),
+                    support,
+                }
+            }
         }
     }
+}
+
+/// Waits a moment for the store's own program, or says that it is still downloading.
+async fn fetch_support(
+    library: Option<&InProcessLibrary>,
+    store: &str,
+    reason: Reason,
+) -> Result<()> {
+    let stores = match library {
+        Some(library) => library.0.lock().await.store_registry.clone(),
+        None => None,
+    };
+    crate::host_daemon::store_parts::before_launch(stores, store, reason).await
 }
 
 /// Snake-case code of a Steam route blocker.
@@ -967,7 +998,7 @@ pub(crate) fn check(target: CheckTarget) -> LaunchCheck {
                 ..LaunchCheck::default()
             };
         }
-        CheckTarget::Plain(entry)
+        CheckTarget::Plain { entry, .. }
         | CheckTarget::Steam { entry, .. }
         | CheckTarget::Store { entry, .. } => entry,
     };
@@ -1008,11 +1039,19 @@ pub(crate) fn check(target: CheckTarget) -> LaunchCheck {
     }
     let CheckTarget::Steam { entry, steam, root } = &target else {
         return if entry.game.launch_ready {
-            LaunchCheck {
+            let mut check = LaunchCheck {
                 route: Some("local"),
                 plan: Some(crate::launch_progress::Plan::Plain),
                 ..LaunchCheck::default()
+            };
+            if let CheckTarget::Plain {
+                support: Some((store, name)),
+                ..
+            } = &target
+            {
+                check.setup = super::setup_plan::plan(store, name, &check, true);
             }
+            check
         } else {
             LaunchCheck {
                 blockers: vec!["not_ready".into()],
@@ -1351,6 +1390,12 @@ impl LaunchTarget {
                 }
                 // The only route decision for this launch; preparation reads it frozen.
                 let mut route = mygs_store_steam::policy::route(&facts)?;
+                // Before the Steam app is closed: a start that has to wait for its download is refused.
+                if route.backend() == mygs_store_steam::policy::Backend::Standalone
+                    && !mygs_store_steam::standalone::package::core_installed()
+                {
+                    fetch_support(library, crate::resolver::STEAM_STORE, Reason::GameSetup).await?;
+                }
                 // Close the idle Steam app first. When it does not close in time this
                 // launch is treated as beside a busy one: a MyGS copy asks to close Steam.
                 if route == mygs_store_steam::policy::Route::StandaloneClosingSteam
@@ -1483,6 +1528,7 @@ impl LaunchTarget {
                 // Legendary only supplies JSON. MyGS starts the runner itself so its
                 // guardian owns the game process and cleans up the complete session. The
                 // host's own service resolves it, so no second service touches its jobs.
+                fetch_support(library, crate::resolver::EPIC_STORE, Reason::GameFiles).await?;
                 let service = crate::host_daemon::stores::epic_service(&root)?;
                 let recipe = service
                     .launch_recipe_for(

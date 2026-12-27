@@ -1,6 +1,6 @@
 //! Overlay boundary. No untyped operation from a served page reaches dispatch.
 use super::*;
-use crate::state::game_panel::{device_values, live::refusal};
+use crate::state::game_panel::{device_values, live::refusal, writes::apply};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Failure {
@@ -106,7 +106,7 @@ pub async fn receiver(language: Language) -> String {
 pub fn resolution(language: Language, r: &Value) -> String {
     let size = |v: &Value| {
         let numbers = format!("{} × {}", v[0].as_u64()?, v[1].as_u64()?);
-        Some(size(language, numbers))
+        Some(isolated(language, numbers))
     };
     let s = &r["resolution"];
     if r["running"] == true
@@ -143,11 +143,7 @@ impl Content {
         if let Some(values) = reply["values"].as_object() {
             ack |= !values.is_empty();
             for section in self.page["sections"].as_array_mut().into_iter().flatten() {
-                for item in section["items"].as_array_mut().into_iter().flatten() {
-                    if let Some(v) = item["id"].as_str().and_then(|id| values.get(id)) {
-                        item["value"] = v.clone()
-                    }
-                }
+                apply(section, &reply["values"])
             }
         }
         (reply["ok"] != true).then(|| refusal(&reply, ack))

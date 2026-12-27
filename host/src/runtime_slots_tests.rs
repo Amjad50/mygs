@@ -2515,3 +2515,25 @@ async fn the_seat_file_follows_the_seated_devices() -> Result<()> {
     assert!(path.exists());
     Ok(())
 }
+
+/// Every kind with a driver of its own plays as an Xbox 360 pad when that driver cannot load.
+/// Run it with other modules mounted over the running kernel's, as after a system update.
+#[test]
+#[ignore = "creates owned uinput pads; needs /dev/uinput and a view without this kernel's modules"]
+fn a_seat_plays_when_an_update_took_the_drivers() -> Result<()> {
+    for kind in [
+        EmulatorKind::Xbox,
+        EmulatorKind::Dualsense,
+        EmulatorKind::Dualshock4,
+    ] {
+        let session = "0123456789abcdef0123456789abcdef";
+        let mut c = Controllers::for_session(session, vec![], Some(kind), vec![]);
+        c.placeholder()?;
+        let device = &c.slots[&0].device;
+        assert_eq!(device.kind(), EmulatorKind::Xbox360, "{kind:?}");
+        assert_eq!(device.requested_kind(), kind);
+        let pad = std::fs::read_to_string("/proc/bus/input/devices")?;
+        assert!(pad.contains("Vendor=045e Product=028e"), "{pad}");
+    }
+    Ok(())
+}

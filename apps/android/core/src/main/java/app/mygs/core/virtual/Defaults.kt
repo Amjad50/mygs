@@ -4,7 +4,8 @@ import app.mygs.core.virtual.Control.*
 import java.util.UUID
 
 /** One ready-made layout per kind, for a landscape phone: no two controls overlap and none sits under ☰ from 640 x 360 dp to 900 x 412 dp. Generated, never stored, never deleted. The K&M mouse area is the right half, under its clicks and scroll. */
-fun defaults(): List<VirtualController> = listOf(
+fun defaults(): List<VirtualController> = READY
+private val READY = listOf(
  VirtualController("default-xbox", Kind.XBOX.label, Kind.XBOX, pad(), GyroSetting()),
  VirtualController("default-ps5", Kind.PS5.label, Kind.PS5, pad() + Touchpad("touchpad", 0.50f, 0.30f, 120f), GyroSetting()),
  VirtualController("default-kbm", Kind.KEYBOARD_MOUSE.label, Kind.KEYBOARD_MOUSE, keyboardMouse(), GyroSetting()),

@@ -72,7 +72,7 @@ impl Pages {
         }
         let has = |b: &Block, key: &str| b.lines.iter().any(|l| l.key.starts_with(key));
         if self.advanced_sources {
-            blocks.retain(|b| !has(b, "src:on:") && !has(b, "src:up:"));
+            blocks.retain(|b| !has(b, "src:on:"));
             for block in &mut blocks {
                 if let Some(id) = block
                     .lines

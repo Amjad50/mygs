@@ -9,8 +9,37 @@ use mygs_store_contract::{ErrorCategory, StoreError, codes};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
+/// How the ids of the core's own setup jobs begin (`runtime_setup`).
+const CORE_JOB: &str = "steam-core";
+
 pub async fn handle(shared: &Arc<Shared>, request: &Map<String, Value>) -> Value {
-    super::store_ops::reply(step(shared, request).await)
+    let result = step(shared, request).await;
+    let full = result.as_ref().is_err_and(|error| {
+        error
+            .downcast_ref::<StoreError>()
+            .is_some_and(|error| error.code == codes::STORAGE_FULL)
+    });
+    let mut reply = super::store_ops::reply(result);
+    if full
+        && let Some(store) = request.get("store").and_then(Value::as_str)
+        && let Ok(added) = Added::of(shared)
+        && let Ok(needed) = added.bytes_needed(store, reason(request))
+    {
+        reply["choice"] = json!({"choice": "free_space", "bytes_needed": needed});
+    }
+    reply
+}
+
+/// The desktop's sign-in runs the `add_store` step too when it downloads a store's support.
+fn reason(request: &Map<String, Value>) -> Reason {
+    if request
+        .get("reason")
+        .is_some_and(|reason| reason == "sign-in")
+    {
+        Reason::SignIn
+    } else {
+        Reason::GameSetup
+    }
 }
 
 async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Value> {
@@ -19,25 +48,37 @@ async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Valu
     mygs_store_contract::StoreId::new(store.as_str()).map_err(anyhow::Error::from)?;
     let job = text("job").map(str::to_owned);
     match text("kind") {
-        Some("add_store") => {
+        // Any other store's support is its components (Epic's Legendary).
+        Some(kind)
+            if kind == "add_store"
+                || kind == "support" && store != crate::resolver::STEAM_STORE =>
+        {
             let added = Added::of(shared)?;
-            // The desktop's sign-in runs this step too when it downloads a store's support.
-            let reason = if text("reason") == Some("sign-in") {
-                Reason::SignIn
-            } else {
-                Reason::GameSetup
-            };
+            let reason = reason(request);
             let reply =
                 super::blocking(move || added.setup_step(&store, job.as_deref(), reason)).await?;
             if reply["done"] == true {
                 super::stores::reload_library(shared, "stores-changed").await;
+                // Play follows at once and must not be told that the set-up is still missing.
+                shared.launch_checks.clear();
             }
             Ok(reply)
         }
         // Steam's support is its standalone core, set up by `steam.runtime.*`.
-        Some("support") if store == crate::resolver::STEAM_STORE => {
+        Some("support") => {
+            // The core comes with Steam's components, so those are first.
+            let added = Added::of(shared)?;
+            let own = job.as_deref().is_some_and(|job| job.starts_with(CORE_JOB));
+            let waits = job.clone().filter(|_| !own);
+            let components = super::blocking(move || {
+                added.setup_step(&store, waits.as_deref(), Reason::GameSetup)
+            })
+            .await?;
+            if components["done"] != true {
+                return Ok(components);
+            }
             let weak = Arc::downgrade(shared);
-            let operation = if job.is_some() {
+            let operation = if own {
                 "runtime.status"
             } else {
                 "runtime.setup"
@@ -49,6 +90,8 @@ async fn step(shared: &Arc<Shared>, request: &Map<String, Value>) -> Result<Valu
                     super::stores::log_sync_failure("steam", &error);
                 }
                 super::stores::reload_library(shared, "stores-changed").await;
+                // Play follows at once and must not be told that the set-up is still missing.
+                shared.launch_checks.clear();
             }
             Ok(reply)
         }
@@ -74,7 +117,7 @@ fn steam_support(status: Value) -> Result<Value> {
     }
     Ok(json!({
         "done": false,
-        "job": job["id"].as_str().unwrap_or("steam-core"),
+        "job": job["id"].as_str().unwrap_or(CORE_JOB),
         // The support job counts in percent.
         "progress": job["progress"].as_f64().map(|percent| percent / 100.),
     }))

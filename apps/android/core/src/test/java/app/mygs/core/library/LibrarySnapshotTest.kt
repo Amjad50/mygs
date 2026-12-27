@@ -22,35 +22,65 @@ class LibrarySnapshotTest {
  }
  private fun host(n:Int)=byteArrayOf(n.toByte()).let{PairedHost(it.joinToString(""){b->"%02x".format(b)}.padEnd(64,'0'),"Host $n","10.0.0.$n:48189",it)}
 
+ private fun own(file:File,id:String)=File(file.parentFile,"library/$id")
+
  @Test fun what_a_host_sent_is_read_back_by_the_next_run(){
   val file=file()
   LibrarySnapshot(file).apply{put("one",body("A"),"e1");put("two",body("B"),null)}
-  assertEquals(mapOf("one" to KeptLibrary(body("A"),"e1"),"two" to KeptLibrary(body("B"),null)),LibrarySnapshot(file).read())
-  // A host no longer paired leaves.
+  val both=mapOf("one" to KeptLibrary(body("A"),"e1"),"two" to KeptLibrary(body("B"),null))
+  assertEquals(both,LibrarySnapshot(file).read())
+  // A host no longer paired leaves, and nothing half written stays.
   LibrarySnapshot(file).keep(setOf("two"))
   assertEquals(setOf("two"),LibrarySnapshot(file).read().keys)
-  assertFalse(File(file.path+".tmp").exists())
+  assertEquals(listOf("two"),own(file,"").list()!!.toList())
  }
 
- @Test fun a_damaged_or_other_version_file_reads_as_nothing_kept(){
+ @Test fun a_damaged_or_other_version_file_costs_only_its_own_hosts_library(){
   val file=file()
   assertTrue(LibrarySnapshot(file).read().isEmpty())
-  file.writeText("{\"version\":1,\"hosts\":{\"one\":");assertTrue(LibrarySnapshot(file).read().isEmpty())
-  file.writeText("""{"version":3,"hosts":{"one":"x"}}""");assertTrue(LibrarySnapshot(file).read().isEmpty())
+  LibrarySnapshot(file).apply{put("one",body("A"),"e1");put("two",body("B"),"e2");put("six",body("C"),"e3")}
+  own(file,"one").writeText("");own(file,"six").writeText("9 e3\n${body("C")}")
+  assertEquals(mapOf("two" to KeptLibrary(body("B"),"e2")),LibrarySnapshot(file).read())
   // It is replaced by the next answer.
   LibrarySnapshot(file).put("one",body("A"),"e1")
   assertEquals(KeptLibrary(body("A"),"e1"),LibrarySnapshot(file).read()["one"])
+  // An id that is no plain name writes no file.
+  LibrarySnapshot(file).put("../out",body("A"),"e1");assertFalse(File(file.parentFile,"out").exists())
  }
 
- @Test fun a_version_1_file_reads_as_bodies_without_an_etag_and_is_written_as_version_2(){
+ @Test fun the_one_file_of_an_older_build_is_read_once_and_replaced(){
+  val hosts=JSONObject().put("one",body("A")).put("two",body("B"))
+  val second=JSONObject().put("one",JSONObject().put("body",body("A")).put("etag","e1")).put("two",JSONObject().put("body",body("B")))
+  for((version,etag) in listOf(1 to null,2 to "e1")){
+   val file=file()
+   file.writeText(JSONObject().put("version",version).put("hosts",if(version==1)hosts else second).toString())
+   val kept=mapOf("one" to KeptLibrary(body("A"),etag),"two" to KeptLibrary(body("B"),null))
+   assertEquals(kept,LibrarySnapshot(file).read())
+   assertFalse("replaced",file.exists());assertEquals(kept,LibrarySnapshot(file).read())
+  }
+ }
+
+ @Test fun an_answer_or_a_host_that_left_before_the_old_file_was_read_stands(){
   val file=file()
-  val v1=JSONObject().put("version",1).put("hosts",JSONObject().put("one",body("A")).put("two",body("B")))
-  file.writeText(v1.toString())
-  assertEquals(mapOf("one" to KeptLibrary(body("A"),null),"two" to KeptLibrary(body("B"),null)),LibrarySnapshot(file).read())
-  // The next answer writes version 2; the other host's body stays.
-  LibrarySnapshot(file).put("one",body("A2"),"e2")
-  assertEquals(2,JSONObject(file.readText()).getInt("version"))
+  fun old()=file.writeText(JSONObject().put("version",1).put("hosts",JSONObject().put("one",body("A")).put("two",body("B"))).toString())
+  old();LibrarySnapshot(file).put("one",body("A2"),"e2")
   assertEquals(mapOf("one" to KeptLibrary(body("A2"),"e2"),"two" to KeptLibrary(body("B"),null)),LibrarySnapshot(file).read())
+  // The old file still there (it could not be replaced): what a host's own file holds is newer.
+  old();assertEquals(KeptLibrary(body("A2"),"e2"),LibrarySnapshot(file).read()["one"])
+  old();LibrarySnapshot(file).keep(setOf("one"));assertEquals(setOf("one"),LibrarySnapshot(file).read().keys)
+ }
+
+ @Test fun an_old_file_that_cannot_be_replaced_is_still_read(){
+  val file=file()
+  file.writeText(JSONObject().put("version",1).put("hosts",JSONObject().put("one",body("A"))).toString())
+  // Something else sits where the folder goes: nothing can be written.
+  File(file.parentFile,"library").writeText("")
+  assertEquals(mapOf("one" to KeptLibrary(body("A"),null)),LibrarySnapshot(file).read());assertTrue(file.exists())
+ }
+
+ @Test fun a_damaged_old_file_is_nothing_kept(){
+  val file=file()
+  for(text in listOf("{\"version\":1,\"hosts\":{\"one\":","""{"version":3,"hosts":{"one":"x"}}""")){file.writeText(text);assertTrue(LibrarySnapshot(file).read().isEmpty())}
  }
 
  @Test fun kept_games_are_not_running_and_a_damaged_body_is_no_games(){
@@ -144,6 +174,48 @@ class LibrarySnapshotTest {
    assertEquals("Kept",model.titles.single().name)
    assertEquals("e1",model.views.single().etag)
   }finally{model.close()}
+ }
+
+ /** The TV's start: the group's status sets the hosts while the kept files are still being read. */
+ @Test fun hosts_set_while_the_kept_files_are_read_still_get_their_games()=kotlinx.coroutines.runBlocking<Unit>{
+  val a=host(1);val b=host(2)
+  val file=file();LibrarySnapshot(file).run{put(a.id,body("Kept"),"e1")}
+  lateinit var model:LibraryModel;var status=false
+  model=LibraryModel({if(status){status=false;model.reload()};listOf(a,b)},{},{it()},LibrarySnapshot(file),deferKept=true,deferHosts=true)
+  try{
+   status=true;model.restoreKept()
+   assertEquals(listOf(a,b),model.views.map{it.host})
+   assertEquals("Kept",model.titles.single().name);assertEquals("e1",model.views.first().etag);assertTrue(model.views.first().libraryKnown)
+   assertEquals("nothing was kept of the other",HostView(b),model.views.last())
+  }finally{model.close()}
+ }
+
+ @Test fun a_hosts_own_answer_and_a_removed_host_win_over_what_was_kept()=kotlinx.coroutines.runBlocking<Unit>{
+  val answers=host(1);val gone=host(2);val away=host(3)
+  val file=file();LibrarySnapshot(file).run{put(answers.id,body("Old"),"e1");put(gone.id,body("Gone"),"e2");put(away.id,body("Kept"),"e3")}
+  val hosts=java.util.concurrent.CopyOnWriteArrayList(listOf(answers,gone,away));val hold=java.util.concurrent.CountDownLatch(1)
+  val main=java.util.concurrent.Executors.newSingleThreadExecutor()
+  lateinit var model:LibraryModel;var status=false
+  model=LibraryModel({
+   val now=hosts.toList()
+   if(status){
+    // While the files are read: one host leaves the group, one answers that it has no games, one does not answer yet.
+    status=false;hosts.remove(gone);model.reload();model.resume()
+    val end=System.currentTimeMillis()+5000
+    while(System.currentTimeMillis()<end&&model.views.none{it.host.id==answers.id&&it.libraryKnown})Thread.sleep(10)
+   }
+   now
+  },{it()},{main.execute(it)},LibrarySnapshot(file),call={h,request->
+   if(h.id==away.id){hold.await(5,java.util.concurrent.TimeUnit.SECONDS);null}
+   else if(JSONObject(request).getString("path")=="/mygs/v1/library")reply(request,200,"""{"games":[]}""") else null
+  },deferKept=true,deferHosts=true)
+  try{
+   status=true;model.restoreKept()
+   assertEquals(listOf(answers.id,away.id),model.views.map{it.host.id})
+   assertEquals("its own empty answer stays",emptyList<Game>(),model.views.first().games);assertTrue(model.views.first().libraryKnown)
+   assertEquals(listOf("Kept"),model.titles.map{it.name})
+   assertEquals("nothing empty was written over it",body("Kept"),LibrarySnapshot(file).read().getValue(away.id).body)
+  }finally{hold.countDown();model.close();main.shutdown()}
  }
 
  @Test fun only_the_latest_queued_merge_publishes_titles()=kotlinx.coroutines.runBlocking<Unit>{

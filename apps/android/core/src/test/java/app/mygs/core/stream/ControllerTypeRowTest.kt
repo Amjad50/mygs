@@ -96,6 +96,9 @@ class ControllerTypeRowTest {
   assertEquals(listOf("Automatic (Switch Pro)") + PAD_CHOICES.drop(1).map{it.label},padChoices("switch_pro").map{it.label})
   assertFalse(padChoices("switch_pro").any{it.value=="switch_pro"})
   assertEquals(PAD_CHOICES,padChoices(null))
+  // A kind that is no choice of its own is still what Automatic picks.
+  val pro=HostGameValues(GameStreamSettings(FakePrefs(),FakePrefs()),{_,_,_,_->reply(200,"""{"values":{"input.virtual_pad":"auto"},"automatic_pad":"switch_pro"}""")},{it()},{60})
+  pro.readControllerType(copy);assertEquals("switch_pro",pro.automaticType(copy))
  }
  @Test fun stepping_quickly_shows_and_saves_only_the_last_pick(){
   val host=Host();val waiting=ArrayDeque<()->Unit>()

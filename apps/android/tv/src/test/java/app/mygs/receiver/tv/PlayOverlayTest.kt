@@ -41,15 +41,15 @@ class PlayOverlayTest {
  }
 
  @Test fun the_overlay_reopens_on_the_last_tab_but_never_on_leave(){
-  assertEquals(PlayTab.SOUND,OverlayPlace.reopen(PlayTab.SOUND))
-  assertEquals(PlayTab.PICTURE,OverlayPlace.reopen(PlayTab.LEAVE))
+  assertEquals(PlayTab.SOUND,PlayTab.reopen(PlayTab.SOUND,phone=false))
+  assertEquals(PlayTab.PICTURE,PlayTab.reopen(PlayTab.LEAVE,phone=false))
   // Each opening starts on the tab's main page.
-  assertFalse(OverlayPlace(OverlayPlace.reopen(PlayTab.INFO)).advanced)
+  assertFalse(OverlayPlace(PlayTab.reopen(PlayTab.INFO,phone=false)).advanced)
  }
 
  @Test fun the_prompt_names_the_pending_rows_on_one_line_and_shows_only_with_one(){
-  assertNull(OverlayPlace.prompt(emptyList()))
-  assertEquals(listOf("Resolution","Hdr"),OverlayPlace.prompt(rows.take(2)))
+  assertNull(restartLines(emptyList()))
+  assertEquals(listOf("Resolution · Hdr",RestartWords.WARNING),restartLines(rows.take(2)))
   assertEquals("Restart game to apply?",RestartWords.TITLE);assertEquals("Later",RestartWords.LATER)
  }
  // Microphone asks for the permission when it is switched on, in Settings or the overlay, and never at Play.

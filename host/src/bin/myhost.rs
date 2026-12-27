@@ -3529,7 +3529,7 @@ mod integrated_launch_tests {
             ),
             (
                 Some(serde_json::json!({"code":"store-failed","category":"internal"})),
-                "This game could not start on the host.",
+                "This game could not start on the host. Try again. If it keeps failing, restart the host.",
             ),
             (None, "host-busy"),
             (
@@ -4090,7 +4090,7 @@ mod leave_tests {
 
 /// A streamed Steam launch that ends while the game loads closes `running`. Only that close
 /// releases the guard's handed-over owner marker and environment lease, so they must be in
-/// `running` before the waits, or admission refuses every later game (B1).
+/// `running` before the waits, or admission refuses every later game.
 #[cfg(test)]
 #[test]
 fn a_launch_that_ends_while_loading_releases_the_steam_owner() {

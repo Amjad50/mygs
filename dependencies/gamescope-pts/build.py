@@ -11,7 +11,7 @@ import tempfile
 HERE=pathlib.Path(__file__).resolve().parent
 REPO=HERE.parents[1]
 STREAMSCOPE_URL = 'https://github.com/my-game-station/streamscope.git'
-STREAMSCOPE_COMMIT = '7ce83c16580ef59b2971e0dfa04b667091ab5ef4'
+STREAMSCOPE_COMMIT = '9ca5ccd3e8557b7645d0beae2127176e7548afc5'
 SUBMODULES=['subprojects/wlroots','subprojects/libliftoff','subprojects/vkroots','subprojects/libdisplay-info','src/reshade','thirdparty/SPIRV-Headers']
 VULKAN_HEADERS_URL='https://github.com/KhronosGroup/Vulkan-Headers.git'
 # Tag -> commit, checked against the clone: a tag can move. Add a loader version after checking its commit.
@@ -178,8 +178,8 @@ def main():
     (pc/'vulkan.pc').write_text(text)
     if not(build/'meson-private/coredata.dat').exists():
         run(meson,'setup',build,source,f'--prefix={prefix}','--buildtype=release','-Dpipewire=enabled','-Dinput_emulation=enabled','-Denable_openvr_support=false','-Denable_gamescope_wsi_layer=true','-Denable_tests=false','-Ddrm_backend=enabled','-Dbenchmark=disabled','-Dwlroots:werror=false',f'-Dc_args=-I{deps}/include',f'-Dcpp_args=-I{deps}/include',env=env)
-    # Reconfigure old private build directories previously built without WSI.
-    run(meson,'configure',build,'-Denable_gamescope_wsi_layer=true',f'-Dc_link_args={RPATH_LINK}',f'-Dcpp_link_args={RPATH_LINK}',f"-Dmygs_test_hooks={'true' if args.test_hooks else 'false'}",env=env)
+    # Reconfigure old private build directories. MyGS takes PNG pictures only; AVIF would bring three video encoders.
+    run(meson,'configure',build,'-Denable_gamescope_wsi_layer=true','-Davif_screenshots=disabled',f'-Dc_link_args={RPATH_LINK}',f'-Dcpp_link_args={RPATH_LINK}',f"-Dmygs_test_hooks={'true' if args.test_hooks else 'false'}",env=env)
     family=output('uname','-m')
     run('ninja','-C',build,f'-j{args.jobs}','src/gamescope','src/gamescopereaper','src/gamescopectl',f'layer/libVkLayer_FROG_gamescope_wsi_{family}.so',env=env)
     stage_runtime(source,build,prefix)

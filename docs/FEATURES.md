@@ -19,10 +19,19 @@ moves in [design](design.md).
 ## Stores
 
 - Steam, Epic Games, GOG and Amazon Games are built in. A store you are not signed in to runs nothing.
-- One account per store on each host. Sign-in happens on the host's own screen, through the store's own page or QR code.
+- One account per store on each host. Sign-in happens on the host's own screen, through the store's own page or QR code. The next step shows at once, also while the store prepares it; a store that only signs in on its page opens its window by itself. What was typed stays in the form until the store has answered and is wiped then: a rejected password keeps the name, a lost connection keeps both. Only the step that needs the store's support waits for it and then goes on by itself; Epic's QR code and GOG's window need none. A download that is asked for meanwhile shows "Preparing game" at once and starts when the support is there; it says when the connection is gone and can be cancelled. Asked for on a phone or TV, its button reads "Downloading" on the phone and "Starting" on the TV, and the device asks that host again by itself, for about ten minutes; leaving the app or playing a game meanwhile only holds it up. Support that is paused in Downloads reads "Paused" and goes on when it is resumed.
   Session secrets are kept in the desktop's Secret Service.
 - MyGS uses each store's own services with your own account and respects what you own. It does not sell anything.
 - Steam games run with or without the Steam app open.
+- MyGS does not carry what each store needs to work: it downloads this support when you sign in. Pressing the store starts
+  the sign-in and the download together, and signing in waits only at the step that needs the support: Steam for its QR code
+  and to send a password, Amazon Games to open its page, Epic Games to finish on its page. GOG never waits. The
+  download goes ahead of games, goes on after a lost connection or a restart, and shows how far it is. For stores you use,
+  a new version is fetched in the background, never while you play, and after an update of MyGS before its restart if
+  there is time. A game download that needs it waits for it.
+- What a Steam game needs to play without the Steam app comes by itself behind the first Steam game you download with
+  MyGS, never while you play, and is tried again later when it fails.
+- Games that the Steam app installed are listed and start through it without any of this.
 
 ## Downloads and storage
 
@@ -77,7 +86,7 @@ moves in [design](design.md).
 ## Phone and TV apps
 
 - The phone app works upright and sideways. A game always plays sideways.
-- MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games.
+- MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
 - All three can update themselves, from a host of the group or from the public releases, whichever has the newer version.
   They look shortly after you open them, when you come back to them and while they stay open, at most every three hours (half an hour after a break) and never
   during a game, and when you ask in Settings › About. "Check for updates" turns off only the looking by itself.

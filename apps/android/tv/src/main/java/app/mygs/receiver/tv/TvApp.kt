@@ -1,5 +1,6 @@
 package app.mygs.receiver.tv
 
+import app.mygs.core.asks.asksFirst
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -51,6 +52,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
+import app.mygs.core.settings.AppLanguage
 import app.mygs.core.art.*
 import app.mygs.core.hosts.*
 import app.mygs.core.library.*
@@ -65,17 +67,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import kotlin.math.roundToInt
 import app.mygs.core.group.GroupController
+import app.mygs.core.settings.DescribedSettings
 import app.mygs.core.settings.GameStreamSettings
 import app.mygs.core.settings.HostGameValues
 import app.mygs.core.updates.ClientUpdates
 import app.mygs.core.panel.PageReadCache
 import app.mygs.core.settings.ClientSettings
-import app.mygs.core.join.Roster
-import app.mygs.core.join.parseRoster
-import app.mygs.core.join.CloseWay
-import app.mygs.core.join.closeUnpaired
-import app.mygs.core.join.closeGame as mygsCloseGame
-import app.mygs.core.join.swapPlayers as mygsSwapPlayers
 import app.mygs.core.panel.PageFeature
 import app.mygs.core.asks.AskCenter
 import app.mygs.core.asks.HostNotices
@@ -143,6 +140,11 @@ class TvNav(private val home:Boolean=HOME_APP) {
  var overlayFrom:FocusRequester?=null
  /** Raised by [goHome] on the Apps row: Home scrolls its rows back to their start and focuses the first app. */
  var homeReset by mutableStateOf(false)
+ /** What is open in or over the screen: who takes Back, what keeps focus and what hides the screen. */
+ val layers=Layers()
+ internal val search=Layer(over=true)
+ internal val notices=Layer(over=true)
+ internal val shortcuts=Layer(over=true){shortcutsOpen=false;true}
  fun openBarSearch(){searchFrom=barSearch;searchOpen=true}
  /** What the system search looks through: everything, or only apps or games when a row's Search tool opened it ([RowTools]). */
  var searchScope by mutableStateOf(SearchScope.ALL)
@@ -150,19 +152,19 @@ class TvNav(private val home:Boolean=HOME_APP) {
  var filterAsk by mutableStateOf<FilterAsk?>(null)
  /** The Games row's tools are open; the row's title on Home slides with them. */
  val shelfTools=mutableStateOf(false)
- /** The bell, so the cards grow out of it ([noticesFrom], its bounds) and give focus back to it. */
- val bell=FocusRequester();var noticesFrom:androidx.compose.ui.geometry.Rect?=null
+ /** The bell, so the cards give focus back to it. */
+ val bell=FocusRequester()
  /** The bell's cards are open over the screen (Select, the bell, or Back held on a question). */
- var noticesOpen by mutableStateOf(false)
+ var noticesOpen:Boolean get()=notices.open;set(v)=layers.set(notices,v)
  /** A question's toast is on screen, so Back held opens the notifications ([questionBack]). */
  var questionUp=false
  internal val questionBack=QuestionBack()
- var shortcutsOpen by mutableStateOf(false)
+ var shortcutsOpen:Boolean get()=shortcuts.open;set(v)=layers.set(shortcuts,v)
  val shortcutsScroll=androidx.compose.foundation.ScrollState(0)
  /** How far the cards are in (0 to 1), read in the bar's layer alone; set by the cards while they are composed. */
  var noticesShade by mutableStateOf<()->Float>({0f})
  /** The system search (X, or Search in the bar) is open over the screen. */
- var searchOpen by mutableStateOf(false)
+ var searchOpen:Boolean get()=search.open;set(v)=layers.set(search,v)
  /** A settings row the system search chose (category id, row key); Settings opens on it once. */
  var settingsTarget by mutableStateOf<Pair<String,String>?>(null)
  /**
@@ -196,22 +198,14 @@ class TvNav(private val home:Boolean=HOME_APP) {
  var inTabs=false
  /** Raised when the window gains focus: screens put focus back where it belongs. */
  var windowFocus by mutableStateOf(0)
- /** A screen with its own steps (a join request, an edit) answers Back first; true when it did. */
- var onBack:(()->Boolean)?=null
- /** A side panel is open over the screen: the screen's own items leave focus inside it. */
- var panelOpen=false;set(v){field=v;panelShown=v}
- /** [panelOpen] for drawing alone (a toast's hint), so its other readers do not recompose. */
- var panelShown by mutableStateOf(false);private set
+ /** A side panel or an item's menu is open. */
+ val panelOpen get()=layers.over(except=listOf(search,notices,shortcuts))
  /** The player's seat that has focus, 0 to 3: LB and RB move that player and leave the tab alone. Null: none. */
  var seat:Int?=null
  /** Anything is open over the screen (a side panel, the search, the notifications): shortcuts and remembered focus wait. */
- val overlayOpen get()=panelOpen||searchOpen||noticesOpen||shortcutsOpen
- /** The search or the notifications are open: B closes them before any screen's [onBack] answers. */
- var closeSearch:(()->Unit)?=null
- fun goBack():Boolean{
-  if(shortcutsOpen){shortcutsOpen=false;return true}
-  return closeSearch?.let{it();true}?:(onBack?.invoke()==true||back())
- }
+ val overlayOpen get()=layers.over()
+ /** One Back. Its caller plays the cue; the layers it reaches never do. */
+ fun goBack()=layers.back()||back()
  fun go(r:Route){forward=true;show(stack+r)}
  fun home(t:Tab){
   val from=(stack.first() as? Route.Home)?.tab
@@ -219,13 +213,11 @@ class TvNav(private val home:Boolean=HOME_APP) {
   if(t==Tab.LIBRARY&&from!=Tab.LIBRARY)homeAgain()
  }
  /**
-  * Shows [next]. Home stays composed under the other pages ([KeptHome]), so leaving it drops what Home set
-  * for itself: its Back hook (the next page sets its own); coming back to it, its remembered item
+  * Shows [next]. Home stays composed under the other pages ([KeptHome]): coming back to it, its remembered item
   * takes focus again ([windowFocus]), as a newly composed Home's did.
   */
  private fun show(next:List<Route>){
   val home=Route.Home(Tab.LIBRARY)
-  if(top==home&&next.last()!=home)onBack=null
   val again=top!=home&&next.last()==home
   stack=next
   if(again)windowFocus++
@@ -396,7 +388,7 @@ class TvApp internal constructor(
  var homePresented by mutableStateOf(false)
  private var playback by mutableStateOf<TvPlayer?>(null)
  val player:TvPlayer get()=playback?:makePlayer().also{player->
-  player.closeOnHost={id,live->closeGame(id,live){why->if(why!=null){player.closeFailed(why);ui.cue(Cue.ERROR)}}}
+  player.closeOnHost={id,live->running.close(id,live){why->if(why!=null){player.closeFailed(why);ui.cue(Cue.ERROR)}}}
   playback=player
  }
  fun existingPlayer()=playback
@@ -427,45 +419,39 @@ class TvApp internal constructor(
   else{asks.leave();startGame(title,game,launchAction)}
  }
  private fun startLate(title:Title,game:Game,launchAction:String?=null)=unlessPlaying({existingPlayer()?.active==true}){startGame(title,game,launchAction)}
- /** What the hosts whose game page is open run now, by host id ([pollRoster]): the page's Now playing. */
- var rosters by androidx.compose.runtime.mutableStateOf(mapOf<String,Roster>());private set
- /** Asks [hostId] for its running game, on the model's threads. */
- fun pollRoster(hostId:String)=model.submit{
-  val r=model.feature(hostId,"GET","/mygs/v1/controller-session")?.takeIf{it.status==200}?.let{parseRoster(org.json.JSONObject(String(it.body)))}
-  ui.post{rosters=if(r==null)rosters-hostId else rosters+(hostId to r)}
- }
- /** Close game on the game page: the game running on [hostId], whichever device shows it, over [live] when this one plays it; [done] gets null or why not. */
- fun closeGame(hostId:String,live:CloseWay?=null,done:(String?)->Unit){
-  val h=model.host(hostId)?:return closeUnpaired(live,done)
-  // Shown as closed at once; the host's answer can take as long as its cloud saves.
-  val game=model.views.firstOrNull{it.host.id==hostId}?.games?.firstOrNull{it.isPlaying}?.name.orEmpty()
-  model.closed(hostId);rosters=rosters-hostId
-  mygsCloseGame(h,game,live){why->if(why!=null)model.closeFailed(hostId) else model.refresh();done(why);pollRoster(hostId)}
- }
- /** Swap players [a] and [b] of the game running on [hostId], as of its last roster; [done] gets null or why not. */
- fun swapPlayers(hostId:String,a:Int,b:Int,done:(String?)->Unit){
-  val h=model.host(hostId)?:return done("The host is no longer paired")
-  val r=rosters[hostId]?:return done("The game is no longer running")
-  mygsSwapPlayers(h,r,a,b){done(it);pollRoster(hostId)}
- }
+ /** What the hosts whose game page is open run now: the page's Now playing. */
+ val running=Rosters(model,ui.post)
+ val rosters get()=running.all
 
- private fun onlineHosts()=model.views.filter{it.status==HostStatus.ONLINE}.map{it.host.id to it.host.name}
  /** The hosts' open questions, read through [call]: an answer's message goes under the bell, and Play again when the host says so. */
  internal fun askCenter(call:PageFeature,seen:Collection<String> = emptyList(),keepSeen:(List<String>)->Unit={})=
-  AskCenter(call,::onlineHosts,model::submit,ui.post,{existingPlayer()?.active==true},seen,keepSeen,{a,d->
+  AskCenter(call,model::onlineHosts,model::submit,ui.post,{existingPlayer()?.active==true},seen,keepSeen,{a,d->
    d.message?.let{model.notify?.invoke(a.hostId,"ask:${a.ask.id}",it)}
    if(d.play)copyOf(model.titles,a)?.let{(title,game)->startLate(title,game)}
   },{ui.cue(Cue.ERROR)},{ms,run->android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(run,ms)})
  /** The questions and the group's join request. Set again only by the debug preview, as [group]. */
  var asks by mutableStateOf(askCenter(model::pageFeature,seenAsks,keepAsks));internal set
  /** The hosts' other notifications, and when both are read. */
- val hostNotices=HostNotices(model::pageFeature,::onlineHosts,model::submit,ui.post){asks.refresh(it)}
+ val hostNotices=HostNotices(model::pageFeature,model::onlineHosts,model::submit,ui.post){asks.refresh(it)}
  val askReads get()=AskReads(asks,hostNotices){existingPlayer()?.active==true}
  /** When the join request came (unix ms): the bell's dot goes by it. */
  var joinSince by mutableStateOf(0L)
 
  /** What this TV can decode, published after the worker finishes the MediaCodecList query. */
  var support by mutableStateOf<DecodeSupport?>(null)
+
+ private var described:DescribedSettings?=null
+ private var pagesRead:String?=null
+ /** The host-described Settings pages: one model for Settings and the search. */
+ fun described(context:android.content.Context)=described?:tvDescribed(this,context).also{described=it}
+ /** Settings closed: what a host refused is marked for that visit alone, so the next one starts from the kept pages. */
+ internal fun settingsClosed(){described=null}
+ /** For the search: every page is asked for until a host has served one in this language, for rows only a newer host knows. Settings asks for the one it shows. */
+ internal fun readPages(context:android.content.Context){
+  val d=described(context);val language=AppLanguage.tag
+  if(pagesRead==language&&d.host!=null||model.onlineHosts().isEmpty())return
+  pagesRead=language;SERVED_PAGES.forEach(d::load)
+ }
 }
 
 internal fun shoulderHome(route:Route,overlay:Boolean)=(route as? Route.Home).takeUnless{overlay}
@@ -495,7 +481,8 @@ fun TvRoot(app:TvApp){
     // The controller under test never gets here: the activity reads it, and swallows the rest of the hold that ends the test.
     Key.ButtonB->{
      if(down){if(e.nativeKeyEvent.repeatCount==0)bDown[0]=true}
-     else if(bDown[0]){bDown[0]=false;app.ui.cue(Cue.BACK);if(!nav.goBack())app.exit()}
+     // A release Android cancelled (the window lost focus) or an unplugged pad's is no Back.
+     else if(bDown[0]){bDown[0]=false;if(!e.nativeKeyEvent.isCanceled){app.ui.cue(Cue.BACK);if(!nav.goBack())app.exit()}}
      true
     }
     Key.ButtonX->{
@@ -534,7 +521,8 @@ fun TvRoot(app:TvApp){
    androidx.compose.runtime.CompositionLocalProvider(LocalFrost provides frost,LocalHomeFrost provides homeFrost,
     LocalNotices provides notices,LocalStartEffects provides effects){
    Box(Modifier.fillMaxSize()){
-   Box(Modifier.fillMaxSize().then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
+   // Fully covered, it draws nothing. At alpha 0 its layers stay recorded, so the first frame of the close only shows them.
+   Box(Modifier.fillMaxSize().graphicsLayer{if(nav.layers.covered())alpha=0f}.then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
    Box(Modifier.fillMaxSize().then(homeFrost.run{Modifier.backdropFrost()})){Backdrop(app)}
    Column(Modifier.fillMaxSize().padding(start=Tv.SafeX,end=Tv.SafeX,top=Tv.SafeY)){
     val top=nav.top
@@ -594,6 +582,12 @@ private fun OverlayFocusReturn(nav:TvNav){
  }
 }
 
+/**
+ * Whether an open layer hides all of the screen: all the way in ([progress] 1), and drawn on an opaque ground
+ * ([frost], how far its frosted copy is in: a failed copy leaves a dim the screen shows through).
+ */
+internal fun coversScreen(progress:Float,frost:Float=1f)=progress>=1f&&frost>=1f
+
 /** Whether X opens the Launcher's search on this page. */
 internal fun xSearches(top:Route,homeRow:HomeRow)=top is Route.Home&&(top.tab!=Tab.LIBRARY||homeRow!=HomeRow.GAMES)
 
@@ -636,7 +630,9 @@ private fun KeptHome(app:TvApp,shown:Boolean,motion:()->PageMotion){
  }
  val now=androidx.compose.runtime.rememberUpdatedState(shown)
  val placed=remember{androidx.compose.runtime.derivedStateOf{keptHomePlaced(now.value,fade.value)}}
- CompositionLocalProvider(LocalPageHidden provides remember{{!now.value}},LocalLightsStill provides !placed.value){
+ // Off screen, or fully under an open layer, its lights ask for no frames.
+ val still by remember{androidx.compose.runtime.derivedStateOf{!placed.value||app.nav.layers.covered()}}
+ CompositionLocalProvider(LocalPageHidden provides remember{{!now.value}},LocalLightsStill provides still){
   Box(Modifier.fillMaxSize().layout{m,c->val p=m.measure(c);layout(p.width,p.height){
    // Hidden, it is placed far off screen, not left unplaced: Compose releases an unplaced node's layers, so showing it
    // again recorded every one anew (round 3: one 324 ms frame). Off both axes, so no focus beam from the page reaches it.
@@ -778,7 +774,7 @@ private fun TopBar(app:TvApp,active:Tab,modifier:Modifier=Modifier){
  val cached=Modifier.layout{m,c->
   val sx=Tv.SafeX.roundToPx();val sy=BAR_SPILL.roundToPx();val p=m.measure(spilled(c,sx,sy))
   layout((p.width-2*sx).coerceAtLeast(0),(p.height-sy).coerceAtLeast(0)){p.place(-sx,0)}
- }.then(LocalHomeFrost.current?.run{Modifier.aroundMenu(outset=16.dp)}?:Modifier)
+ }.then(LocalHomeFrost.current.run{Modifier.aroundMenu(outset=16.dp)})
   .graphicsLayer{alpha=1f-nav.noticesShade();compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.Offscreen}
   .padding(start=Tv.SafeX,end=Tv.SafeX,bottom=BAR_SPILL)
  Row(modifier.fillMaxWidth().then(cached).height(BAR_H)

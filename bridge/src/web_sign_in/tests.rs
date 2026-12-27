@@ -533,18 +533,32 @@ async fn the_window_chooses_the_web_page_and_sends_the_finish_once_then_only_con
                 json!({"input":"choose","method":"web_page"}),
                 json!({"step":"web_page","url":LOGIN_URL,"finish_prefix":page().finish.as_str(),"navigation":{"public_https":true}}),
             ),
+            // The store's support is still on its way: the same answer again.
             2 => (
+                json!({"input":"web_page","finish_url":FINISH}),
+                serde_json::Value::Null,
+            ),
+            3 => (
                 json!({"input":"web_page","finish_url":FINISH}),
                 json!({"step":"waiting"}),
             ),
-            3 => (
+            4 => (
                 json!({"input":"continue"}),
-                json!({"step":"done","account":{"state":"connected"}}),
+                json!({"step":"done","account":{"state":"offline","name":"Robin"}}),
             ),
             _ => panic!("unexpected request"),
         };
         assert_eq!(payload, json!({"store":"fixture","input":input}));
-        Box::pin(async move { Ok(reply) })
+        Box::pin(async move {
+            if reply.is_null() {
+                let refused =
+                    json!({"error":{"category":"conflict","code":"store-support-required"}});
+                return Err(crate::bridge::TypedError::from_reply(&refused)
+                    .unwrap()
+                    .into());
+            }
+            Ok(reply)
+        })
     });
     let snapshot = manager
         .start(
@@ -561,7 +575,7 @@ async fn the_window_chooses_the_web_page_and_sends_the_finish_once_then_only_con
         terminal_status(&manager, &snapshot.id).await.state,
         "connected"
     );
-    assert_eq!(requests.load(Ordering::SeqCst), 4);
+    assert_eq!(requests.load(Ordering::SeqCst), 5);
     manager.cancel_active().await;
 }
 
@@ -654,4 +668,33 @@ async fn primary_close_immediately_blocks_late_provider_windows() {
     assert!(!session.popup(&page(), &url("about:blank")));
     assert_eq!(manager.status(&snapshot.id).unwrap().state, "cancelled");
     manager.cancel_active().await;
+}
+
+/// The page gives its answer once, so it outlives a long download, and the store still has its
+/// whole time after that.
+#[tokio::test(start_paused = true)]
+async fn the_wait_for_a_stores_support_is_not_the_exchanges() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let request: Requester = Arc::new(move |_, payload| {
+        assert_eq!(payload["input"]["finish_url"], FINISH);
+        let call = counted.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            if call < 300 {
+                let refused =
+                    json!({"error":{"category":"conflict","code":"store-support-required"}});
+                return Err(crate::bridge::TypedError::from_reply(&refused)
+                    .unwrap()
+                    .into());
+            }
+            tokio::time::sleep(EXCHANGE_LIFETIME - Duration::from_secs(5)).await;
+            Ok(json!({"step":"done","account":{"state":"connected"}}))
+        })
+    });
+    let first = |url: String| json!({"input":"web_page","finish_url":url});
+    let outcome = super::authorizer(request, "fixture".into(), first)(FINISH.into()).await;
+    assert!(matches!(outcome, Outcome::Connected));
+    let never: Requester = Arc::new(|_, _| Box::pin(std::future::pending()));
+    let outcome = super::authorizer(never, "fixture".into(), first)(FINISH.into()).await;
+    assert!(matches!(outcome, Outcome::TimedOut));
 }

@@ -278,7 +278,7 @@ fn acknowledged(reply: AppliedReply, destinations: &BTreeMap<String, Destination
         }
         _ => false,
     });
-    // Task 2 filters Applied fields against the request and decodes their wire types.
+    // The session channel has already checked the applied fields against the request.
     LiveResult {
         applied: reply.applied,
         values,

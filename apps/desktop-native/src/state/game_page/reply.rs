@@ -112,11 +112,6 @@ impl GamePage {
                 }
 
                 self.busy = false;
-                let (title, local) = self
-                    .last
-                    .as_ref()
-                    .map(|l| (l.game.title.clone(), l.game.host_id == "local"))
-                    .unwrap_or_default();
                 if let Some(last) = &self.last
                     && !last.local
                 {
@@ -129,7 +124,7 @@ impl GamePage {
                 if self.recover(&failure, &error["choice"]) {
                     return self.epic_update_size().into_iter().collect();
                 }
-                self.launch_failed(failure, &title, local);
+                self.launch_failed(failure);
             }
             (then @ (Then::Policy(_) | Then::Suggestion(_) | Then::InstallTool(_)), result) => {
                 return self.recovered(then, result);
@@ -231,6 +226,39 @@ impl GamePage {
                         )];
                     }
                     Err(error) => self.notify(sentence(&error), true),
+                }
+            }
+            (Then::Asked(key), Ok(queued)) => {
+                let Some(asked) = self.asked.get_mut(&key) else {
+                    return Vec::new();
+                };
+                if asked.cancelled {
+                    let mut cancel = json!({"id": queued["id"], "keepData": false});
+                    if let Some(host) = asked.payload.get("hostId") {
+                        cancel["hostId"] = host.clone();
+                    }
+                    self.asked.remove(&key);
+                    return vec![request(Then::Ignore, "jobs.cancel", cancel)];
+                }
+                asked.queued = true;
+                let (title, job) = (asked.shown.title.clone(), asked.job.clone());
+                let then = Then::Queued(title.unwrap_or_default(), job);
+                return self.reply(then, Ok(Value::Null));
+            }
+            // The store's support is still loading on the host, which has waited a while for it:
+            // no failure, so it is asked again (`ask_again`) until it takes the job.
+            (Then::Asked(key), Err(error)) if error["code"] == "store-support-required" => {
+                self.asked
+                    .retain(|of, asked| *of != key || !asked.cancelled);
+                return Vec::new();
+            }
+            (Then::Asked(key), Err(error)) => {
+                if self
+                    .asked
+                    .remove(&key)
+                    .is_some_and(|asked| !asked.cancelled)
+                {
+                    self.notify(sentence(&error), true);
                 }
             }
             (Then::Queued(title, job), Ok(_)) => {

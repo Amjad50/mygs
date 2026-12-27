@@ -29,21 +29,21 @@ pub(super) async fn desktop_mode(
     monitor.map(|(_, size)| size)
 }
 
-/// Whether a launch asks for this display's own size: Current display, or a game's own
-/// Follow the game (`auto`), which starts at this display's size and follows.
-pub(super) fn asks_current_display(options: &Value) -> bool {
+fn names_current_display(options: &Value) -> bool {
     options["currentResolution"] == true
         || options["followGame"] == true
         || matches!(options["resolution"].as_str(), Some("current" | "auto"))
-        || !options["width"].is_u64()
-        || !options["height"].is_u64()
+}
+
+/// Whether a launch asks for this display's own size: Current display, or a game's own
+/// Follow the game (`auto`), which starts at this display's size and follows.
+pub(super) fn asks_current_display(options: &Value) -> bool {
+    names_current_display(options) || !options["width"].is_u64() || !options["height"].is_u64()
 }
 
 /// Resolve the playing window's current display before either launch path.
 pub(super) fn apply_current_display(options: &mut Value, current: Option<[u32; 2]>) {
-    let explicit_current = options["currentResolution"] == true
-        || options["followGame"] == true
-        || matches!(options["resolution"].as_str(), Some("current" | "auto"));
+    let explicit_current = names_current_display(options);
     let follow = options["followGame"] == true || options["resolution"] == "auto";
     let Some(options) = options.as_object_mut() else {
         return;
@@ -75,11 +75,15 @@ pub(super) fn apply_current_display(options: &mut Value, current: Option<[u32; 2
     }
 }
 
-pub(super) fn local_launch_request(game: &str, options: &Value) -> Result<Value> {
+fn check_game(game: &str) -> Result<()> {
     ensure!(
         !game.is_empty() && game.len() <= 512 && !game.chars().any(char::is_control),
         "invalid game ID"
     );
+    Ok(())
+}
+pub(super) fn local_launch_request(game: &str, options: &Value) -> Result<Value> {
+    check_game(game)?;
     let mut target = serde_json::Map::new();
     let fps = super::registry_default("display.fps")
         .as_u64()
@@ -188,10 +192,7 @@ fn fixed_options(o: &Value) -> Value {
 
 fn receiver_play_args(game: &str, resume: bool, o: &Value) -> Result<Vec<String>> {
     let o = &fixed_options(o);
-    ensure!(
-        !game.is_empty() && game.len() <= 512 && !game.chars().any(char::is_control),
-        "invalid game ID"
-    );
+    check_game(game)?;
     let mut a = vec![if resume {
         "resume".into()
     } else {
@@ -584,17 +585,6 @@ pub(super) async fn read_startup<R: tokio::io::AsyncRead + Unpin>(reader: &mut R
         }
     }
 }
-/// The launch stages a host may name (`mygs_library::log::LAUNCH_STAGES`).
-const LAUNCH_STAGES: [&str; 8] = [
-    "checking",
-    "starting_steam",
-    "signing_in",
-    "setting_up_steam",
-    "installing_requirements",
-    "syncing_saves",
-    "starting_game",
-    "playing",
-];
 /// Only the owned receiver's versioned progress frames are accepted here: v1 with its two
 /// keys, or v2/v3 with its five (stage names and the note are checked), and a preparing frame
 /// with a store update's `progress` (0 to 1) as a sixth (launch-update-progress-v1).
@@ -603,7 +593,10 @@ pub(super) fn startup_progress(value: &Value) -> Result<Option<&str>> {
         return Ok(None);
     }
     let keys = value.as_object().map_or(0, |o| o.len());
-    let stage = |v: &Value| v.as_str().is_some_and(|s| LAUNCH_STAGES.contains(&s));
+    let stage = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| mygs_library::log::LAUNCH_STAGES.contains(&s))
+    };
     let ready_wait = value["mygs_launch_progress"] == mss_transport::GAME_READY_PROGRESS_VERSION
         && value["phase"] == "starting"
         && value["stage"] == "starting_game";
@@ -707,7 +700,7 @@ pub(super) async fn watch_receiver_startup<R: tokio::io::AsyncRead + Unpin + Sen
             tokio::spawn(watch_receiver_output(output, report));
         }
         Err(error) => {
-            let cleanup = stop_child(true).await;
+            let cleanup = stop_receiver().await;
             if let Ok(mut status) = report.lock() {
                 status.phase = "failed".into();
                 status.refusal = error.downcast_ref::<TypedError>().cloned();
@@ -1020,7 +1013,7 @@ pub(super) async fn start_receiver(mut command: Command, keys: &[u8]) -> Result<
         }
         Err(error) => {
             // Reap this exact child; a rejected launch is not a running receiver.
-            let cleanup = stop_child(true).await;
+            let cleanup = stop_receiver().await;
             let message = if let Ok(mut report) = report.lock() {
                 let message = if error.to_string()
                     == "receiver exited before launch acknowledgement"
@@ -1049,87 +1042,43 @@ pub(super) async fn start_receiver(mut command: Command, keys: &[u8]) -> Result<
 }
 /// Allows the host's shutdown deadline and time for the process to exit.
 pub const BACKEND_STOP: Duration = Duration::from_secs(115);
-// Management reads can warm the backend without the dispatch mutation gate.
-// Keep Child ownership stable across every host start/stop entry point.
+// Management reads can start the host without the dispatch mutation gate.
 pub(super) static BACKEND_LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-pub(super) async fn stop_child(receiver: bool) -> Result<()> {
-    let _backend_lifecycle = if receiver {
-        None
-    } else {
-        Some(BACKEND_LIFECYCLE.lock().await)
+/// Stops the receiver, if one runs, and waits until it has exited.
+pub(super) async fn stop_receiver() -> Result<()> {
+    let Some(mut child) = lock()?.receiver.take() else {
+        return Ok(());
     };
-    let child = {
-        let mut s = lock()?;
-        if receiver {
-            s.receiver.take()
-        } else {
-            s.backend.take()
+    if let Ok(mut report) = lock()?.receiver_report.lock() {
+        report.phase = "stopping".into();
+    }
+    let result: Result<std::process::ExitStatus> = async {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
         }
-    };
-    if let Some(mut child) = child {
-        if receiver && let Ok(mut report) = lock()?.receiver_report.lock() {
-            report.phase = "stopping".into();
+        let pid = child.id().context("missing child PID")?;
+        let signalled = unsafe { libc::kill(pid as i32, libc::SIGINT) };
+        ensure!(signalled == 0, "could not signal owned child");
+        tokio::time::timeout(Duration::from_secs(20), child.wait())
+            .await
+            .context("owned process has not acknowledged shutdown; retry")?
+            .map_err(Into::into)
+    }
+    .await;
+    match result {
+        Ok(status) => {
+            if let Ok(mut report) = lock()?.receiver_report.lock() {
+                report.phase = "stopped".into();
+                report.exit_code = status.code();
+            }
+            note_receiver_running(false);
+            Ok(())
         }
-        let result: Result<std::process::ExitStatus> = async {
-            if let Some(status) = child.try_wait()? {
-                return Ok(status);
-            }
-            if !receiver {
-                // The host stops its sessions, hosting and adapters, then exits.
-                // `shutdown` has its own deadline; a failed request
-                // falls through to SIGTERM, which the host handles the same way.
-                if owned_control(
-                    "shutdown",
-                    child.id().context("missing child PID")?,
-                    Duration::from_secs(30),
-                )
-                .await
-                .is_ok()
-                    && let Ok(status) = tokio::time::timeout(BACKEND_STOP, child.wait()).await
-                {
-                    return status.map_err(Into::into);
-                }
-            }
-            let pid = child.id().context("missing child PID")?;
-            let signalled = unsafe {
-                libc::kill(
-                    pid as i32,
-                    if receiver {
-                        libc::SIGINT
-                    } else {
-                        libc::SIGTERM
-                    },
-                )
-            };
-            ensure!(signalled == 0, "could not signal owned child");
-            tokio::time::timeout(Duration::from_secs(20), child.wait())
-                .await
-                .context("owned process has not acknowledged shutdown; retry")?
-                .map_err(Into::into)
-        }
-        .await;
-        match result {
-            Ok(status) => {
-                if receiver && let Ok(mut report) = lock()?.receiver_report.lock() {
-                    report.phase = "stopped".into();
-                    report.exit_code = status.code();
-                }
-                if receiver {
-                    note_receiver_running(false);
-                }
-            }
-            Err(error) => {
-                let mut s = lock()?;
-                if receiver {
-                    s.receiver = Some(child)
-                } else {
-                    s.backend = Some(child)
-                };
-                return Err(error);
-            }
+        Err(error) => {
+            lock()?.receiver = Some(child);
+            Err(error)
         }
     }
-    Ok(())
 }
 pub(super) fn executable_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;

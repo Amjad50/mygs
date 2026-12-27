@@ -1496,3 +1496,30 @@ fn a_recomps_page_and_copies_carry_its_name_and_ask_for_its_picture() {
         .sent(&game, "data:image/svg+xml;base64,PHN2Zy8+");
     assert!(icons::has_badge(&app, &game));
 }
+
+#[test]
+fn a_pressed_download_shows_that_it_is_on_its_way_and_keeps_its_place() {
+    let store = json!({"identity": {"id": "shop", "name": "Shop"}, "source": "shop",
+        "capabilities": {"supported": ["download"]}});
+    let mut app = app_with(json!([{"id": "shop:7", "source_id": "7", "title": "Game",
+        "source": "shop", "store": "shop", "installed": false}]));
+    let stores = Ok(json!({"stores": [store]}));
+    let _ = app.update(Message::Game(Msg::Reply(Then::Stores, stores)));
+    open(&mut app, "local:shop:7");
+    app.focus.focus("game:download");
+    let says = |app: &App| {
+        let words = crate::test_support::texts(app.view());
+        words.iter().any(|w| w == "Preparing game")
+    };
+    assert!(!says(&app));
+    let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
+    assert!(says(&app));
+    assert_eq!(app.focus.focused.as_deref(), Some("game:download"));
+    let game = app.library.games[0].clone();
+    assert!(crate::views::library::download::job_for(&app, &game).is_some());
+    let _ = app.update(Message::Navigate(InputMode::Controller, "right"));
+    assert_eq!(app.focus.focused.as_deref(), Some("game:cancel"));
+    let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
+    assert!(!says(&app));
+    assert_eq!(app.focus.focused.as_deref(), Some("game:download"));
+}

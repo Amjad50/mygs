@@ -130,7 +130,12 @@ pub async fn handle(shared: &Arc<Shared>, request: &Value) -> Value {
         }
         let context: Arc<dyn OwnerContext> = Arc::new(HeadlessContext(shared.clone()));
         if operation.starts_with("compatibility.environment.") {
-            crate::operations::environment::dispatch(context.as_ref(), operation, payload).await
+            let done =
+                crate::operations::environment::dispatch(context.as_ref(), operation, payload)
+                    .await?;
+            // A setup that was reset can start its game again.
+            shared.reload.notify_one();
+            Ok(done)
         } else if operation.starts_with("steam.native-saves.") {
             crate::operations::native_saves::dispatch(context, operation, payload).await
         } else {

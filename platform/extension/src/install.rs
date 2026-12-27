@@ -154,6 +154,18 @@ impl std::fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// Error a `Fetch` returns when asking again would get the same answer.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the server refused the download")
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// Error a `Fetch` returns on HTTP 403 or 429: stop asking until `until` (Unix seconds), when
 /// the server said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,6 +333,18 @@ pub trait Fetch {
         progress(fs::metadata(dest).map_or(0, |m| m.len()));
         Ok(())
     }
+    /// `file_progress` that goes on after the bytes `dest` already holds and leaves them there
+    /// when it fails or stops. The caller checks the whole file. The default starts over.
+    fn resume(
+        &self,
+        url: &str,
+        dest: &Path,
+        limit: u64,
+        progress: &dyn Fn(u64),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        self.file_progress(url, dest, limit, progress, cancelled)
+    }
 }
 
 fn unix_now() -> u64 {
@@ -396,6 +420,66 @@ impl Curl {
             .args(["-H", accept, "-H", "User-Agent: mygs"]);
         c
     }
+
+    /// Runs `command`, which writes `dest`, and reports the size of `dest` meanwhile. Gives
+    /// curl's status and what it said.
+    fn watch(
+        mut command: Command,
+        dest: &Path,
+        progress: &dyn Fn(u64),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(std::process::ExitStatus, String)> {
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("curl is required")?;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Cancelled.into());
+            }
+            progress(fs::metadata(dest).map_or(0, |m| m.len()));
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        let mut stderr = String::new();
+        if let Some(mut e) = child.stderr.take() {
+            use std::io::Read;
+            let _ = e.read_to_string(&mut stderr);
+        }
+        Ok((status, stderr))
+    }
+
+    /// The arguments that go on after the bytes `dest` holds. A connection that brings nothing
+    /// for ten seconds ends, so the next try can go on.
+    fn resume_command(url: &str, dest: &Path, limit: u64) -> Command {
+        let mut command = Self::command(limit, "14400", url_forge(url));
+        command
+            .args(["--continue-at", "-", "--connect-timeout", "15"])
+            .args(["--speed-limit", "1", "--speed-time", "10"])
+            .arg("-o")
+            .arg(dest)
+            .arg("--")
+            .arg(url);
+        command
+    }
+}
+
+/// Whether curl's end is an answer that trying again does not change: an HTTP 4xx other than
+/// "try later" (408, 429), or a file larger than it may be (63).
+fn refused(status: Option<i32>, stderr: &str) -> bool {
+    let http = || {
+        let (_, code) = stderr.split_once("returned error: ")?;
+        code.get(..3)?.parse::<u16>().ok()
+    };
+    status == Some(63)
+        || status == Some(22)
+            && http().is_some_and(|code| (400..500).contains(&code) && ![408, 429].contains(&code))
 }
 
 impl Fetch for Curl {
@@ -450,32 +534,34 @@ impl Fetch for Curl {
         progress: &dyn Fn(u64),
         cancelled: &dyn Fn() -> bool,
     ) -> Result<()> {
-        let mut child = Self::command(limit, "3600", url_forge(url))
-            .arg("-o")
-            .arg(dest)
-            .arg("--")
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("curl is required")?;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if cancelled() {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Cancelled.into());
-            }
-            progress(fs::metadata(dest).map_or(0, |m| m.len()));
-            std::thread::sleep(Duration::from_millis(250));
-        };
-        let mut stderr = String::new();
-        if let Some(mut e) = child.stderr.take() {
-            use std::io::Read;
-            let _ = e.read_to_string(&mut stderr);
+        let mut command = Self::command(limit, "3600", url_forge(url));
+        command.arg("-o").arg(dest).arg("--").arg(url);
+        let (status, stderr) = Self::watch(command, dest, progress, cancelled)?;
+        ensure!(status.success(), "download failed: {}", stderr.trim());
+        let size = fs::metadata(dest)?.len();
+        ensure!(size <= limit, "download too large");
+        progress(size);
+        Ok(())
+    }
+    fn resume(
+        &self,
+        url: &str,
+        dest: &Path,
+        limit: u64,
+        progress: &dyn Fn(u64),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let command = Self::resume_command(url, dest, limit);
+        let (status, stderr) = Self::watch(command, dest, progress, cancelled)?;
+        if status.code() == Some(22) && stderr.contains("returned error: 404") {
+            return Err(NotFound.into());
+        }
+        // The server cannot go on from here (33), or not at this place (416): the next try
+        // starts over.
+        if status.code() == Some(33) || stderr.contains("returned error: 416") {
+            fs::remove_file(dest)?;
+        } else if refused(status.code(), &stderr) {
+            return Err(Refused.into());
         }
         ensure!(status.success(), "download failed: {}", stderr.trim());
         let size = fs::metadata(dest)?.len();
@@ -2572,6 +2658,85 @@ mod tests {
             assert!(!ext.join("1.0.0").exists() && !ext.join(".current").exists());
             assert_eq!(ext.join("data").exists(), !delete_data);
         }
+    }
+
+    /// The real curl against a server with ranges: a download goes on after the bytes on disk.
+    /// Only the protocol differs from the real arguments.
+    #[test]
+    fn a_resumed_download_asks_only_for_the_rest() {
+        use std::io::{BufRead, Write};
+        const BODY: &[u8] = b"0123456789";
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", server.local_addr().unwrap());
+        let serving = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut range = None;
+                for line in std::io::BufReader::new(stream.try_clone().unwrap()).lines() {
+                    let line = line.unwrap().to_ascii_lowercase();
+                    if let Some(from) = line.strip_prefix("range: bytes=") {
+                        range = from.trim_end_matches('-').parse::<usize>().ok();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let from = range.unwrap_or(0);
+                let head = match range {
+                    Some(from) => format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}",
+                        BODY.len() - 1,
+                        BODY.len()
+                    ),
+                    None => "HTTP/1.1 200 OK".into(),
+                };
+                let length = BODY.len() - from;
+                write!(
+                    stream,
+                    "{head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                // The first connection breaks after four bytes.
+                let end = if asked.is_empty() { 4 } else { BODY.len() };
+                stream.write_all(&BODY[from..end]).unwrap();
+                asked.push(range);
+            }
+            asked
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("partial");
+        let run = || {
+            let real = Curl::resume_command(&url, &dest, BODY.len() as u64);
+            let mut command = Command::new(real.get_program());
+            command.args(real.get_args().map(|arg| {
+                if arg == "=https" {
+                    "=http".into()
+                } else {
+                    arg.to_owned()
+                }
+            }));
+            let (status, _) = Curl::watch(command, &dest, &|_| {}, &|| false).unwrap();
+            status.success()
+        };
+        assert!(!run(), "the connection broke");
+        assert_eq!(fs::read(&dest).unwrap(), &BODY[..4]);
+        assert!(run());
+        assert_eq!(fs::read(&dest).unwrap(), BODY);
+        assert_eq!(serving.join().unwrap(), [None, Some(4)]);
+    }
+
+    #[test]
+    fn only_an_answer_that_stays_the_same_ends_a_download() {
+        let http = |code: u16| {
+            let text = format!("curl: (22) The requested URL returned error: {code}");
+            refused(Some(22), &text)
+        };
+        assert!([400, 401, 403, 407, 410, 451].into_iter().all(http));
+        assert!(![408, 429, 500, 502, 503].into_iter().any(http));
+        assert!(refused(Some(63), "curl: (63) Maximum file size exceeded"));
+        assert!(!refused(Some(6), "curl: (6) Could not resolve host"));
+        assert!(!refused(None, ""));
     }
 
     #[test]

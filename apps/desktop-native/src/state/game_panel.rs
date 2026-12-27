@@ -3,6 +3,7 @@
 //! came from, written with `settings.set` at the game's own scope; Default or Changed for
 //! this game on each row and Reset; the installation's actions with Hide or Show; About.
 use crate::i18n::{self, later, tr};
+use crate::state::downloads::size_label;
 use crate::state::game_page::Caps;
 use crate::state::titles::{self, Game};
 use serde_json::{Value, json};
@@ -121,6 +122,9 @@ pub enum PanelThen {
     Set(String),
 }
 
+/// One bridge call: what its reply is for, the operation and its payload.
+pub type Call = (PanelThen, &'static str, Value);
+
 /// One setting row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingRow {
@@ -203,12 +207,8 @@ pub fn device_values(receiver: &Value) -> Value {
         Value::Null => fallback,
         value => value.clone(),
     };
-    let resolution = match (receiver["width"].as_u64(), receiver["height"].as_u64()) {
-        (Some(w), Some(h)) => format!("{w}x{h}"),
-        _ => "current".into(),
-    };
     let mut values = json!({
-        "display.resolution": resolution,
+        "display.resolution": crate::state::settings::resolution(receiver),
         "display.fps": or("fps", json!(60)),
         "display.refresh_rate": receiver["refreshRate"],
         "display.vrr": or("vrr", json!(false)),
@@ -219,21 +219,6 @@ pub fn device_values(receiver: &Value) -> Value {
     });
     stream::add_values(&mut values, receiver);
     values
-}
-
-/// A byte count in words, one decimal (`formatBytes` with `fixed`).
-pub fn format_bytes(bytes: f64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let (mut value, mut unit) = (bytes, 0);
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{value} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }
 
 /// The About tab: what is known about the game; a row without a value is left out.
@@ -260,7 +245,7 @@ pub fn about(game: &Game, host: &str) -> Vec<AboutSection> {
                 .or_else(|| value.as_str()?.trim().parse().ok());
             bytes
                 .filter(|b| *b > 0.0)
-                .map(format_bytes)
+                .map(|b| size_label(b, true))
                 .unwrap_or_default()
         }
     };
@@ -461,7 +446,7 @@ impl Panel {
     }
 
     /// Opens the panel on Display and asks the definitions and the game's values.
-    pub fn open(game: &Game, receiver: &Value) -> (Self, Vec<(PanelThen, &'static str, Value)>) {
+    pub fn open(game: &Game, receiver: &Value) -> (Self, Vec<Call>) {
         let own = game.host_id == "local"
             && game.raw["extension"].is_null()
             && (game.source.eq_ignore_ascii_case("local")
@@ -475,11 +460,7 @@ impl Panel {
         requests.push((PanelThen::Page, "page.get", args.clone()));
         requests.push((PanelThen::Layouts, "layouts.list", args));
         if own {
-            requests.push((
-                PanelThen::Progress,
-                "progress.get",
-                json!({"gameId":game.id}),
-            ));
+            requests.push(panel.read_progress());
             requests.push(panel.list_backups());
             requests.extend(environment::Environment::reads(&game.id));
             requests.push((PanelThen::Local, "local.list", json!({})));
@@ -491,14 +472,18 @@ impl Panel {
         requests.extend(panel.cloud.poll());
         (panel, requests)
     }
-    fn list_backups(&self) -> (PanelThen, &'static str, Value) {
+    fn list_backups(&self) -> Call {
         (
             PanelThen::Backups,
             "progress.backups.list",
             json!({"gameId":self.game_id}),
         )
     }
-    fn read_pad(&self) -> (PanelThen, &'static str, Value) {
+    fn read_progress(&self) -> Call {
+        let game = json!({"gameId":self.game_id});
+        (PanelThen::Progress, "progress.get", game)
+    }
+    fn read_pad(&self) -> Call {
         (
             PanelThen::RemotePad,
             "feature",
@@ -506,7 +491,7 @@ impl Panel {
         )
     }
 
-    fn resolve(&self, receiver: &Value) -> (PanelThen, &'static str, Value) {
+    fn resolve(&self, receiver: &Value) -> Call {
         (
             PanelThen::Values,
             "settings.resolve",
@@ -610,11 +595,7 @@ impl Panel {
                     .map_or_else(
                         || {
                             if current.is_null() || current.as_array().is_some_and(Vec::is_empty) {
-                                if *key == "compatibility.runtime" {
-                                    tr("Automatic").into()
-                                } else {
-                                    tr("None").into()
-                                }
+                                tr("None").into()
                             } else {
                                 current
                                     .as_str()
@@ -633,7 +614,7 @@ impl Panel {
             .collect()
     }
 
-    pub fn set(&self, key: &str, value: Value) -> Option<(PanelThen, &'static str, Value)> {
+    pub fn set(&self, key: &str, value: Value) -> Option<Call> {
         let def = self.definitions.get(key)?;
         let support = &self.page["standard"][key];
         if support["level"] == "fixed"
@@ -672,7 +653,7 @@ impl Panel {
     }
 
     /// The lines typed in this field as their write, or why they cannot be saved.
-    pub fn typed(&self, key: &str) -> Result<Option<fields::Call>, &'static str> {
+    pub fn typed(&self, key: &str) -> Result<Option<Call>, &'static str> {
         let Some(draft) = self.editors.get(key).map(|editor| editor.text()) else {
             return Ok(None);
         };
@@ -694,7 +675,7 @@ impl Panel {
     }
 
     /// The writes of the typed fields whose save still waits; lines that cannot be saved stay.
-    pub fn take_typed(&mut self) -> Vec<fields::Call> {
+    pub fn take_typed(&mut self) -> Vec<Call> {
         let keys: Vec<String> = self.dirty.keys().cloned().collect();
         keys.into_iter()
             .filter_map(|key| {
@@ -711,7 +692,7 @@ impl Panel {
     }
 
     /// The next value of a row (A or a click: forward; Left and Right step).
-    pub fn step(&self, key: &str, by: i32) -> Option<(PanelThen, &'static str, Value)> {
+    pub fn step(&self, key: &str, by: i32) -> Option<Call> {
         let def = self.definitions.get(key)?;
         let options = self.options(key, def);
         if options.is_empty() {
@@ -727,7 +708,7 @@ impl Panel {
     }
 
     /// Reset: the row's game value goes, the default shows again.
-    pub fn reset(&self, key: &str) -> Option<(PanelThen, &'static str, Value)> {
+    pub fn reset(&self, key: &str) -> Option<Call> {
         let def = self.definitions.get(key)?;
         if !self.changed(key, def) {
             return None;
@@ -743,7 +724,7 @@ impl Panel {
     }
 
     /// A write on its way to the host.
-    pub fn sent(&mut self, call: Option<&fields::Call>) {
+    pub fn sent(&mut self, call: Option<&Call>) {
         if let Some((PanelThen::Set(key), ..)) = call {
             *self.saving.entry(key.clone()).or_default() += 1;
         }
@@ -770,7 +751,7 @@ impl Panel {
         then: PanelThen,
         result: Result<Value, Value>,
         receiver: &Value,
-    ) -> Vec<(PanelThen, &'static str, Value)> {
+    ) -> Vec<Call> {
         let kept = result.as_ref().is_ok_and(|v| v["ok"] != false);
         self.answered(&then, kept);
         let refused = |reply: &Value| {
@@ -789,11 +770,7 @@ impl Panel {
                     next.extend([
                         self.resolve(receiver),
                         self.list_backups(),
-                        (
-                            PanelThen::Progress,
-                            "progress.get",
-                            json!({"gameId":self.game_id}),
-                        ),
+                        self.read_progress(),
                     ]);
                 }
                 return next;
@@ -807,7 +784,7 @@ impl Panel {
             (PanelThen::SourceWrite(epoch) | PanelThen::SourceReload(epoch), _)
                 if epoch != self.source_epoch.get() => {}
             (PanelThen::SourceWrite(epoch), result) => {
-                if result.as_ref().is_ok_and(|v| v["ok"] != false) {
+                if kept {
                     self.error = None;
                     return self.reply(PanelThen::Page, result, receiver);
                 }
@@ -823,7 +800,7 @@ impl Panel {
             }
             (PanelThen::SourceAction { item, .. }, result) => {
                 let confirmed = self.field.as_mut().filter(|f| f.id == item);
-                if result.as_ref().is_ok_and(|v| v["ok"] != false) {
+                if kept {
                     if confirmed.is_some() {
                         self.field = None
                     }
@@ -831,13 +808,13 @@ impl Panel {
                     return self.reply(PanelThen::Page, result, receiver);
                 }
                 let failure = match result {
-                    Ok(e) | Err(e) => crate::state::launch::Failure::from_error(&e),
+                    Ok(e) | Err(e) => crate::state::launch::sentence(&e),
                 };
                 if let Some(f) = confirmed {
                     f.submitting = false;
-                    f.error = Some(failure.message)
+                    f.error = Some(failure)
                 } else {
-                    self.error = Some(failure.message)
+                    self.error = Some(failure)
                 }
             }
             (PanelThen::Maintenance(epoch, op), result) => {
@@ -980,7 +957,7 @@ impl Panel {
             },
             // Parts that fail leave their rows out and say why.
             (_, Err(error)) => {
-                self.error = Some(crate::state::launch::Failure::from_error(&error).message);
+                self.error = Some(crate::state::launch::sentence(&error));
             }
         }
         Vec::new()

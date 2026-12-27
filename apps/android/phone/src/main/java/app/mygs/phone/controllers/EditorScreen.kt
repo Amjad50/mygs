@@ -1,7 +1,9 @@
 package app.mygs.phone.controllers
 
+import app.mygs.phone.screenKeys
+import app.mygs.phone.play.touch
+import app.mygs.core.virtual.LAYOUT_MAX_CONTROLS
 import android.hardware.SensorManager
-import android.view.MotionEvent
 import android.view.Surface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -62,7 +64,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import app.mygs.core.settings.RowSpec
 import app.mygs.core.virtual.Control
 import app.mygs.core.virtual.EditHistory
 import app.mygs.core.virtual.LAYOUT_FILE_MAX_BYTES
@@ -70,7 +71,6 @@ import app.mygs.core.virtual.exportLayout
 import app.mygs.core.virtual.importLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import app.mygs.core.virtual.GyroMode
 import app.mygs.core.virtual.Kind
 import app.mygs.core.virtual.Send
 import app.mygs.core.virtual.SizeDp
@@ -112,7 +112,7 @@ class TestOut(private val onTick:()->Unit):VirtualOut {
  var changes by mutableIntStateOf(0);private set
  override fun pad(p:VirtualPad){pad=p;changes++}
  override fun key(evdev:Int,down:Boolean){if(evdev in 1..255)keys[evdev]=down}
- override fun mouse(dx:Int,dy:Int){mouse[0]+=dx;mouse[1]+=dy}
+ override fun mouse(dx:Int,dy:Int){mouse[0]+=dx;mouse[1]+=dy;changes++}
  override fun scroll(dx:Int,dy:Int){scroll[0]+=dx;scroll[1]+=dy}
  override fun clicks(bits:Int){clickBits=bits}
  override fun tick()=onTick()
@@ -215,18 +215,10 @@ fun EditorScreen(app:PhoneApp,id:String){
  EntryFocus{if(chosenId==null)chosenId=history.current.controls.firstOrNull()?.id;preview.tryFocus()}
  LaunchedEffect(sheet){if(!sheet&&keyboard)runCatching{preview.requestFocus()}}
 
- BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout).onPreviewKeyEvent{
-  when(it.key){
-   // A direction that moves focus off the preview (to the toolbar, in a sheet) plays its cue.
-   Key.DirectionUp,Key.DirectionDown,Key.DirectionLeft,Key.DirectionRight->{if(it.type==KeyEventType.KeyDown)app.lastMoveAt=android.os.SystemClock.uptimeMillis();false}
-   // B is Back; consumed whole so Android does not also send it as the system Back key.
-   Key.ButtonB->{if(it.type==KeyEventType.KeyUp)goBack();true}
-   else->false
-  }
- }){
+ BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout).screenKeys(app,::goBack)){
   val w=maxWidth.value;val h=maxHeight.value
   val density=LocalDensity.current.density
-  val measurer=rememberTextMeasurer()
+  val measurer=rememberTextMeasurer(LAYOUT_MAX_CONTROLS)
   val chosen=vc.controls.firstOrNull{it.id==chosenId}
   val current by rememberUpdatedState(vc)
 
@@ -251,14 +243,7 @@ fun EditorScreen(app:PhoneApp,id:String){
   val neutral=remember{VirtualPad()};val none=remember{BooleanArray(256)};val at=remember{FloatArray(2)}
 
   val touch=if(input!=null)Modifier.pointerInteropFilter{e->
-   synchronized(out){
-    when(e.actionMasked){
-     MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN->{val i=e.actionIndex;val x=e.getX(i)/density;val y=e.getY(i)/density;input.down(e.getPointerId(i),x,y)}
-     MotionEvent.ACTION_MOVE->for(i in 0 until e.pointerCount)input.move(e.getPointerId(i),e.getX(i)/density,e.getY(i)/density)
-     MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_UP->input.up(e.getPointerId(e.actionIndex))
-     MotionEvent.ACTION_CANCEL->input.releaseAll()
-    }
-   }
+   synchronized(out){input.touch(e,density)}
    true
   } else Modifier.pointerInput(w,h){
    awaitEachGesture{
@@ -298,14 +283,12 @@ fun EditorScreen(app:PhoneApp,id:String){
    }
   }
 
-  Toolbar(app,vc,testing,history.canUndo,failed,Modifier.align(Alignment.TopCenter).padding(top=6.dp),
+  Toolbar(vc,testing,history.canUndo,failed,Modifier.align(Alignment.TopCenter).padding(top=6.dp),
    test={testing=!testing;sheet=false},undo={if(history.canUndo){failed=false;history.undo();app.cue(Cue.BACK)} else app.cue(Cue.ERROR)},save={save()},
    onImport={notLayout=false;importer.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
    onExport={exporter.launch("${history.current.name.replace(Regex("[^A-Za-z0-9 _-]"),"").trim().ifEmpty{"Layout"}}.json")},notLayout=notLayout)
 
-  if(testing)BasicText(run{out.changes;synchronized(out){readout(vc.kind,out.pad,out.keys,out.clickBits,out.mouse,out.scroll)}},
-   Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp).clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Surface.copy(alpha=0.9f))
-    .padding(horizontal=10.dp,vertical=6.dp),style=Phone.Caption.copy(color=MygsColors.Foreground),maxLines=1)
+  if(testing)Readout(vc.kind,out,Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp))
 
   if(sheet&&!testing){
    // The sheet sits right, or left while the chosen control is under it.
@@ -321,9 +304,17 @@ fun EditorScreen(app:PhoneApp,id:String){
  if(asking)UnsavedDialog(keep={asking=false},discard={asking=false;leave[0]=true;app.back()},save={asking=false;if(save()){leave[0]=true;app.back()}})
 }
 
+/** What Test sends now. It reads the changes itself, so a move redraws this line and not the editor. */
+@Composable
+private fun Readout(kind:Kind,out:TestOut,modifier:Modifier){
+ out.changes
+ BasicText(synchronized(out){readout(kind,out.pad,out.keys,out.clickBits,out.mouse,out.scroll)},
+  modifier.clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Surface.copy(alpha=0.9f)).padding(horizontal=10.dp,vertical=6.dp),style=Phone.Caption.copy(color=MygsColors.Foreground),maxLines=1)
+}
+
 /** Name, kind, Test, Undo, Save, Import, Export; "Could not save" when the last save failed, "Not a layout file" when an import was refused. */
 @Composable
-private fun Toolbar(app:PhoneApp,vc:VirtualController,testing:Boolean,canUndo:Boolean,failed:Boolean,modifier:Modifier,test:()->Unit,undo:()->Unit,save:()->Unit,
+private fun Toolbar(vc:VirtualController,testing:Boolean,canUndo:Boolean,failed:Boolean,modifier:Modifier,test:()->Unit,undo:()->Unit,save:()->Unit,
  onImport:()->Unit,onExport:()->Unit,notLayout:Boolean){
  Row(modifier.clip(RoundedCornerShape(Phone.CardRadius)).background(MygsColors.Surface.copy(alpha=0.9f)).padding(horizontal=8.dp,vertical=4.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){

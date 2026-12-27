@@ -5,7 +5,6 @@ use anyhow::{Context, Result, bail, ensure};
 use mygs_library::layout::UNIT;
 use serde_json::json;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -131,6 +130,8 @@ static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const SYSTEMCTL: Duration = Duration::from_secs(30);
 /// How long a started `myhost` may take to open its control socket.
 const HOST_READY: Duration = Duration::from_secs(15);
+/// How long a host that an update replaced may take to stop.
+const HOST_STOP: Duration = Duration::from_secs(30);
 
 /// The host this app spawned without systemd, and whether it has exited (a thread reaps it).
 static SPAWNED: Mutex<Option<(u32, Arc<AtomicBool>)>> = Mutex::new(None);
@@ -153,7 +154,7 @@ pub async fn ensure_running() -> Result<HostOwner> {
         let env = launch_env(
             &home,
             crate::bridge::EPIC_HELPER.get().map(PathBuf::as_path),
-            crate::bridge::steam_helper().map(PathBuf::as_path),
+            crate::bridge::STEAM_HELPER.get().map(PathBuf::as_path),
         );
         Ok(Launch {
             host,
@@ -162,6 +163,15 @@ pub async fn ensure_running() -> Result<HostOwner> {
         })
     })
     .await
+}
+
+/// For the start of the app, before it reads anything: a host that an update replaced gives way
+/// to the new one. A host that does not run is not started here.
+pub(crate) async fn renew() -> Result<()> {
+    if answers().await {
+        ensure_running().await?;
+    }
+    Ok(())
 }
 
 pub(crate) fn launch_env(
@@ -176,10 +186,12 @@ pub(crate) fn launch_env(
     if let Some(helper) = steam {
         env.push(("MYGS_STEAM_HELPER_BINARY", helper.into()));
     }
+    // An update can have removed a program this app found when it started.
+    env.retain(|(name, path)| !name.ends_with("_BINARY") || Path::new(path).is_file());
     env
 }
 
-/// Native packages place all three pinned store tools in libexec. Their provenance
+/// Older packages place all three pinned store tools in libexec. Their provenance
 /// files distinguish packaged GOG and Amazon helpers from loose legacy binaries.
 fn store_tool_env(legendary: &Path) -> Vec<(&'static str, OsString)> {
     let mut env = vec![("MYGS_LEGENDARY_BINARY", legendary.into())];
@@ -199,7 +211,7 @@ async fn ensure_running_with(
     launch: impl FnOnce() -> Result<Launch>,
 ) -> Result<HostOwner> {
     let _lifecycle = LIFECYCLE.lock().await;
-    if answers().await {
+    if answers().await && !replaced_host_stopped(systemd).await {
         return Ok(if systemd.active().await {
             HostOwner::Service
         } else {
@@ -217,12 +229,7 @@ async fn ensure_running_with(
         let text = unit_text(&launch.host, &launch.env);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
             std::fs::create_dir_all(&systemd.unit_dir)?;
-            let mut file = tempfile::NamedTempFile::new_in(&systemd.unit_dir)?;
-            std::io::Write::write_all(&mut file, text.as_bytes())?;
-            file.as_file().sync_all()?;
-            file.as_file()
-                .set_permissions(std::fs::Permissions::from_mode(0o644))?;
-            file.persist(&path)?;
+            crate::bridge::write_entry(&path, &text)?;
             ensure!(
                 systemd.run(&["daemon-reload"]).await?,
                 "systemctl --user daemon-reload failed"
@@ -253,8 +260,62 @@ async fn ensure_running_with(
     spawn_detached(launch).await
 }
 
+/// A package manager replaced MyGS while its host kept running: that host has lost the programs
+/// it was started with. True when it can make room for the new one: nothing runs or downloads.
+/// Otherwise the app offers the restart that finishes an update.
+async fn gives_way() -> bool {
+    let replaced = async {
+        let pid = crate::bridge::host_pid().await?;
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        // The new one must be there: a removed MyGS keeps the host it has.
+        let path = exe.to_str()?.strip_suffix(" (deleted)")?;
+        Path::new(path).is_file().then_some(())
+    };
+    if replaced.await.is_none() {
+        crate::update::restart_waits(false);
+        return false;
+    }
+    let blocked = crate::bridge::restart_blocked().await;
+    if !matches!(blocked, Ok(None)) {
+        mygs_library::log::line(
+            "update",
+            &format!("the replaced host stays for now: {blocked:?}"),
+        );
+    }
+    let gives_way = matches!(blocked, Ok(None));
+    crate::update::restart_waits(!gives_way);
+    gives_way
+}
+
+async fn replaced_host_stopped(systemd: &Systemd) -> bool {
+    // Before it is asked to go: afterwards it no longer answers.
+    let old = crate::bridge::host_pid().await;
+    if !gives_way().await {
+        return false;
+    }
+    let mut stopped = stop_running(systemd, HOST_STOP).await;
+    // Its socket closes first; until the process has gone, no other host can start.
+    if let (Ok(()), Some(pid)) = (&stopped, old) {
+        let deadline = tokio::time::Instant::now() + HOST_STOP;
+        while std::fs::read_link(format!("/proc/{pid}/exe")).is_ok() {
+            if tokio::time::Instant::now() >= deadline {
+                stopped = Err(anyhow::anyhow!("host process {pid} has not exited"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    if let Err(error) = &stopped {
+        crate::update::restart_waits(true);
+        mygs_library::log::line(
+            "update",
+            &format!("the replaced host did not stop: {error:#}"),
+        );
+    }
+    stopped.is_ok()
+}
+
 async fn spawn_detached(launch: Launch) -> Result<HostOwner> {
-    use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(&launch.host);
     // Before `launch.env`, which keeps the host's own PRIME variable.
     for (name, _) in crate::webview_gpu::not_for_children() {
@@ -274,16 +335,7 @@ async fn spawn_detached(launch: Launch) -> Result<HostOwner> {
         .stdin(Stdio::null())
         .stdout(log_out.map_or_else(Stdio::null, Stdio::from))
         .stderr(log.map_or_else(Stdio::null, Stdio::from));
-    // SAFETY: setsid is async-signal-safe. The host leads its own session so the
-    // window's session and signals never reach it.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    crate::app::own_session(&mut command);
     let mut child = command.spawn()?;
     let pid = child.id();
     let exited = Arc::new(AtomicBool::new(false));
@@ -330,6 +382,11 @@ pub async fn stop(timeout: Duration) -> Result<()> {
 
 async fn stop_with(systemd: &Systemd, timeout: Duration) -> Result<()> {
     let _lifecycle = LIFECYCLE.lock().await;
+    stop_running(systemd, timeout).await
+}
+
+/// `stop` for a caller that holds `LIFECYCLE`.
+async fn stop_running(systemd: &Systemd, timeout: Duration) -> Result<()> {
     let deadline = tokio::time::Instant::now() + timeout;
     if answers().await {
         let request = crate::bridge::control_within(
@@ -520,26 +577,39 @@ exit 0
     }
 
     #[test]
-    fn only_packaged_store_tools_reach_the_unit() {
+    fn a_unit_names_only_programs_that_are_there() {
         let dir = tempfile::tempdir().unwrap();
-        let legendary = dir.path().join("legendary");
+        let path = |name: &str| dir.path().join(name);
+        let (legendary, steam) = (path("legendary"), path("mygs-steam-helper"));
+        let tools = || -> Vec<_> {
+            launch_env(dir.path(), Some(&legendary), Some(&steam))
+                .into_iter()
+                .filter(|(name, _)| name.ends_with("_BINARY"))
+                .collect()
+        };
+        // An update took the programs away that this app found when it started.
+        assert_eq!(tools(), []);
+        for tool in ["legendary", "mygs-steam-helper", "gogdl", "nile"] {
+            std::fs::write(path(tool), "").unwrap();
+        }
         // An older install's gogdl and nile beside it are not used.
-        for tool in ["gogdl", "nile"] {
-            std::fs::write(dir.path().join(tool), "").unwrap();
-        }
         assert_eq!(
-            store_tool_env(&legendary),
-            [("MYGS_LEGENDARY_BINARY", legendary.as_os_str().to_owned())]
+            tools(),
+            [
+                ("MYGS_LEGENDARY_BINARY", legendary.clone().into()),
+                ("MYGS_STEAM_HELPER_BINARY", steam.clone().into())
+            ]
         );
         for tool in ["gogdl", "nile"] {
-            std::fs::write(dir.path().join(format!("{tool}.provenance.json")), "").unwrap();
+            std::fs::write(path(&format!("{tool}.provenance.json")), "").unwrap();
         }
-        let env = store_tool_env(&legendary);
         assert_eq!(
-            env[1],
-            ("MYGS_GOGDL_BINARY", dir.path().join("gogdl").into())
+            tools()[1..3],
+            [
+                ("MYGS_GOGDL_BINARY", path("gogdl").into()),
+                ("MYGS_NILE_BINARY", path("nile").into())
+            ]
         );
-        assert_eq!(env[2], ("MYGS_NILE_BINARY", dir.path().join("nile").into()));
     }
 
     #[test]
@@ -721,6 +791,65 @@ sys.stdout.write(ns['host_unit_text'](home/'myhost',env))
         stop_with(&systemd, Duration::from_secs(10)).await.unwrap();
         assert!(orphan.wait().unwrap().success());
         assert!(!answers_now().await);
+    }
+
+    /// dnf, apt or pacman replaced the programs under a running host: the app starts the new one,
+    /// but never while a game runs.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn a_host_an_update_replaced_gives_way_when_nothing_runs() {
+        let f = Fixture::new();
+        let systemd = f.systemd();
+        // The stub runs on its own copy of the interpreter, which the "update" replaces.
+        let program = f.path().join("program");
+        let install = || {
+            let _ = std::fs::remove_file(&program);
+            let python = std::fs::canonicalize("/usr/bin/python3").unwrap();
+            std::fs::copy(python, &program).unwrap();
+        };
+        install();
+        let host = f.path().join("myhost");
+        let stub = std::fs::read_to_string(&host)
+            .unwrap()
+            .replacen("/usr/bin/python3", program.to_str().unwrap(), 1)
+            .replace(
+                "data=json.dumps({'ok':True,",
+                "data=json.dumps({'ok':True,'local_game_running':(root/'playing').exists(),",
+            )
+            // Like the real host: one at a time, and it goes on for a moment after its socket closed.
+            .replacen(
+                "(root/('host-",
+                "import fcntl,time\nlock=open(root/'lock','w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)\n(root/('host-",
+                1,
+            )
+            + "time.sleep(1)\n";
+        std::fs::write(&host, stub).unwrap();
+        let start = async || {
+            ensure_running_with(&systemd, || Ok(f.launch()))
+                .await
+                .unwrap()
+        };
+        start().await;
+        let first = crate::bridge::host_pid().await.unwrap();
+        start().await;
+        assert_eq!(crate::bridge::host_pid().await, Some(first), "not replaced");
+        install();
+        std::fs::write(f.path().join("playing"), "").unwrap();
+        start().await;
+        assert_eq!(crate::bridge::host_pid().await, Some(first), "a game runs");
+        assert_eq!(crate::update::status()["step"], "restart");
+        std::fs::remove_file(f.path().join("playing")).unwrap();
+        // A MyGS that was removed keeps the host it has.
+        std::fs::remove_file(&program).unwrap();
+        assert!(!gives_way().await);
+        install();
+        // Another run of the app started it, so this one does not know its process.
+        SPAWNED.lock().unwrap().take();
+        start().await;
+        assert!(answers_now().await);
+        assert_ne!(crate::bridge::host_pid().await, Some(first));
+        assert!(crate::update::status().is_null(), "nothing left to finish");
+        stop_with(&systemd, Duration::from_secs(10)).await.unwrap();
     }
 
     #[allow(clippy::await_holding_lock)]

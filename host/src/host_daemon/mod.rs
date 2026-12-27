@@ -94,6 +94,7 @@ mod storage_rules;
 pub(crate) mod storage_sweep;
 pub mod store_content;
 pub mod store_ops;
+pub(crate) mod store_parts;
 pub mod store_registry;
 pub mod store_sync;
 pub mod stores;
@@ -897,7 +898,12 @@ async fn reload_loop(shared: Arc<Shared>) {
         if ticks.is_multiple_of(30) {
             shared.library.reap_idle().await;
         }
-        let notified = shared.library.0.lock().await.take_events();
+        let (notified, updating) = {
+            let mut library = shared.library.0.lock().await;
+            (library.take_events(), library.setup_updating())
+        };
+        // That reason is over within moments, and nothing else would read the library again.
+        let requested = requested || (updating && ticks.is_multiple_of(5));
         if !(requested || notified) {
             continue;
         }

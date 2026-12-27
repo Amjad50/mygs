@@ -65,10 +65,7 @@ pub(super) async fn optional_steam_preparation(payload: &Value) -> Value {
 }
 
 pub(crate) async fn management_operation(operation: &str, payload: &Value) -> Result<Value> {
-    ensure!(
-        host(payload) == "local",
-        "Manage this operation on its host"
-    );
+    local_only(payload, "Manage this operation on its host")?;
     if !runtime()?.join("control.sock").try_exists()? {
         start_backend().await?;
     }
@@ -116,7 +113,9 @@ fn restart_block(status: &Value, jobs: &Value) -> Option<&'static str> {
         return Some("update-game-runs");
     }
     let mut jobs = jobs["jobs"].as_array().into_iter().flatten();
-    if jobs.any(|job| job["phase"]["state"] == "running") {
+    // A store's support that comes by itself goes on after the restart from where it was.
+    let own = |job: &Value| job["kind"] == "tool_install" && job["payload"]["why"] == "update";
+    if jobs.any(|job| job["phase"]["state"] == "running" && !own(job)) {
         return Some("update-downloads-run");
     }
     (status["management_operations_active"] == true)
@@ -133,6 +132,15 @@ fn a_restart_waits_for_games_and_running_downloads() {
     }
     let running = Some("update-downloads-run");
     assert_eq!(restart_block(&idle, &jobs("running")), running);
+    let mut own = jobs("running");
+    own["jobs"][0]["kind"] = json!("tool_install");
+    assert_eq!(restart_block(&idle, &own), running);
+    own["jobs"][0]["payload"] = json!({"why": "update"});
+    assert_eq!(
+        restart_block(&idle, &own),
+        None,
+        "the host fetches it itself"
+    );
     let busy = json!({"management_operations_active": true});
     assert_eq!(restart_block(&busy, &json!({})), Some("management-active"));
     for key in [

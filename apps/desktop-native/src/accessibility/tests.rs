@@ -512,11 +512,10 @@ fn web_sign_in_exposes_a_single_prompt_and_the_epic_logo_and_disclaimer() {
             "accounts:pick:{store}"
         )))));
         let revision = app.accounts.stores.revision();
-        reply(
-            &mut app,
-            Then::Step(store.into(), revision),
-            json!({"step":"web_page"}),
-        );
+        let methods = json!({"step":"choose","methods":["web_page"]});
+        for step in [methods, json!({"step":"web_page"})] {
+            reply(&mut app, Then::Step(store.into(), revision), step);
+        }
 
         let tree = snapshot(&mut app);
         valid_tree(&tree);

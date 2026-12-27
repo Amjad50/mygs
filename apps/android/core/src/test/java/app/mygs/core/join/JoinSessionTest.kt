@@ -61,7 +61,7 @@ class JoinSessionTest {
  @Test fun swap_departs_then_arrives() {
   join.padAdded(7, ControllerType.DUALSENSE, pad)
   join.join(Active.Virtual(mixed), mixed); seated()
-  join.swap(Active.Physical(7, ControllerType.DUALSENSE), mixed)
+  join.join(Active.Physical(7, ControllerType.DUALSENSE), mixed)
   val (first, depart, second) = native.commands
   assertEquals("depart", depart.getString("type"))
   assertEquals("[[0,1]]", depart.getJSONArray("departures").toString())
@@ -103,7 +103,7 @@ class JoinSessionTest {
  @Test fun a_same_kind_virtual_swap_does_not_reseat() {
   join.join(Active.Virtual(mixed), mixed); seated()
   val other = mixed.copy(id = "other", name = "Other")
-  join.swap(Active.Virtual(other), other)
+  join.join(Active.Virtual(other), other)
   assertEquals(listOf("arrive"), types())
   assertEquals("other", join.virtual!!.id)
  }

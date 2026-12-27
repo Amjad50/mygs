@@ -18,12 +18,11 @@ android {
   // Each test class in its own process then: Compose's main dispatcher keeps the first one's looper, so a later one's effects never run.
   unitTests.all { if (project.hasProperty('joinShots')) { systemProperty 'joinShots', project.property('joinShots'); forkEvery = 1; maxParallelForks = (project.findProperty('shotForks') ?: 1) as int } else exclude '**/*Shots*' }
  }
- sourceSets { test { if (rootProject.ext.mygsTestHooks) kotlin.srcDir 'src/testHooks/java' } }
+ sourceSets { test { kotlin.srcDir rootProject.file('core/src/sharedTest/java'); kotlin.srcDir rootProject.file('core/src/appTest/java'); if (rootProject.ext.mygsTestHooks) kotlin.srcDir 'src/testHooks/java' } }
 }
 dependencies {
  implementation project(':core')
  implementation project(':ui-common')
- // QR scanning: CameraX with ZXing core (Apache-2.0), no Play services.
  implementation 'androidx.activity:activity-compose:1.12.4'
  implementation 'androidx.core:core:1.16.0'
  testImplementation 'junit:junit:4.13.2'

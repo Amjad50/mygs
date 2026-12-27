@@ -1,5 +1,6 @@
 package app.mygs.phone.controllers
 
+import app.mygs.core.virtual.isSensor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +53,6 @@ private fun info(title:String)=SettingInfo(title,"")
 private val SIDES=listOf(Choice(Side.LEFT,"Left"),Choice(Side.RIGHT,"Right"))
 private val CLICKS=listOf(Choice(0,"Left"),Choice(1,"Right"),Choice(2,"Middle"))
 private val ACTIVATIONS=listOf(Choice(Activation.ALWAYS,"Always"),Choice(Activation.TOUCHING,"While touching"),Choice(Activation.HOLDING,"While holding a control"))
-private fun Control.isSensor()=this is Control.Gyro||this is Control.Accelerometer||this is Control.Vibration
 
 /** The chosen control's rows: size (a mouse area's width and height), opacity, what it sends, its vibration tick. */
 fun controlRows(vc:VirtualController,c:Control,w:Float,h:Float,edit:Edit):List<RowSpec>{

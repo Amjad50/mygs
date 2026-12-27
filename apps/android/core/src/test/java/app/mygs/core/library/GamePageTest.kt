@@ -4,15 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GamePageTest {
- private fun game(installed:Boolean=true,ready:Boolean=installed,running:Boolean=false,sourceId:String="s1")=
-  Game("h","1".repeat(64),"Hades","name:hades",installed,ready,running,"steam",false,sourceId)
+ private fun game(installed:Boolean=true,ready:Boolean=installed,running:Boolean=false)=
+  Game("h","1".repeat(64),"Hades","name:hades",installed,ready,running,"steam",false,"s1",store="steam",installCapabilities=listOf("install"))
 
  @Test fun the_main_action_is_resume_play_install_or_back() {
   assertEquals(MainAction.RESUME,mainAction(game(running=true),online=false))
   assertEquals(MainAction.PLAY,mainAction(game(),online=true))
   assertEquals(MainAction.BACK,mainAction(game(),online=false))
   assertEquals(MainAction.INSTALL,mainAction(game(installed=false),online=true))
-  assertEquals(MainAction.BACK,mainAction(game(installed=false,sourceId=""),online=true))
+  assertEquals(MainAction.BACK,mainAction(game(installed=false),online=false))
+  assertEquals("its host does not offer to install it",MainAction.BACK,mainAction(game(installed=false).copy(installCapabilities=emptyList()),online=true))
+  assertEquals("no store",MainAction.BACK,mainAction(game(installed=false).copy(store=null),online=true))
   assertEquals(MainAction.BACK,mainAction(game(ready=false),online=true))
  }
 
@@ -60,7 +62,6 @@ class GamePageTest {
   assertEquals("The host could not start the download",installNote(false,null))
   assertEquals("Installing from other devices is off on Box.",installNote(false,"Box",code="remote-install-off"))
   assertEquals("Installing from other devices is off on this device.",installNote(false,null,code="remote-install-off"))
-  assertEquals("the phone keeps its Install wording","Installing on Box",installNote(true,"Box",install=true))
  }
 
  @Test fun the_page_shows_only_a_job_downloads_lists() {

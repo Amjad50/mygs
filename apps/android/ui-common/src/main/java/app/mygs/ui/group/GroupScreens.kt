@@ -1,5 +1,7 @@
 package app.mygs.ui.group
 
+import app.mygs.core.group.GroupStatus
+import app.mygs.core.asks.JoinAsk
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -17,10 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -67,10 +65,14 @@ fun approverTitle(name:String,group:String?)=if(group==null)"$name wants to pair
 
 /** The invited device's title and line. */
 fun invitedTitle(s:Screen.Invited)="Join the ${s.group} group?"
+/** The request the group's screen shows, as the toast and the list name it. */
+fun joinAsk(screen:Screen,status:GroupStatus?):JoinAsk? =when(screen){
+ is Screen.Approving->JoinAsk(screen.request,approverTitle(screen.name,status?.group?.name),status?.group?.let{"${it.name} group"}.orEmpty())
+ is Screen.Invited->JoinAsk(screen.request,invitedTitle(screen),screen.from)
+ else->null
+}
 fun invitedLine(s:Screen.Invited)="From ${s.from}"
 
-/** The dialog's buttons in focus order: the three choices, then Reject. Focus starts on the first choice. */
-fun choiceLabels(choices:List<Int>)=choices.map(::digitsText)+REJECT
 const val REJECT="Reject"
 
 /** One row of Find devices: its title, its line and its action. */
@@ -115,20 +117,6 @@ fun NumberCircle(digits:Int,size:Dp,style:CircleStyle,modifier:Modifier=Modifier
   .clip(CircleShape).background(fill).border(1.dp,if(lit||style==CircleStyle.REQUESTER)MygsColors.Accent else MygsColors.Line,CircleShape),
   contentAlignment=Alignment.Center){
   BasicText(digitsText(digits),style=TextStyle(fontSize=40.sp*(size/CHOICE_CIRCLE).coerceAtMost(1f),fontWeight=FontWeight.Bold,color=if(fill==MygsColors.Accent)MygsColors.OnAccent else MygsColors.Foreground))
- }
-}
-
-/**
- * The number circles' focus glow behind a pairing button of [corner] radius (grow, glow and tint, never a ring):
- * the accent at about 45% at the edge, gone 16 dp out, drawn as stacked rounded rects (no blur pass). [v] is the
- * focus progress, 0..1; the item draws its own fill over the inside.
- */
-fun DrawScope.pairGlow(corner:Float,v:Float){
- val out=16.dp.toPx();val steps=16
- // Sixteen layers of 3.7% compose to 45% at the edge and thin out to nothing at 16 dp.
- for(i in 1..steps){
-  val o=out*i/steps
-  drawRoundRect(MygsColors.Accent.copy(alpha=0.037f*v),Offset(-o,-o),Size(size.width+2*o,size.height+2*o),CornerRadius(corner+o,corner+o))
  }
 }
 

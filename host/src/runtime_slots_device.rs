@@ -111,6 +111,31 @@ impl Emulator for LinuxInjector {
         LinuxInjector::sysfs_path(self)
     }
 }
+/// An Xbox 360 pad, also in place of a kind whose driver cannot load.
+pub(super) struct StandIn {
+    pub(super) pad: LinuxInjector,
+    pub(super) requested: EmulatorKind,
+}
+impl Emulator for StandIn {
+    fn kind(&self) -> EmulatorKind {
+        self.pad.kind()
+    }
+    fn requested_kind(&self) -> EmulatorKind {
+        self.requested
+    }
+    fn apply(&mut self, state: &ControllerState) -> Result<()> {
+        Emulator::apply(&mut self.pad, state)
+    }
+    fn release(&mut self) -> Result<()> {
+        self.pad.release()
+    }
+    fn feedback(&mut self) -> Result<Vec<Feedback>> {
+        self.pad.poll_feedback()
+    }
+    fn sysfs_path(&mut self) -> Option<std::path::PathBuf> {
+        self.pad.sysfs_path()
+    }
+}
 /// A new session DualSense on its way to a seat: only carries its relay to
 /// `device`, which feeds it typed or raw.
 pub(super) struct KeptDualSense(pub(super) Option<NativeController>);

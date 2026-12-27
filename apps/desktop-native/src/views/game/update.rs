@@ -94,6 +94,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             }
         }
 
+        Msg::AskAgain(key) => return run(app.game.ask_again(&key)),
         Msg::Reply(then, result) => {
             if let Then::Check(id) = &then
                 && current(app).is_none_or(|g| g.id != *id || g.host_id != "local")
@@ -102,14 +103,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             }
 
             if let Err(error) = &result {
-                let code = error["code"]
-                    .as_str()
-                    .filter(|s| {
-                        s.len() <= 80
-                            && s.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                    })
-                    .unwrap_or("unclassified");
+                let code = code(error);
                 mygs_library::log::line("native", &format!("game request failed: {code}"));
             }
 
@@ -150,6 +144,13 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                 app.game.settled_jobs.insert(job);
             }
             let asked = matches!(then, Then::SetupAsked(_));
+            let refused = result
+                .as_ref()
+                .is_err_and(|e| e["code"] == "store-support-required");
+            let waits = match &then {
+                Then::Asked(key) if refused => ask_again(key.clone()),
+                _ => Task::none(),
+            };
             let next = app.game.reply(then, result);
             if let Some(strip) = &app.game.launch
                 && app.route.selected.as_ref() == Some(&strip.game)
@@ -185,7 +186,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                     Message::Game(Msg::Reply(r.then.clone(), result))
                 })
             }));
-            let mut tasks = vec![saves, run(next), sync(app)];
+            let mut tasks = vec![saves, waits, run(next), sync(app)];
             if let Some(key) = summary_of
                 && let Some(record) = app.game.records.get(&key).and_then(|v| v.record.clone())
             {

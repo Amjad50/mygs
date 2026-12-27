@@ -53,8 +53,8 @@ class LaunchRefusalTest {
   .put("message",message).put("error",JSONObject().put("code",code)).toString())
 
  @Test fun anUpdateRequiredRefusalTellsThePlayerToUpdateOnTheHost(){
-  assertEquals("Update this game on the host first.",typedRefusal("update-required","This game could not start on the host."))
-  assertEquals("Still updating. Play again when it finishes.",typedRefusal("update-still-running","This game could not start on the host."))
+  assertEquals("Update this game on the host first.",typedRefusal("update-required","This game could not start on the host. Try again. If it keeps failing, restart the host."))
+  assertEquals("Still updating. Play again when it finishes.",typedRefusal("update-still-running","This game could not start on the host. Try again. If it keeps failing, restart the host."))
  }
 
  @Test fun aSignInRequiredRefusalUsesTheCodeRegardlessOfTheHostMessage(){
@@ -89,7 +89,7 @@ class LaunchRefusalTest {
   assertEquals(unavailable,refused(reply("cloud-unavailable",null)))
   assertEquals(conflict,refused(reply("cloud-conflict",null)))
   // The generic refusal has its own receiver wording.
-  assertEquals("This game could not start on the host.",refused(JSONObject().put("ok",false).put("mygs_action","launch")
+  assertEquals("This game could not start on the host. Try again. If it keeps failing, restart the host.",refused(JSONObject().put("ok",false).put("mygs_action","launch")
    .put("message","The game could not start on the host.").put("error",JSONObject().put("code","store-failed")).toString()))
  }
 

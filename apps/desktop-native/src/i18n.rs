@@ -598,7 +598,8 @@ mod tests {
             "Page Up",
             "Page Down",
         ];
-        // Names of animations and requests, log lines, a layout's name on the host, an example.
+        // Names of animations and requests, log lines, a layout's name on the host, an example,
+        // the end of a host's sentence.
         const CODE: &[&str] = &[
             "section slide",
             "grid focus",
@@ -615,6 +616,7 @@ mod tests {
             "configuration transfer failed ({})",
             "source request refused ({code})",
             "the update could not be read ({code})",
+            " on its host",
         ];
         let allowed = |text: &str| [KEYS, SENT, NAMES, CODE].concat().contains(&text);
         // A capital and a small letter, or two words of small letters. A path, a key or a

@@ -128,7 +128,7 @@ fn standard(row: &mut Row, s: &Value, screen: Option<&str>, language: Language) 
             .position(|(v, _)| pixels(v).is_none_or(|n| n > area))
             .unwrap_or(row.options.len());
         let (w, h) = dimensions(&screen).unwrap();
-        let size = size(language, format!("{w} × {h}"));
+        let size = isolated(language, format!("{w} × {h}"));
         let label = t_with(language, "overlay.thisScreen", &[("size", &size)]);
         row.options.insert(i, (json!("current"), label));
     }
@@ -476,7 +476,7 @@ fn quality(language: Language, p: f64, label: &str, screen: &Value, support: &Va
         let (w, h) = sizes
             .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)).then(b.1.cmp(&a.1)))
             .unwrap_or_else(|| (scaled(w), scaled(h)));
-        text.push_str(&format!(" ({})", size(language, format!("{w}x{h}"))));
+        text.push_str(&format!(" ({})", isolated(language, format!("{w}x{h}"))));
     }
     text
 }

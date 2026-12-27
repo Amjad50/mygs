@@ -336,6 +336,9 @@ impl SteamService {
         let _ = self.0.client_copy.set(facts);
     }
     pub fn new(root: PathBuf, helper: PathBuf) -> Result<Self> {
+        Self::with_helper(root, Arc::new(move || helper.clone()))
+    }
+    fn with_helper(root: PathBuf, helper: crate::process::Program) -> Result<Self> {
         private_dir(&root)?;
         let scheduler = Scheduler::for_root(
             root.parent()
@@ -362,25 +365,33 @@ impl SteamService {
             check_error: Default::default(),
         })))
     }
-    pub fn for_root(root: PathBuf) -> Result<Self> {
-        let helper = if let Some(p) = std::env::var_os("MYGS_STEAM_HELPER_BINARY") {
-            PathBuf::from(p)
-        } else {
-            let exe = std::env::current_exe()?;
-            let directory = exe
-                .parent()
-                .context("Steam support directory unavailable")?;
-            [
-                directory.join("mygs-steam-helper"),
-                directory.join("libexec/mygs-steam-helper"),
-                directory.join("steam/mygs-steam-helper"),
-                directory.join("resources/steam/mygs-steam-helper"),
-            ]
-            .into_iter()
-            .find(|path| path.is_file())
-            .unwrap_or_else(|| directory.join("mygs-steam-helper"))
-        };
-        Self::new(root, helper)
+    /// The service with the helper of this installation: the downloaded one in `data_home`,
+    /// else one beside the program. It is looked up at each start, so the service works as
+    /// soon as the download is there.
+    pub fn for_root(root: PathBuf, data_home: PathBuf) -> Result<Self> {
+        let exe = std::env::current_exe()?;
+        let directory = exe
+            .parent()
+            .context("Steam support directory unavailable")?;
+        let beside = [
+            directory.join("mygs-steam-helper"),
+            directory.join("libexec/mygs-steam-helper"),
+            directory.join("steam/mygs-steam-helper"),
+            directory.join("resources/steam/mygs-steam-helper"),
+        ];
+        Self::with_helper(
+            root,
+            Arc::new(move || {
+                mygs_store_contract::content::program(
+                    "MYGS_STEAM_HELPER_BINARY",
+                    &data_home,
+                    "steam",
+                    "mygs-steam-helper",
+                    &beside,
+                )
+                .unwrap_or_else(|| beside[0].clone())
+            }),
+        )
     }
     pub fn root(&self) -> &Path {
         &self.0.root
@@ -588,7 +599,8 @@ impl SteamService {
         self.0.jobs.get().map_or_else(Vec::new, |sink| {
             sink.records("steam")
                 .into_iter()
-                .filter(|r| !r.phase.finished())
+                // The store's own support is no download of its account's.
+                .filter(|r| !r.phase.finished() && r.kind != JobKind::ToolInstall)
                 .filter(|r| game.is_none() || r.game_id == game)
                 .collect()
         })
@@ -763,7 +775,13 @@ impl SteamService {
             )?)?),
             "sync" => {
                 self.reconnect_first().await;
-                let value = self.0.helper.call("sync", payload).await?;
+                // Steam may take two minutes to name a large library's games, and then they
+                // are read; a cut stops the helper.
+                let value = self
+                    .0
+                    .helper
+                    .call_within("sync", payload, std::time::Duration::from_secs(240))
+                    .await?;
                 let library: SteamLibrary = serde_json::from_value(value.clone())?;
                 self.queue_updates()?;
                 crate::input_configs::spawn_refresh(self.0.helper.clone(), &library);
@@ -1651,11 +1669,8 @@ mod status_routing_tests {
             None
         );
         assert_eq!(
-            check_error(&anyhow::anyhow!(
-                "Steam support is unavailable. Reinstall MyGS"
-            ))
-            .as_deref(),
-            Some("Steam support is unavailable. Reinstall MyGS.")
+            check_error(&anyhow::anyhow!(crate::process::MISSING_HELPER)).as_deref(),
+            Some("Steam support is not downloaded yet.")
         );
         assert_eq!(
             check_error(&anyhow::anyhow!(

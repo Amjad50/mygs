@@ -2,7 +2,8 @@
 //! Code requests stay within sign-in, and web handoffs use a single prompt.
 //! B and Cancel stop the sign-in on the store;
 //! a finished sign-in closes the dialog by itself. A web page opens in the sign-in window
-//! (`sign_in_helper.rs`). The password goes to the store once, on Sign in, and is cleared.
+//! (`sign_in_helper.rs`). What was typed stays in the form until the store has answered it, and
+//! is wiped then (`accounts::Typed`).
 use crate::app::{App, Message};
 use crate::i18n::{later, tr, tr_with};
 use crate::state::dialogs::{answers, choice};
@@ -18,6 +19,8 @@ pub const CANCEL: &str = "signin:cancel";
 const AGREEMENT: &str = "signin:agreement";
 const CONTINUE: &str = "signin:continue";
 const RETRY: &str = "signin:retry";
+/// Retry of the store's download.
+const FETCH: &str = "signin:fetch";
 const USE_PASSWORD: &str = "signin:use-password";
 const USE_QR: &str = "signin:use-qr";
 const USE_BROWSER: &str = "signin:use-browser";
@@ -50,24 +53,19 @@ fn current(app: &App) -> Option<&stores::SignIn> {
         .filter(|s| s.store == store)
 }
 
-fn agreement(app: &App) -> Option<(&str, &str)> {
+/// The page a step offers to open in the browser, if it is one of the steps `of`.
+fn link<'a>(app: &'a App, of: &[&str]) -> Option<(&'a str, &'a str)> {
     let step = current(app)?.step.as_ref()?;
     let link = &step["link"];
-    let label = link["label"].as_str()?;
+    let label = link["label"].as_str().filter(|label| !label.is_empty())?;
     let url = link["url"].as_str()?;
-    (step["step"] == "notice" && !label.is_empty() && url.starts_with("https://"))
-        .then_some((label, url))
+    (of.iter().any(|of| step["step"] == *of) && url.starts_with("https://")).then_some((label, url))
 }
-/// The page a code or QR step asks the owner to open in their browser.
+fn agreement(app: &App) -> Option<(&str, &str)> {
+    link(app, &["notice"])
+}
 fn code_link(app: &App) -> Option<(&str, &str)> {
-    let step = current(app)?.step.as_ref()?;
-    let link = &step["link"];
-    let label = link["label"].as_str()?;
-    let url = link["url"].as_str()?;
-    ((step["step"] == "code" || step["step"] == "qr")
-        && !label.is_empty()
-        && url.starts_with("https://"))
-    .then_some((label, url))
+    link(app, &["code", "qr"])
 }
 
 /// A store that also signs in on its page offers that window beside its QR code.
@@ -75,6 +73,16 @@ fn qr_window(app: &App, view: View) -> bool {
     matches!(view, View::Qr | View::Idle)
         && current(app).is_some_and(|s| s.methods.first().is_some_and(|m| m == "qr"))
         && current(app).is_some_and(|s| s.methods.iter().any(|m| m == "web_page"))
+}
+
+/// What is on screen now.
+pub(crate) fn shown(app: &App) -> View {
+    view_of(app).1
+}
+
+/// What was typed waits for the store's support.
+fn held(app: &App) -> bool {
+    current(app).is_some_and(|s| s.held == Some(stores::Asked::Form))
 }
 
 fn view_of(app: &App) -> (usize, View) {
@@ -183,14 +191,9 @@ pub fn settle(app: &mut App) -> Task<Message> {
             .get(&store)
             .map(|a| a["state"].clone());
         if state.is_some_and(|s| s == "connected" || s == "offline") {
-            app.accounts.signing_in = None;
-            app.accounts.typed = accounts::Typed::default();
-            app.accounts.qr = None;
+            app.accounts.forget_sign_in();
             if app.route.modal == SIGN_IN {
-                app.route.modal.clear();
-                if let Some(key) = app.route.focus_before.take() {
-                    app.focus.focus(key);
-                }
+                crate::views::leave_window(app);
             }
         }
         return Task::none();
@@ -206,19 +209,20 @@ pub fn settle(app: &mut App) -> Task<Message> {
                 .accounts
                 .qr
                 .as_ref()
-                .is_none_or(|(known, _)| *known != p) =>
-        {
-            app.accounts.qr = ui::qr::sign_in(&p).map(|data| (p, data));
-        }
-        Some(_) => {}
+                .is_some_and(|(known, _)| *known == p) => {}
+        Some(p) => app.accounts.qr = ui::qr::sign_in(&p).map(|data| (p, data)),
         None => app.accounts.qr = None,
     }
     let (_, view) = view_of(app);
-    if app.accounts.shown == Some(view) {
-        return Task::none();
-    }
-    app.accounts.shown = Some(view);
     let key = initial(app);
+    let before = app.accounts.shown.replace((view, key));
+    if let Some((of, first)) = before.filter(|(of, _)| *of == view) {
+        // The ways to sign in can come while the step loads. Who has moved on stays there.
+        let still = app.focus.focused.as_deref() == Some(first);
+        if of != View::Loading || first == key || !still {
+            return Task::none();
+        }
+    }
     app.focus.focus(key);
     if app.discarding.is_some() {
         // The text cursor stays out of the step behind the question.
@@ -228,14 +232,9 @@ pub fn settle(app: &mut App) -> Task<Message> {
 }
 
 fn cancel(app: &mut App) -> Task<Message> {
-    app.accounts.signing_in = None;
-    app.accounts.typed = accounts::Typed::default();
-    app.accounts.qr = None;
+    app.accounts.forget_sign_in();
     let requests = app.accounts.stores.cancel_sign_in();
-    app.route.modal.clear();
-    if let Some(key) = app.route.focus_before.take() {
-        app.focus.focus(key);
-    }
+    crate::views::leave_window(app);
     run(requests)
 }
 
@@ -246,7 +245,7 @@ pub fn submit(app: &mut App, field: Field) -> Task<Message> {
         Field::Code => View::Code,
         Field::User | Field::Password => View::Password,
     };
-    if busy(app) || view != expected {
+    if busy(app) || held(app) || view != expected {
         return Task::none();
     }
     match field {
@@ -254,20 +253,28 @@ pub fn submit(app: &mut App, field: Field) -> Task<Message> {
             app.focus.focus(PASSWORD);
             operation::focus(PASSWORD)
         }
-        Field::Password => {
-            let typed = std::mem::take(&mut app.accounts.typed);
-            run(app.accounts.stores.password(&typed.user, &typed.password))
-        }
-        Field::Code => {
-            let code = std::mem::take(&mut app.accounts.typed.code);
-            run(app.accounts.stores.code(&code))
-        }
+        Field::Password | Field::Code => send_form(app),
     }
 }
 
-/// The link of a code or QR step, opened in the owner's browser.
+/// Sends what the shown form holds.
+pub(crate) fn send_form(app: &mut App) -> Task<Message> {
+    let typed = &app.accounts.typed;
+    let stores = &mut app.accounts.stores;
+    run(match stores::sign_in_view(stores.sign_in.as_ref()).1 {
+        View::Password => stores.password(&typed.user, &typed.password),
+        View::Code => stores.code(&typed.code),
+        _ => Vec::new(),
+    })
+}
+
+/// The link of a step, opened in the owner's browser.
 fn link_request(app: &App, key: &str) -> Option<stores::Request> {
-    let (_, url) = code_link(app).filter(|_| key == LINK)?;
+    let (_, url) = match key {
+        AGREEMENT => agreement(app),
+        LINK => code_link(app),
+        _ => None,
+    }?;
     Some(stores::Request {
         op: "app.open-url",
         payload: serde_json::json!({"url":url}),
@@ -276,15 +283,6 @@ fn link_request(app: &App, key: &str) -> Option<stores::Request> {
 }
 
 pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
-    if key == AGREEMENT
-        && let Some((_, url)) = agreement(app)
-    {
-        return run(vec![stores::Request {
-            op: "app.open-url",
-            payload: serde_json::json!({"url":url}),
-            then: stores::Then::Ignore,
-        }]);
-    }
     if let Some(open) = link_request(app, key) {
         return run(vec![open]);
     }
@@ -312,18 +310,25 @@ pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
     match key {
         CANCEL => cancel(app),
         CONTINUE => {
-            let req = stores.accept();
-            if !req.is_empty() && agreement(app).is_some() {
-                app.focus.focus(AGREEMENT)
-            }
-            run(req)
+            let sent = run(stores.accept());
+            Task::batch([sent, settle(app)])
         }
         RETRY => {
             app.accounts.shown = None;
-            run(stores.begin_sign_in(&store))
+            let begun = run(stores.begin_sign_in(&store));
+            Task::batch([begun, accounts::support::begin(app, &store)])
+        }
+        FETCH => {
+            // Its button goes, so the focus does not stay on it.
+            app.accounts.shown = None;
+            let again = accounts::support::again(app);
+            Task::batch([again, settle(app)])
         }
         USE_PASSWORD => run(stores.choose("password")),
-        USE_QR => run(stores.choose("qr")),
+        USE_QR => {
+            let sent = run(stores.choose("qr"));
+            Task::batch([sent, settle(app)])
+        }
         USE_BROWSER => run(stores.choose("browser")),
         USE_WINDOW => run(stores.use_window()),
         CAPTURE_AGAIN => run(stores.retry_capture()),
@@ -390,7 +395,9 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
         }
         View::Qr | View::Idle | View::Loading => {
             let code = app.accounts.qr.as_ref().filter(|_| shown == View::Qr);
-            parts.push(Part::Picture(if shown == View::Idle {
+            // The step cannot come before the store's download.
+            let stopped = shown == View::Loading && !busy && accounts::support::failed(app);
+            parts.push(Part::Picture(if shown == View::Idle || stopped {
                 Picture::Icon("qr-code")
             } else {
                 Picture::Qr(code.map(|(_, data)| data.clone()))
@@ -399,7 +406,7 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
                 // A code any phone camera opens; the store's app is not needed.
                 View::Qr if linked => tr("Scan with your phone").to_owned(),
                 View::Qr => named(later("Scan with the {name} app")),
-                View::Idle => tr("Sign-in stopped").to_owned(),
+                _ if shown == View::Idle || stopped => tr("Sign-in stopped").to_owned(),
                 _ => named(later("Preparing {name} sign-in…")),
             }));
             parts.extend(link.filter(|_| shown == View::Qr));
@@ -493,7 +500,11 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
     let mut answers = answers(choice(CANCEL, tr("Cancel")), None, action);
     answers.splice(1..1, quiet);
     for answer in &mut answers[1..] {
-        answer.waits = busy;
+        answer.waits = busy || held(app);
+    }
+    if matches!(shown, View::Loading | View::Exchanging) && accounts::support::failed(app) {
+        // It arrives late, so it takes neither the fill nor the focus.
+        answers.push(choice(FETCH, tr("Retry")));
     }
     // Focus enters on a way to sign in, so with the mouse Cancel is not the filled one either.
     if initial(app) != CANCEL {
@@ -507,6 +518,9 @@ pub(crate) fn sheet(app: &App) -> Option<Sheet> {
         title: named(later("Sign in to {name}")),
         body: steps.into_iter().chain([stage]).collect(),
         error: error.filter(|words| !words.is_empty()),
+        load: accounts::support::load(app, shown),
+        sent: ((busy || held(app)) && matches!(shown, View::Password | View::Code))
+            .then(|| tr("Signing in").to_owned()),
         answers,
         close: Some(CANCEL),
         once: Some(CODE),
@@ -532,6 +546,81 @@ mod tests {
         reply(app, then, value);
     }
 
+    fn fail(app: &mut App, store: &str, code: &str) {
+        let then = Then::Step(store.into(), app_revision(app));
+        let error = Err(json!({"code": code, "message": "It did not work"}));
+        let _ = app.update(Message::Accounts(Msg::Reply(then, error)));
+    }
+
+    /// The password form, filled in and sent.
+    fn sent() -> App {
+        let mut app = app();
+        open(&mut app);
+        let methods = json!({"step": "choose", "methods": ["password", "qr"]});
+        step(&mut app, "test", methods);
+        step(&mut app, "test", json!({"step": "password"}));
+        for (field, words) in [
+            (Field::User, "owner"),
+            (Field::Password, "fixture-password"),
+        ] {
+            let _ = app.update(Message::Accounts(Msg::Typed(field, words.into())));
+        }
+        let _ = app.update(Message::Accounts(Msg::Submit(Field::Password)));
+        app
+    }
+
+    #[test]
+    fn what_was_typed_stays_until_the_store_has_answered_and_is_wiped_then() {
+        let typed = |app: &App| {
+            let typed = &app.accounts.typed;
+            (typed.user.clone(), typed.password.clone())
+        };
+        let (name, password) = ("owner".to_owned(), "fixture-password".to_owned());
+        let mut app = sent();
+        assert!(busy(&app));
+        assert_eq!(typed(&app), (name.clone(), password.clone()));
+        let words = crate::test_support::texts(app.view());
+        assert!(words.iter().any(|w| w == "Signing in"), "{words:?}");
+        assert!(!format!("{app:?}", app = app.accounts.typed).contains("fixture"));
+        // Not about the password: the form is whole again.
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app).1, View::Password);
+        assert_eq!(typed(&app), (name.clone(), password));
+        let _ = app.update(Message::Accounts(Msg::Submit(Field::Password)));
+        fail(&mut app, "test", "signin-rejected");
+        assert_eq!(typed(&app), (name, String::new()));
+        for leave in [
+            |app: &mut App| {
+                step(
+                    app,
+                    "test",
+                    json!({"step": "waiting", "message": "Approve"}),
+                )
+            },
+            |app: &mut App| drop(app.update(Message::Navigate(InputMode::Controller, "back"))),
+            |app: &mut App| drop(confirm(app, CANCEL)),
+        ] {
+            let mut app = sent();
+            leave(&mut app);
+            if app.discarding.is_none() {
+                assert_eq!(typed(&app), Default::default());
+            }
+        }
+    }
+
+    #[test]
+    fn use_qr_code_says_at_once_that_the_code_is_on_its_way() {
+        let mut app = app();
+        open(&mut app);
+        let methods = json!({"step": "choose", "methods": ["password", "qr"]});
+        step(&mut app, "test", methods);
+        step(&mut app, "test", json!({"step": "password"}));
+        let _ = confirm(&mut app, USE_QR);
+        assert_eq!(view_of(&app).1, View::Loading);
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app).1, View::Password, "back to the form");
+    }
+
     fn app_revision(app: &mut App) -> u64 {
         app.accounts.stores.revision()
     }
@@ -542,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_notice_acceptance_keeps_its_agreement_accessible() {
+    fn continue_shows_the_next_step_at_once_and_an_error_brings_the_notice_back() {
         let mut app = app();
         open(&mut app);
         step(
@@ -555,7 +644,18 @@ mod tests {
         assert_eq!(keys(&app), answers);
         let _ = confirm(&mut app, CONTINUE);
         assert!(busy(&app));
-        assert_eq!(app.focus.focused.as_deref(), Some(AGREEMENT));
+        assert_eq!(view_of(&app), (1, View::Loading));
+        assert_eq!(app.focus.focused.as_deref(), Some(CANCEL));
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app), (0, View::Notice));
+        assert_eq!(app.focus.focused.as_deref(), Some(CONTINUE));
+        // The store's choice does not bring the notice back while its first way loads.
+        let _ = confirm(&mut app, CONTINUE);
+        let methods = json!({"step": "choose", "methods": ["qr", "password"]});
+        step(&mut app, "test", methods);
+        assert_eq!(view_of(&app), (1, View::Loading));
+        fail(&mut app, "test", "offline");
+        assert_eq!(view_of(&app), (1, View::Idle));
         let _ = confirm(&mut app, CANCEL);
         assert!(app.route.modal.is_empty() && agreement(&app).is_none());
     }
@@ -598,15 +698,15 @@ mod tests {
             "Enter moves to the password"
         );
         let _ = app.update(Message::Accounts(Msg::Submit(Field::Password)));
-        assert!(
-            app.accounts.typed.password.is_empty(),
-            "the password is not kept"
-        );
         assert!(busy(&app));
         step(
             &mut app,
             "test",
             json!({"step": "code", "kind": "email", "hint": null}),
+        );
+        assert!(
+            app.accounts.typed.password.is_empty(),
+            "the password is not kept"
         );
         assert_eq!(app.focus.focused.as_deref(), Some(CODE));
         assert_eq!(step_labels(&app), ["Consent", "Sign in"]);
@@ -635,10 +735,23 @@ mod tests {
             "web",
             json!({"step": "web_page", "url": "https://sign-in.example.test/", "finish_prefix": "https://localhost/done"}),
         );
+        // The store has no other way: its window opens by itself, once.
+        assert_eq!(view_of(&app).1, View::Opening);
+        let revision = app_revision(&mut app);
+        reply(
+            &mut app,
+            Then::WebStarted(revision),
+            json!({"id": "w0", "state": "waiting"}),
+        );
+        reply(
+            &mut app,
+            Then::WebStatus(revision),
+            json!({"id": "w0", "state": "cancelled"}),
+        );
+        assert_eq!(view_of(&app), (0, View::Open));
         assert_eq!(app.focus.focused.as_deref(), Some(OPEN));
         let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
         assert_eq!(view_of(&app).1, View::Opening);
-        let revision = app_revision(&mut app);
         reply(
             &mut app,
             Then::WebStarted(revision),
@@ -688,6 +801,11 @@ mod tests {
         )));
         let _ = app.update(Message::Accounts(Msg::Submit(Field::Code)));
         assert!(busy(&app));
+        step(
+            &mut app,
+            "web",
+            json!({"step": "waiting", "message": "Wait"}),
+        );
         assert!(app.accounts.typed.code.is_empty(), "the code is not kept");
     }
 

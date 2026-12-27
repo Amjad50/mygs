@@ -2,6 +2,7 @@
 //! `status` meanwhile; `restart` finishes it. Failures are codes; the causes go to the log.
 use super::*;
 use mygs_library::{home, layout};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -11,6 +12,8 @@ const TAR: &str = ".local/opt/mygs-desktop";
 const PACKAGED: &str = "/usr/lib/mygs/mygs";
 /// Runs as root: checks the file again and installs it (packaging/install-update).
 const HELPER: &str = "/usr/lib/mygs/bin/install-update";
+/// The installed version's list of store components, in what it was installed to.
+const COMPONENTS: &str = "share/components.json";
 const FINISH: &str = include_str!("finish.sh");
 const MAX_DOWNLOAD: u64 = 2 << 30;
 
@@ -109,9 +112,21 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 
 static STEP: Mutex<Value> = Mutex::new(Value::Null);
 
-/// `{step: "download", percent?}`, `{step: "install"}`, or null while nothing is installed.
+/// `{step: "download", percent?}`, `{step: "install"}`, `{step: "restart"}` when a new version is
+/// in place and MyGS must restart to use it, or null.
 pub fn status() -> Value {
-    lock(&STEP).clone()
+    let step = lock(&STEP).clone();
+    if step.is_null() && (lock(&READY).is_some() || WAITS.load(Ordering::SeqCst)) {
+        return json!({"step": "restart"});
+    }
+    step
+}
+
+/// A package manager installed a version whose host could not take over yet.
+static WAITS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn restart_waits(waits: bool) {
+    WAITS.store(waits, Ordering::SeqCst);
 }
 
 /// What `restart` still has to do: set once an install went well. A tar's unpacked download goes
@@ -278,10 +293,44 @@ fn as_root(pkexec: &Path, file: &Path, sum: &str) -> Result<()> {
     said(&out).context(code)
 }
 
+/// After an install: the running host starts fetching what the new version needs for the
+/// stores in use, so they work right after the restart. Nothing here can stop or fail the
+/// update: what is missing then is fetched by the new host.
+pub async fn fetch_components() {
+    let unpacked = lock(&READY).clone().flatten();
+    let list = component_list(&current(), unpacked.as_deref());
+    ask_for_components(list, Duration::from_secs(5)).await;
+}
+
+/// The new version's list. An AppImage shows its files only once it runs.
+fn component_list(kind: &Kind, unpacked: Option<&Path>) -> Option<PathBuf> {
+    match kind {
+        Kind::Tar(_) => unpacked.map(|new| new.join(COMPONENTS)),
+        Kind::Package(_) => Path::new(PACKAGED)
+            .parent()
+            .map(|root| root.join(COMPONENTS)),
+        Kind::AppImage(_) | Kind::Other => None,
+    }
+}
+
+async fn ask_for_components(list: Option<PathBuf>, limit: Duration) {
+    let Some(list) = list.filter(|list| list.is_file()) else {
+        return;
+    };
+    let ask =
+        crate::bridge::control_within(json!({ "list": list }), "stores.update-components", limit);
+    // An older host does not know this, and none may run at all.
+    if let Err(error) = ask.await {
+        mygs_library::log::line("update", &format!("store support not asked for: {error:#}"));
+    }
+}
+
 /// Quits MyGS with its tray and host and starts the new version, from a process of its own.
 /// Refused with the reason while a game or a download runs.
 pub async fn restart() -> Result<Value> {
-    let unpacked = lock(&READY).clone().context("update-restart-failed")?;
+    let waits = WAITS.load(Ordering::SeqCst).then_some(None);
+    let ready = lock(&READY).clone().or(waits);
+    let unpacked = ready.context("update-restart-failed")?;
     let blocked = crate::bridge::restart_blocked().await;
     if let Some(reason) = blocked.context("update-restart-failed")? {
         bail!(reason);
@@ -355,6 +404,54 @@ mod tests {
                 Kind::Other
             );
         }
+    }
+
+    /// The new version's components are asked for from the list that was just installed, and
+    /// no answer, a refusal or no host at all holds up the update.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn asking_for_components_never_holds_up_an_update() {
+        let _env = crate::bridge::tests::lock_env();
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: serialised by `lock_env`.
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", dir.path()) };
+        let new = dir.path().join("new");
+        script(&new.join(COMPONENTS), "");
+        let tar = Kind::Tar("/x".into());
+        let list = component_list(&tar, Some(&new));
+        assert_eq!(list.as_deref(), Some(new.join(COMPONENTS).as_path()));
+        assert_eq!(component_list(&tar, None), None);
+        assert_eq!(component_list(&Kind::AppImage("/x".into()), None), None);
+        assert_eq!(
+            component_list(&Kind::Package(Package::Rpm), None),
+            Some("/usr/lib/mygs/share/components.json".into())
+        );
+        let limit = Duration::from_millis(200);
+        ask_for_components(list.clone(), limit).await;
+        let sockets = dir.path().join(layout::SOCKETS);
+        std::fs::create_dir(&sockets).unwrap();
+        std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = sockets.join("control.sock");
+        let host = tokio::net::UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // The host takes the request and never answers.
+        let asked = tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let (stream, _) = host.accept().await.unwrap();
+            let mut line = String::new();
+            let mut stream = tokio::io::BufReader::new(stream);
+            stream.read_line(&mut line).await.unwrap();
+            (line, stream)
+        });
+        let began = std::time::Instant::now();
+        ask_for_components(list.clone(), limit).await;
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let (line, _open) = asked.await.unwrap();
+        let line: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            line,
+            json!({"type": "stores.update-components", "list": list})
+        );
     }
 
     #[test]

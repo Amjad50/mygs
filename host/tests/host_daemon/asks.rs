@@ -508,9 +508,11 @@ fn pin_to_missing(f: &Fixture, id: &str) {
 async fn epic_game(f: &Fixture) -> String {
     let root = config_root(f).join("epic");
     put(&root, "game/fixture.exe", b"fixture");
+    let helper =
+        mygs_store_contract::content::expected(&f.inputs.data_home, "epic", "legendary").unwrap();
     put(
-        &f.base,
-        "legendary-fixture",
+        helper.parent().unwrap(),
+        "legendary",
         br##"#!/usr/bin/python3
 import json,os,sys
 from pathlib import Path
@@ -524,12 +526,10 @@ else:
     sys.exit(2)
 "##,
     );
-    let helper = f.base.join("legendary-fixture");
     chmod(&helper, "700");
     // The same instance the host started below uses.
-    let epic = host_daemon::stores::epic_service(&root).unwrap();
-    let config = json!({"config": {"legendaryExecutable": helper}});
-    epic.request("epic.config.save", config).await.unwrap();
+    let epic = mygs_store_epic::EpicService::with_bundled_helper(root, helper);
+    host_daemon::stores::share_epic_service(epic.clone());
     epic.request("epic.sync", json!({})).await.unwrap();
     let id = sha256_hex("epicgames:pinned");
     pin_to_missing(f, &id);
