@@ -65,6 +65,7 @@ import app.mygs.core.art.ArtKind
 import app.mygs.core.updates.ClientUpdates
 import app.mygs.ui.R as MygsR
 import app.mygs.core.updates.ReleaseSource
+import app.mygs.core.updates.UpdateReturn
 import app.mygs.core.launch.LinkKey
 import app.mygs.core.launch.LinkTarget
 import app.mygs.receiver.LatencyProfile
@@ -272,7 +273,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
    }
   }
   if(BuildConfig.UPDATES)app.updates=ClientUpdates(this,lifecycleScope,model,settings,
-   ReleaseSource(if(HOME_APP)"tv-launcher" else "tv",BuildConfig.UPDATE_TEST).takeIf{!BuildConfig.DEBUG||BuildConfig.UPDATE_TEST.isNotEmpty()},TvNotices::update){app.existingPlayer()?.active==true}
+   ReleaseSource(if(HOME_APP)"tv-launcher" else "tv",BuildConfig.UPDATE_TEST).takeIf{!BuildConfig.DEBUG||BuildConfig.UPDATE_TEST.isNotEmpty()},TvNotices::update,if(HOME_APP)UpdateReturn(this) else null){app.existingPlayer()?.active==true}
   // The stream test hook exists only in builds with test hooks.
   matrix=if(BuildConfig.TEST_HOOKS)StreamMatrix(this,app) else null
   inputManager=getSystemService(InputManager::class.java).also{it.registerInputDeviceListener(this,null)}
