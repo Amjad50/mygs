@@ -232,8 +232,9 @@ private fun SearchField(app:PhoneApp,modifier:Modifier){
  Box(modifier.clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Raised).padding(horizontal=8.dp),contentAlignment=Alignment.CenterStart){
   BasicTextField(app.query,{app.query=it},Modifier.fillMaxWidth().focusRequester(focus),singleLine=true,
    textStyle=Phone.Caption.copy(color=MygsColors.Foreground),cursorBrush=SolidColor(MygsColors.Accent),
-   keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={manager.clearFocus()}))
-  if(app.query.isEmpty())BasicText("Search",style=Phone.Caption)
+   keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={manager.clearFocus()}),
+   // Inside the field, so a screen reader names the field with it.
+   decorationBox={field->if(app.query.isEmpty())BasicText("Search",style=Phone.Caption);field()})
  }
 }
 

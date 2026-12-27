@@ -221,3 +221,66 @@ fn a_package_that_is_updated_elsewhere_neither_looks_nor_offers_to() {
     let _ = send(&mut app, Msg::Progress(Ok(json!({"step": "restart"}))));
     assert_eq!(buttons(&app, true).len(), 1);
 }
+
+/// A package was updated under the open window: the restart is what Downloads opens on, also
+/// when the answer comes after the page and a failed download had the focus before.
+#[test]
+fn downloads_opens_on_a_restart_that_waits_unless_the_person_moved() {
+    use crate::state::downloads::Then;
+    use crate::views::downloads::Msg as Page;
+    const CARD: Option<&str> = Some("downloads:update");
+    const ROW: Option<&str> = Some("job:local:old:retry");
+    let failed = json!({"id": "old", "kind": "download", "title": "Old", "updated": 1, "order": 1,
+                        "phase": {"state": "failed"}, "progress": {}, "payload": {}});
+    let read = |app: &mut App| {
+        let reply = Ok(json!({"jobs": [failed.clone()], "summary": {}}));
+        let _ = app.update(Message::Downloads(Page::Reply(
+            Then::Listed("local".into()),
+            reply,
+        )));
+    };
+    let restart = || Msg::Progress(Ok(json!({"step": "restart", "version": "99.0.0"})));
+    let opened = |last: bool| {
+        let mut app = started(json!({}));
+        app.downloads.last_control = ROW.filter(|_| last).map(str::to_owned);
+        read(&mut app);
+        let _ = app.update(Message::Open(Section::Downloads));
+        app.input.mode = InputMode::Controller;
+        app
+    };
+    for last in [true, false] {
+        let mut app = opened(last);
+        assert_eq!(app.focus.focused.as_deref(), ROW);
+        let _ = send(&mut app, restart());
+        assert_eq!(app.focus.focused.as_deref(), CARD, "a moment later");
+        // Left on a row and opened again: the card is there from the start.
+        for way in ["down", "down", "left"] {
+            let _ = app.update(Message::Navigate(InputMode::Controller, way));
+        }
+        assert_eq!(app.focus.focused.as_deref(), ROW);
+        let _ = app.update(Message::Open(Section::Library));
+        let _ = app.update(Message::Open(Section::Downloads));
+        assert_eq!(app.focus.focused.as_deref(), CARD);
+    }
+    // The page's own list comes last.
+    let mut app = started(json!({}));
+    let _ = app.update(Message::Open(Section::Downloads));
+    let _ = send(&mut app, restart());
+    read(&mut app);
+    assert_eq!(app.focus.focused.as_deref(), CARD);
+    // The person has moved, or the page's own answer was another one.
+    let mut app = opened(false);
+    let _ = app.update(Message::Navigate(InputMode::Controller, "right"));
+    let moved = app.focus.focused.clone();
+    assert_ne!(moved.as_deref(), ROW);
+    let _ = send(&mut app, restart());
+    assert_eq!(app.focus.focused, moved);
+    let mut app = opened(false);
+    let _ = send(&mut app, Msg::Progress(Ok(Value::Null)));
+    let _ = send(&mut app, restart());
+    assert_eq!(
+        app.focus.focused.as_deref(),
+        ROW,
+        "a press may be on its way"
+    );
+}

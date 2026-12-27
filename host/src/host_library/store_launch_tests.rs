@@ -290,6 +290,7 @@ async fn a_missing_store_program_is_a_set_up_step() {
     let target = |support| CheckTarget::Plain {
         entry: Box::new(entry(&f.library, "beta")),
         support,
+        windows: false,
     };
     assert_eq!(check(target(None)).setup, None);
     let checked = check(target(Some(("epic".into(), "Epic Games".into()))));
@@ -304,6 +305,32 @@ async fn a_missing_store_program_is_a_set_up_step() {
         (StepKind::Support, "epic")
     );
     assert_eq!(step.label, "Set up Epic Games support");
+}
+
+/// The compatibility tools a Windows game still needs are its first step, and nothing in the way
+/// of a start afterwards. What is missing is `mygs_runners::missing_for_windows`'s to say.
+#[tokio::test]
+async fn a_windows_game_without_its_tools_sets_them_up_first() {
+    use crate::host_library::setup_plan::{StepKind, with_tools};
+    let f = library(Options::default()).await;
+    let game = id("beta");
+    let tools = crate::host_daemon::windows_tools::step_store(&game);
+    for support in [None, Some(("epic".to_owned(), "Epic Games".to_owned()))] {
+        let mut expected = vec![tools.as_str()];
+        expected.extend(support.as_ref().map(|_| "epic"));
+        let mut checked = check(CheckTarget::Plain {
+            entry: Box::new(entry(&f.library, "beta")),
+            support: support.clone(),
+            windows: false,
+        });
+        with_tools(&mut checked, &game);
+        assert_eq!(checked.route, Some("local"));
+        let plan = checked.setup.unwrap();
+        assert!(plan.actionable);
+        let stores: Vec<_> = plan.steps.iter().map(|step| step.store.as_str()).collect();
+        assert_eq!(stores, expected);
+        assert_eq!(plan.steps[0].kind, StepKind::Support);
+    }
 }
 
 #[tokio::test]

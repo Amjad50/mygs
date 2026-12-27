@@ -62,6 +62,7 @@ pub mod capabilities;
 mod state_files;
 
 pub mod core_reference;
+pub mod flatpak;
 
 pub mod contract;
 mod page;

@@ -255,7 +255,7 @@ impl Partial {
     }
     /// The download ran as far as gogdl's own failure and left its files.
     fn start(&self) {
-        assert_eq!(self.go(false).unwrap_err().code, codes::CONNECTION_REQUIRED);
+        assert_eq!(self.go(false).unwrap_err().code, codes::UNSUPPORTED);
         assert!(self.folder.join("bin/data.pak").exists());
     }
     fn cancel(&self) {

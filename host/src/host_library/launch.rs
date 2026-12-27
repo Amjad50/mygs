@@ -858,10 +858,11 @@ pub struct LaunchCheck {
 pub(crate) enum CheckTarget {
     Unknown,
     /// `support`: the id and name of its store, whose program the launch runs and which is
-    /// not downloaded yet.
+    /// not downloaded yet. `windows`: it runs through a compatibility tool of MyGS.
     Plain {
         entry: Box<Entry>,
         support: Option<(String, String)>,
+        windows: bool,
     },
     Steam {
         entry: Box<Entry>,
@@ -877,6 +878,24 @@ pub(crate) enum CheckTarget {
 }
 
 impl HostLibrary {
+    /// Whether MyGS starts the local or Epic game through a compatibility tool that it brings.
+    /// An Epic game can also start through the folder of an installed Steam client.
+    fn plays_through_tool(&self, entry: &Entry) -> bool {
+        let id = &entry.game.source_id;
+        match entry.game.source.as_str() {
+            "local" => self
+                .local
+                .iter()
+                .any(|game| &game.key == id && windows(game)),
+            crate::resolver::EPIC_SOURCE => {
+                mygs_store_epic::steam_client_path().is_none()
+                    && (self.epic.iter())
+                        .any(|game| &game.app_name == id && game.platform != "Linux")
+            }
+            _ => false,
+        }
+    }
+
     /// The store game behind a library id: its library source and the store's own id.
     pub(crate) fn store_game(&self, id: &str) -> Option<(String, String)> {
         let entry = self.entries.iter().find(|e| e.game_id == id)?;
@@ -919,12 +938,38 @@ impl HostLibrary {
                     missing.then(|| (id.to_string(), name))
                 });
                 CheckTarget::Plain {
+                    windows: self.plays_through_tool(&entry),
                     entry: Box::new(entry),
                     support,
                 }
             }
         }
     }
+}
+
+fn windows(game: &mygs_library::local::LocalGame) -> bool {
+    game.platform == mygs_library::local::LocalPlatform::Windows
+}
+
+/// The answer to a start that failed while a compatibility tool was `missing`: why that is so,
+/// unless the start itself has a reason with a code.
+fn without_tools(error: anyhow::Error, missing: Option<anyhow::Error>) -> anyhow::Error {
+    match missing {
+        Some(missing) if error.downcast_ref::<StoreError>().is_none() => {
+            mygs_library::log::line("launch", &format!("without its tools: {error:#}"));
+            missing
+        }
+        _ => error,
+    }
+}
+
+/// Waits a moment for the compatibility tools of a Windows game, or says why they are not there.
+async fn fetch_tools(library: Option<&InProcessLibrary>, game: &str) -> Result<()> {
+    let stores = match library {
+        Some(library) => library.0.lock().await.store_registry.clone(),
+        None => None,
+    };
+    crate::host_daemon::windows_tools::before_launch(stores, game).await
 }
 
 /// Waits a moment for the store's own program, or says that it is still downloading.
@@ -990,6 +1035,17 @@ pub fn route_check(
     }
 }
 
+/// Names the compatibility tools a Windows game still needs as a step of its set-up.
+fn add_tools(check: &mut LaunchCheck, game: &str) {
+    let missing = mygs_runners::CompatibilityConfig::root_from_home()
+        .and_then(|root| crate::host_daemon::windows_tools::missing(&root, game));
+    match missing {
+        Ok(missing) if missing.is_empty() => {}
+        Ok(_) => super::setup_plan::with_tools(check, game),
+        Err(error) => mygs_library::log::line("launch-check", &format!("tools: {error:#}")),
+    }
+}
+
 pub(crate) fn check(target: CheckTarget) -> LaunchCheck {
     let entry = match &target {
         CheckTarget::Unknown => {
@@ -1035,6 +1091,9 @@ pub(crate) fn check(target: CheckTarget) -> LaunchCheck {
             .map(|(identity, _)| identity.name)
             .unwrap_or_else(|_| store.to_string());
         check.setup = super::setup_plan::plan(store.as_str(), &name, &check, false);
+        if super::store_launch::windows(stores, store, &entry.game.source_id) {
+            add_tools(&mut check, &entry.game_id);
+        }
         return check;
     }
     let CheckTarget::Steam { entry, steam, root } = &target else {
@@ -1050,6 +1109,9 @@ pub(crate) fn check(target: CheckTarget) -> LaunchCheck {
             } = &target
             {
                 check.setup = super::setup_plan::plan(store, name, &check, true);
+            }
+            if matches!(&target, CheckTarget::Plain { windows: true, .. }) {
+                add_tools(&mut check, &entry.game_id);
             }
             check
         } else {
@@ -1298,9 +1360,28 @@ impl LaunchTarget {
             Self::Steam { steam, .. } => steam.launch.as_ref().map(|l| l.executable.clone()),
             _ => None,
         };
+        let through_tool = match &self {
+            Self::Local { local, .. } => windows(local),
+            Self::Epic { entry, .. } => match library {
+                Some(library) => library.0.lock().await.plays_through_tool(entry),
+                None => false,
+            },
+            Self::Store {
+                entry,
+                stores,
+                store,
+            } => super::store_launch::windows(stores, store, &entry.game.source_id),
+            // An extension says so with its plan.
+            Self::Steam { .. } | Self::Extension { .. } => false,
+        };
+        let missing = match through_tool {
+            true => fetch_tools(library, request.game_id).await.err(),
+            false => None,
+        };
         let mut resolved = self
             .resolve_recipe(request, clients, &settings, library)
             .await
+            .map_err(|error| without_tools(error, missing))
             .map_err(|error| {
                 let game = (settings.config.as_path(), request.game_id);
                 tool_refusal(error, game, recipe.as_deref())
@@ -1831,6 +1912,10 @@ impl LaunchTarget {
             .manifest()
             .roles()
             .contains(&mygs_extension::manifest::Role::Store);
+        let missing = match compat {
+            true => fetch_tools(library, &entry.game_id).await.err(),
+            false => None,
+        };
         let stop = super::store_launch::PrepareStop::within(crate::admission::PREPARATION_DEADLINE);
         let _stop_on_drop = stop.stop_on_drop();
         let (game, proton) = tokio::task::spawn_blocking(move || -> Result<(Game, bool)> {
@@ -1867,7 +1952,8 @@ impl LaunchTarget {
             }
             Ok((game, proton && store))
         })
-        .await??;
+        .await?
+        .map_err(|error| without_tools(error, missing))?;
         if proton {
             session
                 .applied

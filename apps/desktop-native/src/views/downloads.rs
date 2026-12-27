@@ -7,6 +7,7 @@ use crate::bridge;
 use crate::components::job_row::{self, JobRowView};
 use crate::focus::{GroupInfo, Item, Layout, Rect};
 use crate::i18n::{tr, tr_with};
+use crate::state::app_update::Step;
 use crate::state::dialogs::{answers, choice};
 use crate::state::downloads::{self, Job, Request, RowAction};
 use crate::state::titles::Game;
@@ -438,6 +439,21 @@ fn focus_on(app: &mut App, key: Option<String>) {
         .focus(key.unwrap_or_else(|| Section::Downloads.focus_key()));
 }
 
+/// The status that the opening page asked for is there. A restart that waits gets the focus, at
+/// the top of the page, unless the person has moved since.
+pub(super) fn status_came(app: &mut App) {
+    let opened = app.downloads.opened.take();
+    if opened.is_some()
+        && opened == app.focus.focused
+        && on_page(app)
+        && app.route.modal.is_empty()
+        && matches!(app.update.step, Step::Restart(_))
+    {
+        let first = first_control(app);
+        focus_on(app, first);
+    }
+}
+
 fn first_control(app: &App) -> Option<String> {
     let mut keys = layout(app).into_iter().map(|(key, _)| key);
     keys.find(|key| harmless(key))
@@ -580,6 +596,9 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             {
                 let first = first_control(app);
                 focus_on(app, first);
+                if app.downloads.opened.is_some() {
+                    app.downloads.opened = app.focus.focused.clone();
+                }
             }
             Task::batch([run(more), sync(app), refresh, reread])
         }
@@ -655,9 +674,11 @@ pub fn sync(app: &mut App) -> Task<Message> {
             let last = app.downloads.last_control.clone();
             let still = |key: &String| layout(app).iter().any(|(k, _)| k == key);
             let last = last.filter(|key| harmless(key) && still(key));
+            let last = last.filter(|_| !matches!(app.update.step, Step::Restart(_)));
             let key = last.or_else(|| first_control(app));
             focus_on(app, key);
         }
+        app.downloads.opened = app.focus.focused.clone();
     }
     if open
         && app.route.modal.is_empty()

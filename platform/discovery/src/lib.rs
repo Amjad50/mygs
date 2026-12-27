@@ -1,7 +1,8 @@
 //! Untrusted LAN metadata discovery. Never grants certificate trust or authorization.
 use anyhow::{Context, Result, ensure};
 use mdns_sd::{
-    IfKind, IfPredicate, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo,
+    IfKind, IfPredicate, Receiver, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent,
+    ServiceInfo,
 };
 use ring::hmac;
 use serde::Serialize;
@@ -563,17 +564,66 @@ impl Drop for BrowseDaemon {
         let _ = self.0.shutdown();
     }
 }
+fn start_browse() -> Result<(BrowseDaemon, Receiver<ServiceEvent>)> {
+    let daemon = BrowseDaemon(ServiceDaemon::new()?);
+    daemon
+        .0
+        .disable_interface(vec![IfKind::LoopbackV4, IfKind::LoopbackV6])?;
+    let events = daemon.0.browse(SERVICE_TYPE)?;
+    Ok((daemon, events))
+}
+
+/// A member's instance name that appeared, or went away. A claim, like every announcement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub instance: String,
+    pub here: bool,
+}
+
+/// Members' announcements as they come and go, until dropped.
+pub struct Watch {
+    events: Receiver<ServiceEvent>,
+    _daemon: BrowseDaemon,
+}
+
+pub fn watch() -> Result<Watch> {
+    let (daemon, events) = start_browse()?;
+    Ok(Watch {
+        events,
+        _daemon: daemon,
+    })
+}
+
+impl Watch {
+    /// The next change; `None` when the subscription ended (it fell too far behind).
+    pub async fn next(&mut self) -> Option<Heard> {
+        loop {
+            let (fullname, here) = match self.events.recv_async().await.ok()? {
+                ServiceEvent::ServiceResolved(service) => {
+                    match convert_record(&service).and_then(parse_record) {
+                        Ok(Seen::Member { fullname, .. }) => (fullname, true),
+                        _ => continue,
+                    }
+                }
+                ServiceEvent::ServiceRemoved(_, fullname) => (fullname, false),
+                _ => continue,
+            };
+            let instance = fullname.split('.').next().unwrap_or_default();
+            return Some(Heard {
+                instance: instance.to_ascii_lowercase(),
+                here,
+            });
+        }
+    }
+}
+
 /// Bounded one-shot discovery snapshot. Results are never trusted automatically.
 pub async fn browse(timeout: Duration) -> Result<Vec<Nearby>> {
     ensure!(
         timeout >= Duration::from_millis(100) && timeout <= Duration::from_secs(30),
         "discovery timeout must be 100ms..30s"
     );
-    let daemon = BrowseDaemon(ServiceDaemon::new()?);
-    daemon
-        .0
-        .disable_interface(vec![IfKind::LoopbackV4, IfKind::LoopbackV6])?;
-    let receiver = daemon.0.browse(SERVICE_TYPE)?;
+    let (_daemon, receiver) = start_browse()?;
     let deadline = tokio::time::Instant::now() + timeout;
     let mut records = BTreeMap::new();
     // Bounded by time and by `records` only: an event count would let a flood of

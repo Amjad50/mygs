@@ -9,9 +9,15 @@ internal sealed record NativeSoftwareReference(uint AppId, string SourcePath, st
 internal sealed record NativeReferencePlan(uint AppId, string SteamId, string Home, string SteamRoot,
     string ContentPath, string? CompatDataPath, string CoreContentPath, string? CoreCompatDataPath,
     IReadOnlyList<NativeReferenceSaveRoot> SaveRoots, string Fingerprint, IReadOnlyList<NativeReferenceIdentity>? Identities = null,
-    NativeCompatTool? CompatTool = null, IReadOnlyList<NativeSoftwareReference>? Software = null)
+    NativeCompatTool? CompatTool = null, IReadOnlyList<NativeSoftwareReference>? Software = null,
+    IsolatedPaths? Isolated = null)
 {
-    private sealed record Mount(ulong Id, string Path, bool ReadOnly);
+    internal sealed record Mount(ulong Id, string Path, bool ReadOnly, string Type);
+
+    // Only in a Flatpak's sandbox; null in the bwrap view.
+    private IsolatedView? View => Isolated == null ? null : new(this, Isolated);
+    public string Real(string path) => View?.Real(path) ?? path;
+    public void RequireShown(IEnumerable<CloudLocalRule> rules) => View?.RequireShown(rules);
 
     public static NativeReferencePlan Load(string path, string root, string home)
     {
@@ -70,6 +76,7 @@ internal sealed record NativeReferencePlan(uint AppId, string SteamId, string Ho
             .Concat(CompatDataPath == null ? [] : new[] { CompatDataPath }).Concat(SaveRoots.Select(save => save.Source))
             .Concat(toolRoot == null ? [] : new[] { toolRoot }).Concat(software.Select(item => item.SourcePath)))
             if (Identities.Count(identity => identity.Path == required) != 1) Fail();
+        if (View is { } view) { view.Verify(ReadMounts(mountInfo ?? File.ReadAllText("/proc/self/mountinfo"))); return; }
         foreach (NativeReferenceIdentity expected in Identities)
         {
             CloudDirectoryIdentity actual = CloudPaths.DirectoryIdentity(expected.Path);
@@ -127,7 +134,7 @@ internal sealed record NativeReferencePlan(uint AppId, string SteamId, string Ho
             if (CloudPaths.DirectoryIdentity(mount.Path).MountId == mount.Id && !allowedWrites.Contains(mount.Path)) Fail();
     }
 
-    private static bool Within(string path, string root)
+    internal static bool Within(string path, string root)
         => path == root || root == "/" || path.StartsWith(root.TrimEnd('/') + "/", StringComparison.Ordinal);
     private static void VerifyToolFile(string path, string hash, int limit)
     {
@@ -150,7 +157,8 @@ internal sealed record NativeReferencePlan(uint AppId, string SteamId, string Ho
             string[] flags = parts[5].Split(',');
             if (!Path.IsPathFullyQualified(path) || flags.Contains("ro") == flags.Contains("rw")) Fail();
             if (!ulong.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out ulong id)) Fail();
-            result.Add(new(id, path.TrimEnd('/') is "" ? "/" : path.TrimEnd('/'), flags.Contains("ro")));
+            result.Add(new(id, path.TrimEnd('/') is "" ? "/" : path.TrimEnd('/'), flags.Contains("ro"),
+                parts[Array.IndexOf(parts, "-") + 1]));
         }
         return result;
     }

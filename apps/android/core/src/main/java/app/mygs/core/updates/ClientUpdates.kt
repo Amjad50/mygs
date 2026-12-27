@@ -53,6 +53,8 @@ class ClientUpdates(
  private val settings:ClientSettings,
  private val online:ReleaseSource?,
  private val notice:(String?)->Unit={},
+ /** Lets the new version come back to the front ([UpdateReturn]); null where Android does not allow it. */
+ private val back:UpdateReturn?=null,
  private val playing:()->Boolean,
 ):AutoCloseable {
  private sealed interface Offer{val version:String}
@@ -250,6 +252,7 @@ class ClientUpdates(
  fun resume(){
   foreground=true
   if(sessionId!=null)prompt()
+  noteFront()
   watch?.cancel()
   watch=scope.launch{
    // After the app's own start: first what is known already, then a look for more.
@@ -266,7 +269,22 @@ class ClientUpdates(
    else{clearWork();status="Allow installs to update"}
   }
  }
- fun pause(){foreground=false;settled=false;watch?.cancel()}
+ fun pause(){foreground=false;settled=false;watch?.cancel();back?.left()}
+
+ private var noting:Job?=null
+ /** Android's question is answered and the app is in front again: from here it can be ended at any moment. */
+ private fun noteFront(){
+  val back=back?:return
+  if(sessionId==null||confirmation!=null||noting?.isActive==true)return
+  back.inFront(SystemClock.elapsedRealtime())
+  noting=scope.launch{
+   while(true){
+    delay(UpdateReturn.NOTE_MS)
+    if(!foreground||sessionId==null)break
+    back.inFront(SystemClock.elapsedRealtime())
+   }
+  }
+ }
 
  /** Keep user confirmation and starting a game mutually exclusive. A game can supersede a download. */
  fun beforePlay():Boolean {
@@ -395,6 +413,7 @@ class ClientUpdates(
   sessionId?.let(::abandon)
   sessionId=null
   confirmation=null
+  back?.left()
   clearWork()
   status=message
  }

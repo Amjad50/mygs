@@ -390,7 +390,22 @@ pub fn native_reference(
     Ok(mapping)
 }
 fn real_roots() -> Result<HomeRoots> {
+    if mygs_library::flatpak::inside() {
+        return flatpak_roots(
+            &crate::standalone::RuntimeConfig::from_env()?,
+            &crate::default_root()?,
+        );
+    }
     crate::native_saves::NativeRoots::current().map(crate::native_saves::NativeRoots::into_progress)
+}
+/// The account home of the core. Elsewhere bwrap puts the core's `.steam` over the one in the
+/// player's home; in the Flatpak nothing can, and that home is a private folder of MyGS anyway.
+fn flatpak_roots(config: &crate::standalone::RuntimeConfig, root: &Path) -> Result<HomeRoots> {
+    let account = crate::credentials::read_metadata(root)?
+        .context("Connect Steam in Accounts first")?
+        .steam_id;
+    let home = config.for_account(&account)?.home;
+    Ok(crate::native_saves::NativeRoots::for_home(home).into_progress())
 }
 
 /// One strategy boundary for both local and streamed launches. A standalone
@@ -632,6 +647,13 @@ impl PreparedClient {
                 // of its reference plan (`native_reference`), so no relocation guard.
                 // The core's sandbox already needs bwrap; a fixed path keeps PATH out of it.
                 let bwrap = std::path::PathBuf::from("/usr/bin/bwrap");
+                if roots.home != core_home && mygs_library::flatpak::inside() {
+                    // It was played with another account, whose home holds its progress.
+                    return Err(crate::contract::package_unsupported(
+                        "This game's progress belongs to another Steam account",
+                    )
+                    .into());
+                }
                 anyhow::ensure!(
                     roots.home == core_home || bwrap.is_file(),
                     "Standalone native games need bwrap. Install bubblewrap, or choose Steam client mode"
@@ -994,6 +1016,42 @@ pub async fn prepare_into_with_route(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn in_the_flatpak_a_linux_game_plays_in_the_cores_own_home() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let private = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let (root, home) = (private("steam"), private("home"));
+        let session = root.join("session.json");
+        let account = serde_json::json!({"steamId":"76561198000000000","accountName":"fixture",
+            "version":2,"credentialRef":"0".repeat(64)});
+        std::fs::write(&session, account.to_string()).unwrap();
+        std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let config = crate::standalone::RuntimeConfig {
+            binary: "/usr/bin/true".into(),
+            root: private("runtime"),
+            home,
+        };
+        let core_home = config.for_account("76561198000000000").unwrap().home;
+        let roots = flatpak_roots(&config, &root).unwrap();
+        assert_eq!(roots.home, core_home);
+        assert_eq!(roots.data, core_home.join(".local/share"));
+        // The same home for both, so nothing is mounted and the game starts as it is.
+        let client = PreparedClient {
+            native_home: Some(NativeHome {
+                roots,
+                core_home,
+                bwrap: "/usr/bin/bwrap".into(),
+            }),
+            ..Default::default()
+        };
+        assert!(client.wrap_game(Path::new("/games/a"), &[]).is_none());
+    }
     #[test]
     fn standalone_accepts_only_steams_own_prefix_of_the_installation_without_an_environment() {
         let game = |prefix: &str| {

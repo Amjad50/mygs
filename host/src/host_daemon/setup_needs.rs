@@ -70,8 +70,10 @@ fn flatpak(
             &[(
                 None,
                 format!(
+                    // A driver that is not loaded yet keeps its closed node until it is.
                     "sudo cp {rule} /etc/udev/rules.d/ && sudo udevadm control --reload-rules && \
-                     sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc"
+                     sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc && \
+                     sudo modprobe -a uhid uinput"
                 ),
             )],
             "none",

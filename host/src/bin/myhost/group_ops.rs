@@ -346,9 +346,10 @@ pub(crate) async fn follow(host: Arc<Mutex<Host>>, station: Arc<Station>) {
     }
 }
 
-/// At worker start: sync with the members, then deliver a waiting `leave` (retried hourly
+/// At worker start: listen for members, sync with them, then deliver a waiting `leave` (retried hourly
 /// by the station's one delivery loop, which `leave` also starts).
 pub(crate) async fn start(station: Arc<Station>) {
+    station.keep_watching();
     station.sync_members().await;
     station.keep_delivering();
     station.keep_now_playing();

@@ -860,6 +860,20 @@ pub fn extension_job(job: &Job) -> Option<(String, String)> {
     Some((name, version))
 }
 
+/// A tool job's kind and version. Another device's job has no release, but the host's title
+/// says both: "umu 1.4.4".
+pub fn tool_release(job: &Job) -> (&str, &str) {
+    let release = &job.payload["release"];
+    match release["kind"].as_str() {
+        Some(kind) => (kind, release["version"].as_str().unwrap_or_default()),
+        None if job.kind == "tool_install" => {
+            let title = job.title.as_deref().unwrap_or_default().trim();
+            title.split_once(' ').unwrap_or((title, ""))
+        }
+        None => ("", ""),
+    }
+}
+
 /// The compatibility tool a tool job installs: `proton`, `umu` or `runtime`.
 pub fn tool_kind(job: &Job) -> Option<&'static str> {
     if job.kind != "tool_install" {
@@ -871,7 +885,10 @@ pub fn tool_kind(job: &Job) -> Option<&'static str> {
         Some("umu")
     } else if kind == "proton" || title.contains("proton") {
         Some("proton")
-    } else if (!kind.is_empty() && kind != "wine") || title.contains("runtime") {
+    } else if (!kind.is_empty() && kind != "wine")
+        || title.contains("runtime")
+        || title.starts_with("steamrt")
+    {
         // The other kinds the host installs are the Linux runtimes (and Wine, with no cover).
         Some("runtime")
     } else {
@@ -1011,6 +1028,8 @@ impl RowAction {
 /// The page's state: this host's list, the paired hosts' lists and what waits.
 #[derive(Clone, Debug, Default)]
 pub struct Downloads {
+    /// Where the focus was put when the page opened, until the status asked for then is there.
+    pub opened: Option<String>,
     /// The last job control on this page, for settleFocus after re-entry.
     pub last_control: Option<String>,
     pub finishes: finishes::Finishes,

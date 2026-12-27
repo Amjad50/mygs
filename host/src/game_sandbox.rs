@@ -19,6 +19,7 @@ mod channel;
 pub mod client;
 pub mod holder;
 mod portal;
+pub mod steam;
 
 pub use portal::{Sandbox, SandboxNodes};
 

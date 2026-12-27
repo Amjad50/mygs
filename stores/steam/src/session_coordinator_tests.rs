@@ -2270,3 +2270,35 @@ fn readiness_creates_no_save_root_and_reports_the_baseline_pending() {
         .unwrap();
     assert!(save.is_dir());
 }
+
+/// Asked before anything starts: a game that cannot be protected must not play even once.
+#[test]
+fn the_flatpak_knows_beforehand_which_games_it_can_protect() {
+    let ask = |f: &crate::core_reference::tests::Fixture| {
+        flatpak_plan(&f.source, &f.config, "620", "76561198000000000", &f.mapping)
+    };
+    let mut f = crate::core_reference::tests::Fixture::new();
+    f.config.binary = "/usr/lib/os-release".into();
+    assert!(ask(&f).is_err(), "a Linux game with Cloud");
+    f.ufs(json!({}));
+    assert!(ask(&f).unwrap().is_none(), "a Linux game without Cloud");
+
+    let prefix = f.proton();
+    std::fs::remove_dir_all(prefix.join("drive_c")).unwrap();
+    assert!(ask(&f).unwrap().is_some(), "its save folder is made first");
+    assert!(
+        prefix
+            .join("drive_c/users/steamuser/AppData/Roaming/Cuphead")
+            .is_dir()
+    );
+    // The game has not made this folder yet, and MyGS never does.
+    f.ufs(json!({"savefiles":{"0":{"root":"gameinstall","path":"later","pattern":"*"}}}));
+    assert!(ask(&f).is_err(), "saves in the game's own folder");
+    f.ufs(json!({}));
+    assert!(ask(&f).unwrap().is_none(), "a Windows game without Cloud");
+    assert!(rules_known(&f.config.root, "620").unwrap());
+    assert!(
+        !rules_known(&f.config.root, "621").unwrap(),
+        "never seen online"
+    );
+}

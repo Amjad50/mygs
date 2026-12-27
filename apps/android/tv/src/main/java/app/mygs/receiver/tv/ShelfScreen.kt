@@ -153,8 +153,9 @@ internal fun ShelfScreen(app:TvApp,tiles:List<Shown>,px:Int,swap:androidx.compos
  fun select(i:Int,s:Shown){at[0]=i;sel.value=s.title.key;nav.shelfKey=s.title.key;nav.backdrop=s.game}
  /** The game view folds back into its cover, the page at rest, and focus no longer comes back to its buttons. */
  fun foldBack(){zone=ShelfZone.COVER;nav.focus.remove("shelf");page.requestScrollToItem(0)}
- // Opened on a game further along (after a game, a refresh while away): it is in the slot from the first frame.
- remember{if(row.firstVisibleItemIndex!=at[0])row.requestScrollToItem(at[0])}
+ // Its game is in the slot from the first frame. Always asked for: the row follows the game that was first in it by its
+ // key, and after a game that one is second.
+ remember{row.requestScrollToItem(at[0])}
  // A new filter or sort selects the first game, in the slot; declared before the poll rule below,
  // which then finds that game selected.
  val filters=libraryFilters

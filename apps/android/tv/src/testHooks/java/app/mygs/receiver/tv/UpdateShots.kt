@@ -27,6 +27,7 @@ import app.mygs.core.settings.GameStreamSettings
 import app.mygs.core.settings.HostGameValues
 import app.mygs.core.updates.ClientUpdates
 import app.mygs.receiver.BuildConfig
+import app.mygs.receiver.FeatureResponse
 import app.mygs.receiver.R
 import app.mygs.ui.R as MygsR
 import app.mygs.receiver.HapticActuator
@@ -37,7 +38,10 @@ import app.mygs.ui.LanguageRoot
 import app.mygs.ui.LocalPadMonitor
 import app.mygs.ui.Sounds
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -46,6 +50,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowChoreographer
 import java.io.File
 import java.time.Duration
 
@@ -59,13 +64,14 @@ class UpdateShots {
   @Suppress("UNCHECKED_CAST") (javaClass.getDeclaredField("$name\$delegate").apply{isAccessible=true}.get(this) as MutableState<Any?>).value=value
  }
  private var window:View?=null
+ private var screenActivity:ComponentActivity?=null
  private fun roots(v:View?):List<RootForTest> = listOfNotNull(v as? RootForTest)+((v as? ViewGroup)?.let{g->(0 until g.childCount).flatMap{roots(g.getChildAt(it))}}?:emptyList())
  /** Nothing draws this window, so each round lays it out: a list's rows are made only then. */
  private fun settle(){repeat(12){Thread.sleep(40);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(150));roots(window).forEach{it.measureAndLayoutForTest()}}}
 
  private fun press(code:Int){for(a in listOf(KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP))window!!.dispatchKeyEvent(KeyEvent(a,code));settle()}
 
- private fun shot(name:String,language:String="en",jobs:Boolean=true,version:String?="0.60.0",status:String?=null,working:Boolean=false,percent:Int=0,session:Int?=null,act:TvApp.()->Unit){
+ private fun shot(name:String,language:String="en",jobs:Boolean=true,version:String?="0.60.0",status:String?=null,working:Boolean=false,percent:Int=0,session:Int?=null,page:()->String?={null},act:TvApp.()->Unit){
   val controller=Robolectric.buildActivity(ComponentActivity::class.java)
   controller.get().setTheme(android.R.style.Theme_Material_NoActionBar_Fullscreen)
   val activity=controller.setup().get()
@@ -76,7 +82,7 @@ class UpdateShots {
   val settings=ClientSettings(prefs,tv=true).apply{changeLanguage(language);changeSounds(false);changeReducedMotion(true)}
   val host=PairedHost("den","Den","192.0.2.1:9",ByteArray(0),quiet=true)
   val games=listOf("Hollow Pines","Castle Quest").mapIndexed{i,n->Game("den","$i".repeat(64),n,n.lowercase(),true,true,false,"local",false)}
-  val model=LibraryModel({listOf(host)},{it()},post,call={_,_->null},clientSettings=settings)
+  val model=LibraryModel({listOf(host)},{it()},post,call={_,r->reply(JSONObject(r),page())},clientSettings=settings)
   val running=if(!jobs)emptyList() else parseJobs("""{"jobs":[{"id":"j1","kind":"install","category":"downloads","store":"local","title":"Hollow Pines","state":"running","status":"Downloading","fraction":0.6,"done":6000000000,"total":10000000000,"updated":1,"order":1}]}""")
   model.preview(listOf(HostView(host,HostStatus.ONLINE,games,jobs=running,libraryKnown=true)))
   val ui=TvUi(Sounds(activity),settings,post)
@@ -91,7 +97,7 @@ class UpdateShots {
   updates.put(if(version==null)"answer" else "status",status);updates.put("working",working);updates.put("percent",percent);updates.put("sessionId",session)
   app.updates=updates;app.homePresented=true;app.snapshotReady=true
   activity.setContent{LanguageRoot(language){TvRoot(app)}}
-  controller.windowFocusChanged(true);window=activity.window.decorView
+  controller.windowFocusChanged(true);window=activity.window.decorView;screenActivity=activity
   settle();app.act();settle()
   val view=activity.window.decorView
   val bitmap=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888);view.draw(Canvas(bitmap))
@@ -130,10 +136,78 @@ class UpdateShots {
   controller.pause().stop().destroy()
  }
 
+ /** A host that serves [page] as every game's page and nothing else. */
+ private fun reply(request:JSONObject,page:String?)=page?.takeIf{request.getString("path").endsWith("/page")}?.toByteArray()?.let{
+  FeatureResponse.decode("""{"request_id":${request.getLong("request_id")},"status":200,"length":${it.size},"content_type":"application/json"}""".toByteArray()+10+it,request.getLong("request_id"))
+ }
+
+ /** With no key pressed the selection stays on the page: on what took its item's place, then on the item once it is back. */
+ private fun selectionStays(){
+  val rows="""{"revision":"1","sections":[{"id":"a","surface":"banner","revision":"1","items":[{"id":"n","kind":"info","label":"Row","text":"Text"}]}]}"""
+  var page:String?=null
+  fun TvApp.hosts(status:HostStatus=HostStatus.ONLINE,game:(Game)->Game={it}){model.preview(model.views.map{v->v.copy(status=status,games=v.games.map(game))});settle()}
+  fun TvApp.at(step:String,item:String?){assertFalse("$step: on the bar",nav.inTabs);assertEquals(step,item,nav.focus["shelf"])}
+  fun onGame(name:String,act:TvApp.()->Unit)=shot("selection-$name",jobs=false,page={page}){
+   // A playing game's light asks for every frame: without a frame's time between them the test never comes to rest.
+   ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(Duration.ofMillis(15))
+   screenActivity!!.lifecycleScope.launch{watchShelf()};settle();nav.pickGame(model.titles.first().key);settle();settle()
+   press(KeyEvent.KEYCODE_DPAD_DOWN);at("opened","main");act()
+   hosts{it.copy(running=false)};ShadowChoreographer.setPaused(false)
+  }
+  onGame("host-away"){
+   for(status in listOf(HostStatus.OFFLINE,HostStatus.CHECKING)){hosts(status);at("$status","more");hosts();at("back from $status","main")}
+   hosts{it.copy(ready=false)};at("not ready","more");hosts{it.copy(ready=true)};at("ready","main")
+   hosts{it.copy(running=true)};at("playing","main");hosts{it.copy(running=false)};at("ended","main")
+   // A key of the user's own: what comes back takes nothing.
+   hosts(HostStatus.OFFLINE);press(KeyEvent.KEYCODE_DPAD_RIGHT);at("moved","like");hosts();at("back after a move","like")
+  }
+  onGame("under-notices"){
+   nav.noticesOpen=true;settle();hosts(HostStatus.OFFLINE);nav.noticesOpen=false;settle();at("closed","more")
+   hosts();at("back","main")
+  }
+  onGame("no-games"){
+   val before=model.views
+   model.preview(emptyList());settle();assertFalse("no hosts: on the bar",nav.inTabs)
+   model.preview(before);settle();settle();at("back",null);assertEquals("cover",nav.focus["library"])
+   press(KeyEvent.KEYCODE_DPAD_DOWN);at("down","main")
+  }
+  onGame("on-the-bar"){
+   repeat(5){if(!nav.inTabs)press(KeyEvent.KEYCODE_DPAD_UP)};assertTrue("the user's own move",nav.inTabs)
+   hosts(HostStatus.OFFLINE);assertTrue("taken off the bar",nav.inTabs);hosts();assertTrue("taken off the bar",nav.inTabs)
+  }
+  page=rows
+  onGame("page-row"){
+   press(KeyEvent.KEYCODE_DPAD_DOWN);press(KeyEvent.KEYCODE_DPAD_DOWN)
+   val button=nav.lastScreenFocused
+   page="""{"revision":"2","sections":[]}""";hosts{it.copy(running=true)};settle()
+   at("rows gone","main");assertTrue("nothing took the focus",nav.lastScreenFocused!=null&&nav.lastScreenFocused!==button)
+  }
+  // A button greyed out with its host stays the selected one.
+  page="""{"revision":"3","sections":[{"id":"h","surface":"hero","revision":"1","items":[{"id":"edit","kind":"button","label":"Editor","remote":true}]}]}"""
+  onGame("greyed"){
+   press(KeyEvent.KEYCODE_DPAD_RIGHT);at("editor","hero:edit")
+   hosts(HostStatus.OFFLINE);at("greyed","hero:edit");hosts();at("back","hero:edit")
+  }
+  page=null
+  shot("selection-job"){
+   val gone=model.views
+   nav.home(Tab.DOWNLOADS);settle();press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals("den:j1",nav.focus["downloads"])
+   // Its buttons go with its host: the card has the focus, then the button again.
+   for(status in listOf(HostStatus.OFFLINE,HostStatus.ONLINE)){
+    model.preview(gone.map{it.copy(status=status)});settle();assertFalse("$status: on the bar",nav.inTabs);assertEquals("$status","den:j1",nav.focus["downloads"])
+   }
+   model.preview(gone.map{it.copy(jobs=emptyList())});settle();assertFalse("the job left: on the bar",nav.inTabs);assertEquals("update",nav.focus["downloads"])
+   model.preview(gone);settle();assertFalse("the job is back: on the bar",nav.inTabs);assertEquals("update",nav.focus["downloads"])
+   // Left with RB, the page's item is not lost: the bar's own rules hold.
+   press(KeyEvent.KEYCODE_BUTTON_R1);press(KeyEvent.KEYCODE_BUTTON_R1);press(KeyEvent.KEYCODE_BUTTON_L1);assertEquals(Route.Home(Tab.CONTROLLERS),nav.top);assertTrue("the bar follows",nav.lastFocused===nav.tabFocus[Tab.CONTROLLERS])
+  }
+ }
+
  // One test: Compose's main dispatcher outlives Robolectric's per-test looper, so a later test's effects never run.
  @Test fun shots(){
   val downloads:TvApp.()->Unit={nav.home(Tab.DOWNLOADS)}
   val about:TvApp.()->Unit={nav.home(Tab.SETTINGS);nav.settingsTarget="about" to ""}
+  selectionStays()
   start()
   shot("notice"){TvNotices.update("0.60.0")}
   shot("notice-list"){TvNotices.update("0.60.0");nav.noticesOpen=true}
@@ -153,6 +227,21 @@ class UpdateShots {
     press(KeyEvent.KEYCODE_DPAD_UP);assertEquals(status,"update",nav.focus["downloads"])
    }
    press(KeyEvent.KEYCODE_DPAD_DOWN)
+  }
+  // MyGS TV opens on its games. The game just played comes first, and the row shows it whole, not from the one that was first.
+  if(!HOME_APP)shot("row-after-game",jobs=false){
+   val screen=screenActivity!!
+   fun library(first:Int)=model.preview(model.views.map{v->v.copy(games=(0 until 20).map{Game("den","%064d".format(it),"Game $it","game $it",true,true,false,"local",false,lastPlayed=if(it==first)100 else 50L-it)})})
+   screen.lifecycleScope.launch{watchShelf()}
+   library(0);settle();settle()
+   assertEquals("Game 0",libraryShelf!!.tiles.first().title.name)
+   // While the game plays Home is gone; it lands on that game.
+   screen.setContent{};settle()
+   library(7);settle()
+   nav.landAfterGame(libraryShelf!!.tiles.first().title.key,libraryShelf!!.tiles.map{it.title.key})
+   screen.setContent{LanguageRoot("en"){TvRoot(this)}};settle();settle()
+   assertEquals("Game 7",libraryShelf!!.tiles[nav.libraryShelf.firstVisibleItemIndex].title.name)
+   assertEquals(0,nav.libraryShelf.firstVisibleItemScrollOffset)
   }
   shot("downloads-empty",jobs=false,act=downloads)
   shot("downloads-ar",language="ar",act=downloads)

@@ -35,19 +35,16 @@ const FIGURES: f32 =
 pub fn title(view: &JobRowView<'_>) -> (String, String) {
     let job = &view.job;
     let named = downloads::extension_job(job).or_else(|| {
-        let release = &job.payload["release"];
+        let (kind, version) = downloads::tool_release(job);
         // `toolJobName`: a kind with no plain name keeps the host's title.
-        let name = match release["kind"].as_str()? {
+        let name = match kind {
             "umu" => tr("UMU launcher"),
             "steamrt2" => "Steam Linux Runtime 2",
             "steamrt3" => "Steam Linux Runtime 3",
             "steamrt4" => "Steam Linux Runtime 4",
             _ => return None,
         };
-        Some((
-            name.to_owned(),
-            release["version"].as_str().unwrap_or_default().to_owned(),
-        ))
+        Some((name.to_owned(), version.to_owned()))
     });
     if let Some((name, version)) = named.filter(|(n, _)| !n.is_empty()) {
         return (name, version);
@@ -526,6 +523,15 @@ mod tests {
             name(&proton, None),
             ("GE-Proton10-25".into(), String::new())
         );
+        // Another device's job says it in its title only.
+        for (title, shown) in [
+            ("umu 1.4.4", ("UMU launcher", "1.4.4")),
+            ("steamrt4 4.0.1", ("Steam Linux Runtime 4", "4.0.1")),
+            ("GE-Proton10-25", ("GE-Proton10-25", "")),
+        ] {
+            let theirs = job(json!({"kind": "tool_install", "title": title}));
+            assert_eq!(name(&theirs, None), (shown.0.into(), shown.1.into()));
+        }
         let bare_tool = job(json!({"kind": "tool_install", "title": null}));
         assert_eq!(name(&bare_tool, None).0, "Compatibility tool");
         let emulator = job(

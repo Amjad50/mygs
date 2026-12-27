@@ -12,6 +12,7 @@ finish-args:
   - --socket=x11
   - --socket=pulseaudio
   - --filesystem=xdg-run/mygs:create  # MyGS's own sockets, which each game's sandbox gets too
+  - --filesystem=xdg-run/mygs-games:create  # and each game's own bus, which only that game gets
   - --filesystem=xdg-run/pipewire-0   # the picture of the private compositor
   - --device=all                      # the GPU, controllers, and /dev/uinput and /dev/uhid for joined players
   - --filesystem=/run/udev:ro         # which input device is a controller

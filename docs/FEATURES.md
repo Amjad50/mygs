@@ -85,6 +85,7 @@ moves in [design](design.md).
 - A device is alone or in one group. Devices in a group trust each other fully: they share the library, play, downloads and controllers.
 - Joining takes one approval and a two-digit check. Any device can leave, and any member can remove another.
 - A device is found on the home network, over a VPN such as Tailscale, or through another member that saw it last.
+- On the home network, a host notices by itself when a device of the group comes on or shuts down. One that loses power shows as offline within 90 seconds.
 - A sleeping host can be woken. The owner of a host decides whether others may install or remove games on it.
 
 ## Controllers
@@ -98,12 +99,14 @@ moves in [design](design.md).
 
 - The phone app works upright and sideways. A game always plays sideways.
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
+  When a selected button goes away by itself, as Play does while its host is offline, the selection stays on the page and returns to the button with it.
 - All three can update themselves, from a host of the group or from the public releases, whichever has the newer version.
   They look shortly after you open them, when you come back to them and while they stay open, at most every three hours (half an hour after a break) and never
   during a game, and when you ask in Settings › About. "Check for updates" turns off only the looking by itself.
 - A new version shows as one notification, again a day later while it waits, a mark on Downloads, a card at the top of Downloads with
   "Update now", and in Settings › About. What was found is kept, so it is there again at the next start. Nothing downloads before you
   press, and Android asks you before it installs anything.
+  From Android 12, MyGS Launcher as the Home app is in front again afterwards, unless you left it meanwhile.
 - An update is accepted only from this project's own releases, with the listed checksum, signed as the installed app and newer
   than it. Someone who runs a pre-release is offered the next one; everyone else only full releases.
 
@@ -119,7 +122,7 @@ moves in [design](design.md).
   build of your own open the release's page.
 - An update is accepted only from this project's own releases, with the listed checksum and newer than the installed version.
   A package is checked again as the administrator before it is installed.
-- When the package manager installed a new version while MyGS is open, Downloads offers the restart too.
+- When the package manager or Flatpak installed a new version while MyGS is open, Downloads offers the restart too.
 - A restart finishes it. MyGS does not restart while a game or a download runs, and says so.
 
 ## Add-ons: emulators, launchers and recomps

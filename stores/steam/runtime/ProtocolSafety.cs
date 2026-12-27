@@ -1,9 +1,13 @@
 // Fixed protocol vocabulary. Unexpected exception text/reasons are never output.
 internal static class ProtocolSafety
 {
+    /// <summary>Operations that list or move saves. A core that was shown none refuses them: a
+    /// folder that is not there would read as one without saves.</summary>
+    public static bool NeedsSaves(string? operation) => operation is "cloud.archive" or "cloud.compare" or "cloud.sync" or "cloud.resolve";
+
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
-        "cloud_setup_unavailable", "unsupported_platform", "invalid_arguments", "runtime_layout_invalid", "runtime_version_mismatch",
+        "cloud_setup_unavailable", "content_not_registered", "unsupported_platform", "invalid_arguments", "runtime_layout_invalid", "runtime_version_mismatch",
         "managed_home_must_be_separate", "steam_core_busy", "steam_service_port_busy", "steam_instance_running",
         "steam_runtime_query_failed", "steam_service_start_failed", "steam_service_start_timeout", "global_instance_failed",
         "protocol_channel_failed", "environment_setup_failed", "invalid_request", "unsupported_operation",

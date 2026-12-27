@@ -38,12 +38,13 @@ fun MygsLogo(height:Dp)=Image(painterResource(R.drawable.mygs_logo),"MyGS",Modif
 @Composable
 fun SourceMark(source:String,modifier:Modifier,badge:ImageBitmap?=null,name:String?=null,installed:Boolean=true,onCover:Boolean=false){
  val logo=storeLogo(source,installed)
- if(logo!=null)Image(painterResource(logo),name,modifier)
- else if(badge!=null)Image(badge,name,modifier,filterQuality=FilterQuality.Medium)
+ val said=name?.let(::tr)
+ if(logo!=null)Image(painterResource(logo),said,modifier)
+ else if(badge!=null)Image(badge,said,modifier,filterQuality=FilterQuality.Medium)
  else Box(modifier){
   // The only mark that is lines alone: straight on a light cover a thin dark edge keeps it readable, as the heart's.
   if(onCover)for((x,y) in EDGE)Image(painterResource(R.drawable.mark_other),null,Modifier.matchParentSize().offset(x,y),colorFilter=ColorFilter.tint(Color.Black.copy(alpha=0.4f)))
-  Image(painterResource(R.drawable.mark_other),name,Modifier.matchParentSize())
+  Image(painterResource(R.drawable.mark_other),said,Modifier.matchParentSize())
  }
 }
 

@@ -339,7 +339,7 @@ pub(crate) fn launch_refusal(code: &str) -> Option<mygs_store_contract::StoreErr
             "Finish installing this game on the host first."
         }
         codes::STORE_SUPPORT_REQUIRED => {
-            "This store's support is still downloading. Try again in a moment."
+            "What this game needs is still downloading. Try again in a moment."
         }
         codes::GAME_FOLDER_MISSING => "The game's folder is missing. Reinstall it.",
         codes::JOB_BLOCKS_LAUNCH => "A job of this game must finish before it starts.",
@@ -363,7 +363,7 @@ pub(crate) fn launch_refusal(code: &str) -> Option<mygs_store_contract::StoreErr
             "Restart the host to finish its system update, then play again."
         }
         codes::PACKAGE_UNSUPPORTED => {
-            "Steam games cannot start in the Flatpak of MyGS yet. Use another MyGS package on the host."
+            "The Flatpak of MyGS cannot start this Steam game, or cannot reach Steam Cloud for it. Try again, or use another MyGS package on the host."
         }
         // Also what a receiver that does not know the code shows.
         codes::UPDATE_STILL_RUNNING => "Still updating. Play again when it finishes.",

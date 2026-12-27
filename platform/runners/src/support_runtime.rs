@@ -181,6 +181,15 @@ pub fn umu_support_requirement(runner: &Runner) -> Result<Option<String>> {
     Ok(required_runtime(runner)?.map(str::to_owned))
 }
 
+/// Whether a start finds a support runtime of this kind: MyGS's own, or the one UMU keeps itself.
+pub(crate) fn support_present(manager: &RuntimeManager, kind: &str, data: &Path) -> Result<bool> {
+    Ok(manager
+        .installed()?
+        .iter()
+        .any(|package| package.kind == kind)
+        || support_ready(&data.join("umu").join(kind)))
+}
+
 pub(crate) fn prepare_umu_support(
     runner: &Runner,
     env: &mut BTreeMap<String, String>,
@@ -257,10 +266,12 @@ impl RuntimeManager {
         let staging = tempfile::Builder::new()
             .prefix(".support-")
             .tempdir_in(&self.root)?;
-        extract_checked(
-            xz2::read::XzDecoder::new(fs::File::open(archive)?),
-            staging.path(),
-        )?;
+        let input = xz2::read::XzDecoder::new(fs::File::open(archive)?);
+        let unpacked = extract_checked(Stoppable(input, can_publish), staging.path());
+        if !can_publish() {
+            return Ok(false);
+        }
+        unpacked?;
         let original = staging
             .path()
             .join(release.name.trim_end_matches(".tar.xz"));

@@ -8,10 +8,20 @@ pub const TRAY_ID: &str = "app.mygamestation.MyGS.tray";
 /// Flatpak puts this file at the root of every sandbox.
 pub const INFO: &str = "/.flatpak-info";
 
+/// Flatpak puts this file into the version that still runs once a newer one is in place. The
+/// sandbox keeps the old files until it ends.
+pub const UPDATED: &str = "/app/.updated";
+
 /// MyGS's sockets and temporary files there (packaging/flatpak/mygs). The package asks for this
 /// folder, so it has the same path outside, and a game's stricter sandbox can be given it.
 pub fn session(user: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{user}/mygs"))
+}
+
+/// Beside `session`: the private bus of each game, and where a game's helper joins its store's core. The
+/// core is given `session`, so what could start programs for it lies here.
+pub fn games(user: u32) -> PathBuf {
+    PathBuf::from(format!("/run/user/{user}/mygs-games"))
 }
 
 pub fn inside() -> bool {
