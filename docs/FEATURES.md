@@ -88,6 +88,7 @@ moves in [design](design.md).
 
 - The phone app works upright and sideways. A game always plays sideways.
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
+  When a selected button goes away by itself, as Play does while its host is offline, the selection stays on the page and returns to the button with it.
 - All three can update themselves, from a host of the group or from the public releases, whichever has the newer version.
   They look shortly after you open them, when you come back to them and while they stay open, at most every three hours (half an hour after a break) and never
   during a game, and when you ask in Settings › About. "Check for updates" turns off only the looking by itself.
