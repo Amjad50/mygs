@@ -319,7 +319,8 @@ impl AppUpdate {
     /// What can be pressed, the main one first. One that waits stays, unpressable.
     pub fn acts(&self) -> Vec<Act> {
         match &self.step {
-            _ if self.elsewhere => vec![],
+            // A new version can still wait for the old host to end.
+            _ if self.elsewhere && self.found.is_none() => vec![],
             _ if self.found.is_none() => vec![Act::Check],
             Step::Restart(_) | Step::Restarting => vec![Act::Restart],
             Step::Failed(code) if by_hand(code) => vec![Act::Update, Act::Page],
@@ -352,7 +353,7 @@ impl AppUpdate {
         let failed = |code: &str| (t(language, words(code)), true);
         let plain = |key: &str| (t(language, key), false);
         match (&self.step, self.answer) {
-            _ if self.elsewhere => plain("update.elsewhere"),
+            _ if self.elsewhere && self.found.is_none() => plain("update.elsewhere"),
             _ if self.checking && self.asked => plain("update.checking"),
             (Step::Downloading(Some(n)), _) => {
                 let n = n.to_string();

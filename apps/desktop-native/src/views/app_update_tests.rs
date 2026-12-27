@@ -217,4 +217,7 @@ fn a_package_that_is_updated_elsewhere_neither_looks_nor_offers_to() {
     assert!(!has("Check for updates") && !has("Up to date"));
     let items = prefs::about::update_items(&app, 0., 0., 760.);
     assert_eq!(items.len(), 1, "only Set up MyGS is there to press");
+    // The new version is there and its old host still runs: the restart is offered.
+    let _ = send(&mut app, Msg::Progress(Ok(json!({"step": "restart"}))));
+    assert_eq!(buttons(&app, true).len(), 1);
 }
