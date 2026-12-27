@@ -258,6 +258,13 @@ async fn close_owned_session(
 }
 
 async fn close_session(h: &mut Host, end: mygs_host::game_exit::EndReason) -> Result<()> {
+    let result = tear_down(h, end).await;
+    // Status requests reach the host again and read the same end from it.
+    feature_calls::end_said(h);
+    result
+}
+
+async fn tear_down(h: &mut Host, end: mygs_host::game_exit::EndReason) -> Result<()> {
     let had_game = h.running.is_some() || h.supervisor.is_running();
     let reason = end.reason;
     if had_game {
@@ -267,7 +274,10 @@ async fn close_session(h: &mut Host, end: mygs_host::game_exit::EndReason) -> Re
         );
     }
     h.management.live_events = None;
-    h.owner_connection = None;
+    let lead = h.owner_connection.take();
+    let session = h.running.as_ref().map(|r| r.session_id.clone());
+    #[cfg(test)]
+    let session = session.or_else(|| h.management.fixture_session.clone());
     if let Some(running) = &h.running {
         // Every joined screen hears how the game ended; a removed lead's device is
         // not theirs, so they see Closed from MyGS.
@@ -275,15 +285,21 @@ async fn close_session(h: &mut Host, end: mygs_host::game_exit::EndReason) -> Re
             CloseReason::DeviceRevoked => CloseReason::ClosedByMygs,
             end => end,
         });
+    }
+    if let Some(session_id) = session {
         mygs_library::log::line(
             "host",
             &format!("session end: reason={}", mygs_host::game_exit::id(reason)),
         );
         h.management.session_end = Some(mygs_host::SessionEnd {
-            session_id: running.session_id.clone(),
+            session_id,
             reason,
             message: end.message.clone(),
         });
+        // A removed device is refused like any other, not answered.
+        if let Some(lead) = lead.filter(|_| reason != CloseReason::DeviceRevoked) {
+            feature_calls::say_end(h, lead);
+        }
     }
     if let Some(grant) = h.management.self_stream.take() {
         for (device, peer) in h.management.peers.values() {
@@ -2401,8 +2417,15 @@ async fn serve_connection_since(
             } else if ends_with_caller(role, &req.action) {
                 // Refused anyway once its caller has gone: it frees the connection slot then,
                 // not when the launch or close holding the host ends.
+                let asks_status = req.version == 1 && matches!(req.action, Action::Status);
                 tokio::select! {
+                    biased;
                     h = host.lock() => h,
+                    // The screen that plays hears the end as its close starts, not after the teardown.
+                    reply = feature_calls::end_of(&view, id), if asks_status => {
+                        write_status(&mut send, &reply).await?;
+                        continue;
+                    }
                     _ = connection.closed() => bail!("receiver disconnected"),
                 }
             } else { host.lock().await };
@@ -2877,6 +2900,10 @@ async fn serve_connection_since(
                 reply.reach.extend(reach_profile.and_then(|profile| mygs_host::host_daemon::port_mapping::published(&profile, std::time::SystemTime::now())));
                 reply.reach_names = mygs_host::host_daemon::reach_names::reach_names(port).await;
             }
+            if is_status {
+                write_status(&mut send, &reply).await?;
+                continue;
+            }
             write_json(&mut send, &reply).await?;
             send.finish()?;
             if is_watch && reply.ok && let Some(epoch) = reply.media_epoch {
@@ -2921,6 +2948,25 @@ async fn serve_connection_since(
         }
     }
     result
+}
+
+/// Send a status reply. A receiver gives a late one up after a few seconds and asks again: that
+/// ends its request, never its connection.
+async fn write_status(send: &mut quinn::SendStream, reply: &Reply) -> Result<()> {
+    match write_json(send, reply).await {
+        Err(error)
+            if matches!(
+                error.downcast_ref::<quinn::WriteError>(),
+                Some(quinn::WriteError::Stopped(_))
+            ) =>
+        {
+            Ok(())
+        }
+        result => {
+            result?;
+            Ok(send.finish()?)
+        }
+    }
 }
 
 /// An ended connection whose bookkeeping waits for the host.
