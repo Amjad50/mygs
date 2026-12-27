@@ -45,6 +45,7 @@ import androidx.compose.ui.window.DialogProperties
 import app.mygs.ui.BasicText
 import app.mygs.ui.Cue
 import app.mygs.ui.MygsColors
+import app.mygs.ui.Spinner
 import app.mygs.ui.PadKeysInDialog
 
 /** What an answer in a question's window is: the one it opens on, another, one that loses something, or one that cannot be used yet. */
@@ -60,12 +61,20 @@ internal fun answerLook(a:Answer,focused:Boolean,touch:Boolean,rest:Color=MygsCo
  else->rest to MygsColors.Foreground
 }
 
+/** What a nearby device's button says while that device is asked: a small spinner and "Asking" ([app.mygs.core.group.GroupController.sending]). */
 @Composable
-fun AnswerButton(label:String,answer:Answer,modifier:Modifier,cue:Cue=Cue.CONFIRM,rest:Color=MygsColors.Raised,onClick:()->Unit){
+internal fun Asking(ink:Color)=Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+ Spinner(14.dp,ink)
+ BasicText("Asking",style=Phone.Row.copy(color=ink,fontWeight=FontWeight.SemiBold),maxLines=1)
+}
+
+/** [asking]: [Asking] stands in place of the label. */
+@Composable
+fun AnswerButton(label:String,answer:Answer,modifier:Modifier,cue:Cue=Cue.CONFIRM,rest:Color=MygsColors.Raised,asking:Boolean=false,onClick:()->Unit){
  var focused by remember{mutableStateOf(false)}
  val (fill,ink)=answerLook(answer,focused,LocalInputModeManager.current.inputMode==InputMode.Touch,rest)
  Box(modifier.onFocusChanged{focused=it.isFocused}.phoneFocus(onClick,cue=cue,look=PhoneLook.FILL).clip(RoundedCornerShape(Phone.ControlRadius)).background(fill).heightIn(min=Phone.RowHeight).padding(horizontal=8.dp,vertical=4.dp),contentAlignment=Alignment.Center){
-  BasicText(label,style=Phone.Row.copy(color=ink,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center),maxLines=2)
+  if(asking)Asking(ink) else BasicText(label,style=Phone.Row.copy(color=ink,fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center),maxLines=2)
  }
 }
 @Composable

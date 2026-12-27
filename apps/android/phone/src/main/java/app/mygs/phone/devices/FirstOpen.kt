@@ -103,7 +103,7 @@ fun FirstOpenScreen(app:PhoneApp){
      Title(if(none)"No device found" else "Connect to your games")
      if(none)GetIt()
      if(rows.isNotEmpty())Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-      rows.forEachIndexed{i,n->key(n.id){NearbyCard(n,if(i==0)Modifier.focusRequester(first) else Modifier){group.ask(n.id)}}}
+      rows.forEachIndexed{i,n->key(n.id){NearbyCard(n,if(i==0)Modifier.focusRequester(first) else Modifier,group.sending==n.id){group.ask(n.id)}}}
      }
      Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
       Spinner(16.dp,MygsColors.Muted)
@@ -148,14 +148,14 @@ private fun GetIt()=Column(Modifier.fillMaxWidth().background(MygsColors.Surface
  BasicText(GET,style=Phone.ScreenTitle)
 }
 
-/** A group or a device nearby, with its one button. */
+/** A group or a device nearby, with its one button; the button stays while the device is asked, so a controller keeps its place. */
 @Composable
-private fun NearbyCard(n:NearbyItem,button:Modifier,ask:()->Unit)=Row(Modifier.fillMaxWidth().background(MygsColors.Surface,RoundedCornerShape(Phone.CardRadius)).padding(horizontal=16.dp,vertical=12.dp),
+private fun NearbyCard(n:NearbyItem,button:Modifier,asking:Boolean,ask:()->Unit)=Row(Modifier.fillMaxWidth().background(MygsColors.Surface,RoundedCornerShape(Phone.CardRadius)).padding(horizontal=16.dp,vertical=12.dp),
  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
  Image(painterResource(if(n.title.endsWith(" group"))R.drawable.ic_devices else R.drawable.ic_monitor),null,Modifier.size(24.dp),colorFilter=ColorFilter.tint(MygsColors.Foreground))
  Column(Modifier.weight(1f)){
   BasicText(n.title,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=TextOverflow.Ellipsis)
   BasicText(n.line,style=Phone.Caption,maxLines=1,overflow=TextOverflow.Ellipsis)
  }
- AnswerButton(n.action,Answer.MAIN,button.width(112.dp),onClick=ask)
+ AnswerButton(n.action,if(asking)Answer.PLAIN else Answer.MAIN,button.width(112.dp),asking=asking,onClick=ask)
 }

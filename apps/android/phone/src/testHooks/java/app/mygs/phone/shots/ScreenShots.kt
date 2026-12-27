@@ -234,10 +234,13 @@ abstract class ScreenShots(private val set:String,private val size:String,privat
   shot("first07-refused",World(emptyList(),group=Made.REFUSED,nearby=Made.NEARBY_GROUP)){app.go(Route.FirstOpen);settle(1600,10)}
   shot("first08-not-now",World(emptyList(),nearby=Made.NEARBY_GROUP)){app.go(Route.FirstOpen);settle(1600,10);tap("Not now")}
   shot("first09-joined",World(Made.ONE.hosts,group=Made.GROUP)){app.go(Route.FirstOpen);settle(1600,10)}
+  shot("first10-asking",World(emptyList(),nearby=Made.NEARBY)){app.go(Route.FirstOpen);settle(1600,10);app.group.force("sending","g2")}
+  shot("first11-asking-focus",World(emptyList(),nearby=Made.NEARBY_GROUP),pad=true){app.go(Route.FirstOpen);rest(900);app.group.force("sending","g2")}
 
   // Devices.
   val grouped=World(Made.TWO.hosts,group=Made.GROUP,nearby=Made.NEARBY,pads=Made.PADS)
   shot("dev01-alone",World(Made.ONE.hosts,nearby=Made.NEARBY)){app.go(Route.Devices);settle(1600,10)}
+  shot("dev23-alone-asking",World(Made.ONE.hosts,nearby=Made.NEARBY)){app.go(Route.Devices);settle(1600,10);app.group.force("sending","g2")}
   shot("dev02-alone-nothing",Made.ONE){app.go(Route.Devices)}
   shot("dev03-group",grouped){app.go(Route.Devices)}
   shot("dev04-group-focus",grouped,pad=true){app.go(Route.Devices);settle();press(dpad)}
