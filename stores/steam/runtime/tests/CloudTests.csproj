@@ -21,6 +21,7 @@
     <Compile Include="../CloudCallbackDiagnostics.cs" Link="CloudCallbackDiagnostics.cs" />
     <Compile Include="../CloudCompletionCallback.cs" Link="CloudCompletionCallback.cs" />
     <Compile Include="../NativeReferencePlan.cs" Link="NativeReferencePlan.cs" />
+    <Compile Include="../IsolatedView.cs" Link="IsolatedView.cs" />
     <Compile Include="../CompatPlaceholder.cs" Link="CompatPlaceholder.cs" />
     <Compile Include="../ExistingClientAttachment.cs" Link="ExistingClientAttachment.cs" />
     <Compile Include="../SteamClientProbe.cs" Link="SteamClientProbe.cs" />

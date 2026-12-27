@@ -119,7 +119,7 @@ internal sealed class NativeCloudCore(ISteamClient client, string managedHome, s
                 return Fail("software_reference_not_installed");
             StringBuilder path = new(4096);
             int size = client.IClientAppManager.GetAppInstallDir((AppId_t)item.AppId, path, path.Capacity);
-            if (size <= 0 || size >= path.Capacity || !SameDirectory(item.SourcePath, path.ToString()))
+            if (size <= 0 || size >= path.Capacity || !SameDirectory(item.SourcePath, reference.Real(path.ToString())))
                 return Fail("software_reference_path_unverified");
         }
         if (!software.Any(item => item.AppId == tool.AppId)) return Fail("software_reference_missing");
@@ -217,11 +217,12 @@ internal sealed class NativeCloudCore(ISteamClient client, string managedHome, s
             return "content_not_registered";
         StringBuilder installed = new(4096);
         int length = client.IClientAppManager.GetAppInstallDir(app, installed, installed.Capacity);
-        if (length <= 0 || length >= installed.Capacity || !SameDirectory(binding.ContentPath, installed.ToString()))
+        if (length <= 0 || length >= installed.Capacity || !SameDirectory(binding.ContentPath, reference?.Real(installed.ToString()) ?? installed.ToString()))
             return "content_mapping_unverified";
         try
         {
             var rules = NativeCloudFiles.LocalRules(client, binding, steamRoot);
+            reference?.RequireShown(rules);
             // Up to 5 s (20 x 250 ms) once, right after this core selected the placeholder.
             int settle = placeholderSettling ? 20 : 0;
             placeholderSettling = false;
@@ -319,7 +320,10 @@ internal sealed class NativeCloudCore(ISteamClient client, string managedHome, s
     private string? ResolvePath(uint app, string root, string relative)
     {
         string? path = ResolveNativePath(app, root, relative);
-        return path == null ? null : CloudPaths.NormalizeProtonSelfAlias(path, reference?.CoreCompatDataPath);
+        if (path == null) return null;
+        return reference is { Isolated: not null }
+            ? CloudPaths.NormalizeProtonSelfAlias(reference.Real(path), reference.CompatDataPath)
+            : CloudPaths.NormalizeProtonSelfAlias(path, reference?.CoreCompatDataPath);
     }
 
     public CloudSnapshot Snapshot(uint appId)

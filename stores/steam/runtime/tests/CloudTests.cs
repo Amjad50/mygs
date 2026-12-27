@@ -14,6 +14,10 @@ internal static class CloudTests
         {
             await ReferenceTests.VerifyPlanChild(args[1], args[2], args[3], args[4], args[5]); return;
         }
+        if (args.Length == 6 && args[0] == "--verify-isolated")
+        {
+            IsolatedViewTests.VerifyChild(args[1], args[2], args[3], args[4], args[5]); return;
+        }
         int passed = CoreSignInTests.Run()+ServiceOwnershipTests.Run()+NativeSessionTests.Run();
         async Task Check(string name, Func<Task> test) { await test(); Console.WriteLine($"PASS {name}"); passed++; }
         void Equal(object? expected, object? actual) { if (!Equals(expected, actual)) throw new Exception($"Expected {expected}, got {actual}"); }
@@ -519,6 +523,7 @@ internal static class CloudTests
         passed += await ArchiveTests.Run();
         passed += AttachmentTests.Run();
         passed += ReferenceTests.Run();
+        passed += IsolatedViewTests.Run();
         passed += StartupBaselineTests.Run();
         passed += await CloudDownloadDecoderTests.Run();
         passed += await CloudDownloadTransportTests.Run();

@@ -20,7 +20,8 @@ internal static class ReferenceTests
         {
             NativeReferencePlan plan = NativeReferencePlan.Load(path, root, home);
             CloudMapping.VerifyCorePaths(new(plan.AppId, plan.SteamId, plan.ContentPath, plan.Home, "proton", plan.CompatDataPath),
-                rules, (_, relative) => saves[int.Parse(relative["save-".Length..])].Target);
+                rules, (_, relative) => plan.Real(saves[int.Parse(relative["save-".Length..])].Target));
+            plan.RequireShown(rules);
         }
         else if (mode != "baseline") throw new ArgumentException("mode");
         CloudFileSet listed = await new LocalCloudReader(rules).List(CancellationToken.None);

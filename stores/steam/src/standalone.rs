@@ -206,6 +206,30 @@ impl RuntimeConfig {
     }
 }
 
+/// The core of a plan for the Flatpak's sandbox and where its game joins it; `None` for every
+/// other plan.
+fn isolated_command(
+    plan: &crate::core_reference::ReferencePlan,
+    binary: &Path,
+) -> Result<Option<(Command, PathBuf)>> {
+    if !plan.is_isolated() {
+        return Ok(None);
+    }
+    let runtime = &mygs_library::home::get().runtime;
+    let runtime = runtime.as_ref().context("No runtime directory")?;
+    let socket = runtime.join("steam-core.sock");
+    let view = plan.sandbox(&socket)?;
+    let guardian = mygs_library::programs::beside_self(mygs_library::programs::GUARDIAN)?;
+    let mut command = Command::new(guardian);
+    command.arg("--steam-core").arg(view).arg("--").arg(binary);
+    Ok(Some((command, socket)))
+}
+fn clear_index(config: &RuntimeConfig) -> Result<()> {
+    let runtime = &mygs_library::home::get().runtime;
+    let runtime = runtime.as_ref().context("No runtime directory")?;
+    crate::core_reference::isolated::clear_index(&config.root, &config.home, runtime)
+}
+
 /// A core without a reference or baseline view (sign-in, downloads, syncs) still gets a
 /// /dev without input devices. Returns the command and whether bwrap leads it.
 fn plain_command(binary: &Path, bwrap: &Path) -> (Command, bool) {
@@ -380,7 +404,24 @@ impl Runtime {
                 );
                 anyhow::Error::new(NoProcessStarted).context(cloud::setup_at("reference_prepare"))
             })?;
-        let (mut command, wrapped) = if let Some(plan) = reference {
+        let sandbox = match reference {
+            Some(plan) => isolated_command(plan, &config.binary),
+            None if !attached && mygs_library::flatpak::inside() => {
+                clear_index(config).map(|()| None)
+            }
+            None => Ok(None),
+        }
+        .map_err(|error| {
+            mygs_library::log::line("steam", &format!("Steam core not started: {error:#}"));
+            // With its cause: a busy core is no broken one (`runtime_update`).
+            let error = error.context(NoProcessStarted);
+            error.context(cloud::setup_at("reference_prepare"))
+        })?;
+        let joins = sandbox.as_ref().map(|(_, socket)| socket.clone());
+        let (mut command, wrapped) = if let Some((command, _)) = sandbox {
+            // It passes a stop on to the core itself.
+            (command, false)
+        } else if let Some(plan) = reference {
             let mut command = Command::new("/usr/bin/bwrap");
             command.args(plan.bubblewrap_args()).arg(&config.binary);
             (command, true)
@@ -495,7 +536,12 @@ impl Runtime {
             environment: if attached {
                 BTreeMap::from([("HOME".into(), config.home.to_string_lossy().into_owned())])
             } else {
-                config.game_environment()
+                let mut environment = config.game_environment();
+                if let Some(socket) = joins {
+                    let name = mygs_library::flatpak::STEAM_CORE;
+                    environment.insert(name.into(), socket.to_string_lossy().into_owned());
+                }
+                environment
             },
             steam_id: None,
             attached,
@@ -1408,6 +1454,18 @@ pub async fn check_registration(
     verdict
 }
 
+/// Whether the Flatpak can protect this game's saves while it plays. Local reads only. What
+/// cannot be told yet (a save folder the game has not made, rules not read) is the start's to say.
+pub fn flatpak_protects(
+    app: &str,
+    mapping: &crate::core_reference::ReferenceMapping,
+) -> Result<bool> {
+    let root = crate::default_root()?;
+    let account = crate::credentials::read_metadata(&root)?
+        .context("Connect Steam in Accounts first")?
+        .steam_id;
+    crate::session_coordinator::flatpak_protects(&root, app, &account, mapping)
+}
 pub async fn prepare(app_id: &str) -> Result<Runtime> {
     let mut runtime = None;
     if let Err(error) = prepare_into(app_id, &mut runtime).await {
@@ -2296,6 +2354,16 @@ for line in sys.stdin:
         );
         let occupied = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         assert!(!service_port_available_at(occupied.local_addr().unwrap()));
+    }
+    #[test]
+    fn only_a_plan_for_the_flatpak_starts_through_the_guardian() {
+        let mut f = crate::core_reference::tests::Fixture::new();
+        f.config.binary = "/usr/lib/os-release".into();
+        f.proton();
+        let plan = f.plan().unwrap();
+        // Decided before anything else is read or written.
+        assert!(isolated_command(&plan, &f.config.binary).unwrap().is_none());
+        assert!(!mygs_library::flatpak::inside());
     }
     #[tokio::test]
     async fn a_core_inside_bwrap_is_asked_to_quit_then_stopped_itself_not_killed_with_bwrap() {

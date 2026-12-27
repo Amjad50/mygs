@@ -374,6 +374,17 @@ fn plan_reference(
         crate::core_reference::ReferencePlan::inspect(root, config, app, account, mapping).map(Some)
     }
 }
+pub(crate) fn flatpak_protects(
+    root: &Path,
+    app: &str,
+    account: &str,
+    mapping: &crate::core_reference::ReferenceMapping,
+) -> Result<bool> {
+    let config = crate::standalone::RuntimeConfig::from_env()?.for_account_for_app(account, app)?;
+    let plan = plan_reference(root, &config, app, account, mapping, false);
+    Ok(mapping.compat_data_path.is_some()
+        && !plan.is_err_and(|error| crate::core_reference::isolated::refused(&error)))
+}
 struct AccountStarter(PathBuf);
 impl Starter for AccountStarter {
     fn official_client_running(&self) -> bool {

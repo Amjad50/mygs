@@ -14,6 +14,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub(crate) mod isolated;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReferenceMapping {
@@ -208,6 +210,9 @@ pub struct ReferencePlan {
     native_roots: Option<mygs_library::progress::HomeRoots>,
     #[serde(skip)]
     pub(crate) shared: Vec<crate::install_script::SharedScripts>,
+    /// Only in the Flatpak.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isolated: Option<isolated::Isolated>,
 }
 fn safe(path: &Path) -> Result<()> {
     ensure!(
@@ -1481,11 +1486,26 @@ impl ReferencePlan {
             runtime_directory,
             native_roots: mapping.native_roots.clone(),
             shared: mapping.shared.clone(),
+            isolated: None,
         };
-        plan.fingerprint = hash(&serde_json::to_vec(
-            &json!({"plan":&plan,"provenance":plan.provenance}),
-        )?);
+        plan.fingerprint = plan.computed_fingerprint()?;
+        if mygs_library::flatpak::inside() {
+            plan.isolate()?;
+        }
         Ok(plan)
+    }
+    /// Of a plan whose fingerprint is still empty.
+    fn computed_fingerprint(&self) -> Result<String> {
+        Ok(hash(&serde_json::to_vec(
+            &json!({"plan":self,"provenance":self.provenance}),
+        )?))
+    }
+    /// The one-app library of the core: mounted over `steamapps`, or in the Flatpak that folder.
+    fn index(&self) -> PathBuf {
+        match self.isolated {
+            Some(_) => self.steam_root.join("steamapps"),
+            None => self.stage().join("steamapps"),
+        }
     }
     fn stage(&self) -> PathBuf {
         self.steam_root
@@ -1526,7 +1546,7 @@ impl ReferencePlan {
         }
     }
     pub fn revalidate(&self) -> Result<()> {
-        let current = Self::build_with_dependencies(
+        let mut current = Self::build_with_dependencies(
             &self.source_root,
             &RuntimeConfig {
                 binary: self.binary.clone(),
@@ -1538,6 +1558,9 @@ impl ReferencePlan {
             &self.mapping(),
             &self.attested_dependencies,
         )?;
+        if self.isolated.is_some() {
+            current.isolate()?;
+        }
         if current.fingerprint != self.fingerprint {
             let (now, then) = (serde_json::to_value(&current)?, serde_json::to_value(self)?);
             let changed: Vec<&String> = now
@@ -1569,7 +1592,7 @@ impl ReferencePlan {
             for reference in &self.software {
                 check_alias(&reference.core_path, &reference.source_path)?;
             }
-            self.validate_index(&self.stage().join("steamapps"))?;
+            self.validate_index(&self.index())?;
             ensure!(
                 read(&self.stage().join("plan.json"), 1024 * 1024)?
                     == serde_json::to_vec_pretty(self)?,
@@ -1656,10 +1679,21 @@ impl ReferencePlan {
                         );
                         continue;
                     }
+                    // In the Flatpak every start shares this folder: another game's scratch folder
+                    // maps no prefix, for no manifest names it.
+                    let another = self.isolated.is_some()
+                        && name == "compatdata"
+                        && entry.file_name().to_str().is_some_and(numeric);
                     ensure!(
-                        allowed.contains(&entry.file_name()),
+                        another || allowed.contains(&entry.file_name()),
                         "core_reference_index_changed"
                     );
+                    if self.isolated.is_some()
+                        && let Some(real) = self.second_path(&entry.path())
+                    {
+                        check_alias(&entry.path(), real)?;
+                        continue;
+                    }
                     directory(&entry.path(), true)?;
                 }
             }
@@ -1735,23 +1769,30 @@ impl ReferencePlan {
         Ok(Some(args))
     }
     pub fn prepare(&self) -> Result<PathBuf> {
+        if self.isolated.is_some() {
+            self.clear_index()?;
+        }
         self.revalidate()?;
         self.create_save_targets()?;
         let parent = owned_child(&self.steam_root, ".mygs-references")?;
         private(&parent)?;
         let stage = parent.join(&self.fingerprint);
         private(&stage)?;
-        let index = stage.join("steamapps");
+        let index = self.index();
         private(&index)?;
         self.validate_index(&index)?;
         private(&index.join("common"))?;
         private(&index.join("compatdata"))?;
-        private(
-            &index
-                .join("common")
-                .join(self.core_content_path.file_name().unwrap()),
-        )?;
-        if self.compat_data_path.is_some() {
+        // Mount points; in the Flatpak the links below stand there.
+        let mounted = self.isolated.is_none();
+        if mounted {
+            private(
+                &index
+                    .join("common")
+                    .join(self.core_content_path.file_name().unwrap()),
+            )?;
+        }
+        if mounted && self.compat_data_path.is_some() {
             private(&index.join("compatdata").join(self.app_id.to_string()))?;
         }
         atomic(
@@ -1759,11 +1800,13 @@ impl ReferencePlan {
             &self.manifest,
         )?;
         for reference in &self.software {
-            private(
-                &index
-                    .join("common")
-                    .join(reference.core_path.file_name().unwrap()),
-            )?;
+            if mounted {
+                private(
+                    &index
+                        .join("common")
+                        .join(reference.core_path.file_name().unwrap()),
+                )?;
+            }
             atomic(
                 &index.join(format!("appmanifest_{}.acf", reference.app_id)),
                 &reference.manifest,
@@ -1861,6 +1904,12 @@ impl ReferencePlan {
     /// Call only after the supervisor has verified this plan's owned core is idle and drained.
     /// Matching aliases that predate preparation are never ours to remove.
     pub fn retire_aliases(&self) -> Result<()> {
+        match self.isolated {
+            Some(_) => self.retire_index(|| self.retire_links()),
+            None => self.retire_links(),
+        }
+    }
+    fn retire_links(&self) -> Result<()> {
         let receipts = self.alias_receipts()?;
         let plan_path = self.stage().join("plan.json");
         if plan_path.try_exists()? {
@@ -3151,14 +3200,14 @@ else:raise AssertionError('the baseline could write the saves')
     /// The core's own checks (`CloudTests --verify-plan`, built from stores/steam/runtime/tests
     /// with the pinned SDK): set MYGS_STEAM_CORE_CHECKS to that program and DOTNET_ROOT to the
     /// SDK. Without them these tests say so and check nothing.
-    fn core_checks() -> Option<PathBuf> {
+    pub(crate) fn core_checks() -> Option<PathBuf> {
         let program = std::env::var_os("MYGS_STEAM_CORE_CHECKS").map(PathBuf::from);
         if program.is_none() {
             eprintln!("skipped: MYGS_STEAM_CORE_CHECKS is not set");
         }
         program
     }
-    fn core_list(
+    pub(crate) fn core_list(
         program: &Path,
         args: Vec<OsString>,
         mode: &str,
