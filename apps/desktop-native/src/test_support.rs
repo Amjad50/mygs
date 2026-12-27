@@ -182,7 +182,10 @@ impl Stage {
     pub fn new(size: Size) -> Self {
         crate::shell::ground::prepare();
         let text = iced::Pixels(tokens::TYPE_16);
-        let renderer = <Renderer as Headless>::new(tokens::FONT, text, Some("tiny-skia"));
+        // `MYGS_GALLERY_RENDERER=wgpu` draws the pictures as the app does on a graphics card.
+        let backend = std::env::var("MYGS_GALLERY_RENDERER");
+        let backend = backend.as_deref().unwrap_or("tiny-skia");
+        let renderer = <Renderer as Headless>::new(tokens::FONT, text, Some(backend));
         Self {
             renderer: iced::futures::executor::block_on(renderer).unwrap(),
             tree: Tree::empty(),

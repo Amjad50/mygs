@@ -6,8 +6,8 @@ use crate::state::downloads::{self, Job};
 use crate::state::titles;
 use crate::tokens::{self, Palette};
 use crate::ui::{self, cover::Art, progress};
-use iced::widget::{Space, column, container, image, row, svg, text};
-use iced::{Background, Border, ContentFit, Element, Length};
+use iced::widget::{Space, column, container, row, svg, text};
+use iced::{Background, Border, Element, Length};
 
 /// What the row shows besides the job itself.
 pub struct JobRowView<'a> {
@@ -62,35 +62,46 @@ pub fn title(view: &JobRowView<'_>) -> (String, String) {
     (title, String::new())
 }
 
-fn tool_cover(kind: &str) -> svg::Handle {
+/// A tool's mark and the two colours of its ground, which the card's start rounds.
+fn tool_cover(kind: &str) -> (svg::Handle, [iced::Color; 2]) {
     static PROTON: &[u8] = include_bytes!("../../assets/tools/proton.svg");
     static UMU: &[u8] = include_bytes!("../../assets/tools/umu.svg");
     static RUNTIME: &[u8] = include_bytes!("../../assets/tools/runtime.svg");
-    svg::Handle::from_memory(match kind {
-        "proton" => PROTON,
-        "umu" => UMU,
-        _ => RUNTIME,
-    })
+    let (mark, ground) = match kind {
+        "proton" => (PROTON, tokens::PROTON_COVER),
+        "umu" => (UMU, tokens::UMU_COVER),
+        _ => (RUNTIME, tokens::RUNTIME_COVER),
+    };
+    (svg::Handle::from_memory(mark), ground)
 }
 
 fn cover<'a, M: 'a>(view: &JobRowView<'a>, palette: Palette) -> Element<'a, M> {
     let job = &view.job;
     let tool = job.kind == "tool_install";
     let emulator = job.kind == downloads::EXTENSION_INSTALL;
-    let fallback = view.art.is_none() && downloads::tool_kind(job).is_none();
+    let kind = downloads::tool_kind(job).map(tool_cover);
+    let ground = match &kind {
+        Some((_, ground)) => Some(*ground),
+        None => view
+            .art
+            .is_none()
+            .then_some([tokens::COVER_START, tokens::COVER_END]),
+    };
     // The corners of the row's start, inside its line.
     let round = tokens::RADIUS_CARD - tokens::LINE;
-    let radius = match crate::i18n::direction(view.language) {
-        crate::i18n::Direction::Rtl => iced::border::Radius::default().right(round),
-        crate::i18n::Direction::Ltr => iced::border::Radius::default().left(round),
+    let mirrored = crate::i18n::direction(view.language) == crate::i18n::Direction::Rtl;
+    let radius = if mirrored {
+        iced::border::Radius::default().right(round)
+    } else {
+        iced::border::Radius::default().left(round)
     };
-    let picture: Element<'a, M> = match (view.art, downloads::tool_kind(job)) {
-        (Some(Art::Image(handle)), _) if !tool && !emulator => image(handle.clone())
-            .content_fit(ContentFit::Cover)
-            .border_radius(radius)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+    let picture: Element<'a, M> = match (view.art, kind) {
+        (Some(Art::Image(handle)), _) if !tool && !emulator => ui::start_picture::StartPicture {
+            handle: handle.clone(),
+            corner: round,
+            mirrored,
+        }
+        .into(),
         (Some(Art::Svg(handle)), _) if !tool && !emulator => container(
             svg(handle.clone())
                 .width(tokens::SPACE_12)
@@ -98,10 +109,7 @@ fn cover<'a, M: 'a>(view: &JobRowView<'a>, palette: Palette) -> Element<'a, M> {
         )
         .center(Length::Fill)
         .into(),
-        (_, Some(kind)) => svg(tool_cover(kind))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+        (_, Some((mark, _))) => svg(mark).width(Length::Fill).height(Length::Fill).into(),
         _ => {
             let icon = if tool {
                 "wrench"
@@ -126,11 +134,11 @@ fn cover<'a, M: 'a>(view: &JobRowView<'a>, palette: Palette) -> Element<'a, M> {
                 radius,
                 ..Default::default()
             },
-            background: if fallback {
+            background: if let Some([start, end]) = ground {
                 Some(
                     iced::gradient::Linear::new(iced::Radians(145_f32.to_radians()))
-                        .add_stop(0., tokens::COVER_START)
-                        .add_stop(1., tokens::COVER_END)
+                        .add_stop(0., start)
+                        .add_stop(1., end)
                         .into(),
                 )
             } else {

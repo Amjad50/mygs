@@ -811,6 +811,10 @@ pub const TAG_SHADOW: Shadow = Shadow {
 };
 pub const COVER_START: Color = hex(0x273447);
 pub const COVER_END: Color = hex(0x18232f);
+/// The grounds of a tool's cover, start and end.
+pub const PROTON_COVER: [Color; 2] = [hex(0x3b2a6b), hex(0x151028)];
+pub const UMU_COVER: [Color; 2] = [hex(0x0f5a56), hex(0x08201f)];
+pub const RUNTIME_COVER: [Color; 2] = [hex(0x1f4a78), hex(0x0b1a2c)];
 pub const ICON_START: Color = hex(0x18345a);
 pub const ICON_END: Color = hex(0x101c32);
 pub const FALLBACK_GAP: f32 = 25.;
