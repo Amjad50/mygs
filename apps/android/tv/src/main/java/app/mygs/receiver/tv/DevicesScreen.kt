@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,6 +93,7 @@ fun DevicesScreen(app:TvApp){
  var now by remember{mutableStateOf(System.currentTimeMillis())}
  LaunchedEffect(Unit){lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(true){now=System.currentTimeMillis();delay(3000)}}}
  val start=TAB_START
+ FocusStaysInPage(listOf(edit!=null,screen::class,refused!=null&&refused!=closedRefusal,leaving,adding))
  edit?.let{prompt->return EditPrompt(prompt,start){edit=null}}
  when(screen){
   is Screen.Asking->return AskingCard(pickLine(screen.digits,screen.to),screen.digits,screen.secondsLeft,start){group.cancel()}
@@ -144,6 +146,19 @@ fun DevicesScreen(app:TvApp){
    }
   }
  }
+}
+
+/**
+ * One card or list takes another's place as [shown] changes. The focused item goes with it and Compose puts focus on the tab
+ * bar by itself, which is not the user's move there: what comes takes the focus, as on a page just opened.
+ */
+@Composable
+private fun FocusStaysInPage(shown:Any){
+ val nav=LocalNav.current
+ // Read as the change is composed: the old item still has its focus.
+ val inPage=remember(shown){!nav.inTabs}
+ val last=remember{arrayOf(shown)}
+ LaunchedEffect(shown){if(last[0]!=shown){last[0]=shown;if(inPage){withFrameNanos{};nav.inTabs=false}}}
 }
 
 /** A member's status word when the library does not follow it (a phone or a TV). */
