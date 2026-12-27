@@ -45,10 +45,10 @@ class ManifestReadinessTest {
  @Test fun launcherIsItsOwnApp() {
   val gradle=File(root,"build.gradle").readText()
   val launcher=Regex("launcher\\s*\\{[^}]*\\}").find(gradle)?.value?:""
-  assertTrue("launcher flavor",launcher.contains("applicationId 'app.mygs.launcher'"))
+  assertTrue("launcher flavor",launcher.contains("applicationId 'app.mygamestation.launcher'"))
   val tv=Regex("\\btv\\s*\\{[^}]*\\}").find(gradle)?.value?:""
   assertTrue("tv flavor",tv.isNotEmpty()&&!tv.contains("applicationId"))
-  assertTrue(gradle.contains("applicationId 'app.mygs.tv'"))
+  assertTrue(gradle.contains("applicationId 'app.mygamestation.tv'"))
  }
 
  @Test fun only_the_launcher_comes_back_after_its_update() {

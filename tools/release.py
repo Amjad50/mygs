@@ -560,7 +560,7 @@ def copy_apks(root, version, dist):
         # MyGS Launcher is not on the update channel (hosts serve only MyGS TV and the phone app): a release file only.
         launcher = dist / f'mygs-tv-launcher-{version}.apk'
         shutil.copyfile(launcher_apk(root), launcher)
-        client_updates.metadata(launcher, 'app.mygs.launcher', version, client_updates.sdk_tools(root))
+        client_updates.metadata(launcher, 'app.mygamestation.launcher', version, client_updates.sdk_tools(root))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'Android APKs: {error}')
     refuse_home_paths(dist.glob('*.apk'))

@@ -35,7 +35,7 @@ class Publish(unittest.TestCase):
 
     def run_publish(self, version, **env):
         # Both modules share one fake package name, so publish one module at a time.
-        env = {'ANDROID_HOME': str(self.root / 'sdk'), 'FAKE_PKG': 'app.mygs.phone', **env}
+        env = {'ANDROID_HOME': str(self.root / 'sdk'), 'FAKE_PKG': 'app.mygamestation.phone', **env}
         with mock.patch.dict(os.environ, env):
             apks = {'phone': self.apks['phone']}
             client_updates.publish(self.root / 'norepo', apks, version, self.dist, self.dest)
@@ -55,7 +55,7 @@ class Publish(unittest.TestCase):
         self.dest.mkdir()
         now = 1_000_000_000
 
-        def entry(code, signer='s', package='app.mygs.phone', age=2 * client_updates.KEEP_SUPERSEDED):
+        def entry(code, signer='s', package='app.mygamestation.phone', age=2 * client_updates.KEEP_SUPERSEDED):
             digest = f'{package}-{signer}-{code}'
             (self.dest / f'{digest}.json').write_text(json.dumps(
                 {'package': package, 'signerSha256': signer, 'versionCode': code, 'sha256': digest}))
@@ -66,7 +66,7 @@ class Publish(unittest.TestCase):
 
         old, served = entry(1), entry(3)
         fresh = entry(2, age=60)
-        kept = [served, fresh, entry(1, signer='other'), entry(1, package='app.mygs.tv')]
+        kept = [served, fresh, entry(1, signer='other'), entry(1, package='app.mygamestation.tv')]
         (self.dest / 'damaged.json').write_text('{')
         client_updates.prune(self.dest, now)
         self.assertEqual(list(self.dest.glob(f'{old}.*')), [])

@@ -73,12 +73,12 @@ class ReleaseListTest {
  }
 
  @Test fun theArchiveMustBeTheInstalledAppSignedTheSameAndNewer(){
-  val installed=AppVersion("app.mygs.tv",92,"a".repeat(64))
+  val installed=AppVersion("app.mygamestation.tv",92,"a".repeat(64))
   val file=ReleaseFile("0.60.0","",sum)
   val archive=installed.copy(code=93)
   assertTrue(file.acceptsArchive(installed,archive,"0.60.0"))
   assertFalse("another certificate",file.acceptsArchive(installed,archive.copy(signer="b".repeat(64)),"0.60.0"))
-  assertFalse("another app",file.acceptsArchive(installed,archive.copy(name="app.mygs.phone"),"0.60.0"))
+  assertFalse("another app",file.acceptsArchive(installed,archive.copy(name="app.mygamestation.phone"),"0.60.0"))
   assertFalse("an older build",file.acceptsArchive(installed,archive.copy(code=91),"0.60.0"))
   assertFalse("the same build",file.acceptsArchive(installed,archive.copy(code=92),"0.60.0"))
   assertFalse("an old file under a new number",file.acceptsArchive(installed,archive,"0.52.2"))

@@ -6,7 +6,7 @@ import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
 
 class ClientUpdateTest {
- private val installed=AppVersion("app.mygs.tv",59,"a".repeat(64))
+ private val installed=AppVersion("app.mygamestation.tv",59,"a".repeat(64))
  private val apk="test apk".toByteArray()
  private val update=UpdatePackage(installed.copy(code=60),"0.29.0",hash(apk),apk.size.toLong())
 
@@ -14,7 +14,7 @@ class ClientUpdateTest {
   assertTrue(update.app.updates(installed))
   assertFalse(update.app.copy(code=59).updates(installed))
   assertFalse(update.app.copy(code=58).updates(installed))
-  assertFalse(update.app.copy(name="app.mygs.phone").updates(installed))
+  assertFalse(update.app.copy(name="app.mygamestation.phone").updates(installed))
   assertFalse(update.app.copy(signer="b".repeat(64)).updates(installed))
  }
 

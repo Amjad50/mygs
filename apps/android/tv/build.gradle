@@ -2,7 +2,7 @@ plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.plugin.compose'
 android {
  namespace 'app.mygs.receiver'
  compileSdk 37
- defaultConfig { applicationId 'app.mygs.tv'; minSdk 26; targetSdk 36; versionCode rootProject.ext.mygsVersionCode; versionName rootProject.ext.mygsVersionName; buildConfigField 'boolean', 'TEST_HOOKS', "${rootProject.ext.mygsTestHooks}"; ndk { abiFilters.addAll((project.findProperty('mygsTestAbi') ?: 'arm64-v8a,armeabi-v7a').split(',').toList()) } }
+ defaultConfig { applicationId 'app.mygamestation.tv'; minSdk 26; targetSdk 36; versionCode rootProject.ext.mygsVersionCode; versionName rootProject.ext.mygsVersionName; buildConfigField 'boolean', 'TEST_HOOKS', "${rootProject.ext.mygsTestHooks}"; ndk { abiFilters.addAll((project.findProperty('mygsTestAbi') ?: 'arm64-v8a,armeabi-v7a').split(',').toList()) } }
  rootProject.ext.updater(project)
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
@@ -11,7 +11,7 @@ android {
  flavorDimensions 'app'
  productFlavors {
   tv { dimension 'app'; buildConfigField 'boolean', 'LAUNCHER', 'false' }
-  launcher { dimension 'app'; applicationId 'app.mygs.launcher'; buildConfigField 'boolean', 'LAUNCHER', 'true' }
+  launcher { dimension 'app'; applicationId 'app.mygamestation.launcher'; buildConfigField 'boolean', 'LAUNCHER', 'true' }
  }
  // Release is what a TV should be measured with: R8 shrinks and optimizes Compose, which debug builds do not.
  buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'; signingConfig rootProject.ext.signRelease(project) } }

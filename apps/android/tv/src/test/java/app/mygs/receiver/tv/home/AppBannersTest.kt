@@ -32,9 +32,9 @@ class AppBannersTest{
  }
 
  @Test fun onlyTheLauncherItselfIsLeftOutOfItsApps(){
-  assertFalse(showsApp("app.mygs.launcher","app.mygs.launcher"))
-  assertTrue(showsApp("app.mygs.tv","app.mygs.launcher"))
-  assertTrue(showsApp("first.app","app.mygs.launcher"))
+  assertFalse(showsApp("app.mygamestation.launcher","app.mygamestation.launcher"))
+  assertTrue(showsApp("app.mygamestation.tv","app.mygamestation.launcher"))
+  assertTrue(showsApp("first.app","app.mygamestation.launcher"))
  }
 
  @Test fun cacheKeysSeparateVersionsAndDensitiesAndPruningLeavesOtherAppsAlone(){
