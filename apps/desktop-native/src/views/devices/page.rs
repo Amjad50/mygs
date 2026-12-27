@@ -1,5 +1,5 @@
 use super::*;
-use crate::i18n::{t, t_with, tr_with};
+use crate::i18n::{t, tr_with};
 use iced::widget::column;
 
 pub(super) const RENAME_DEVICE: &str = "devices:rename";
@@ -28,12 +28,13 @@ pub(super) fn headers(app: &App) -> Vec<(&'static str, f32)> {
     add.into_iter().chain([(MORE, tokens::SPACE_10)]).collect()
 }
 
-/// "<name> group · N devices".
-pub(super) fn group_words(language: crate::i18n::Language, name: &str, count: usize) -> String {
-    t_with(
-        language,
-        "join.groupRow",
-        &[("name", name), ("count", &count.to_string())],
+/// "<name> group · N devices"
+pub(super) fn group_words(name: &str, count: usize) -> String {
+    crate::i18n::count_with(
+        count,
+        "{name} group · 1 device",
+        "{name} group · {n} devices",
+        &[("name", &name)],
     )
 }
 
@@ -105,7 +106,7 @@ pub(super) fn list_view<'a>(app: &'a App, all: &[Device], p: Palette) -> Element
     let mut page: Vec<Element<'a, Message>> = joined.into_iter().collect();
     page.push(section(t(language, "nav.controllers"), pads));
     let title = match &g.group {
-        Some(group) => group_words(language, &group.name, group.members.len()),
+        Some(group) => group_words(&group.name, group.members.len()),
         None => t(language, "join.thisDevice"),
     };
     let cards = shelved(app, all);
@@ -285,7 +286,7 @@ fn nearby<'a>(app: &'a App, palette: Palette) -> Element<'a, Message> {
         let (icon, words, label) = match row_ {
             group_state::NearbyRow::Group { name, devices, .. } => (
                 "monitor-smartphone",
-                group_words(language, name, *devices),
+                group_words(name, *devices),
                 t(language, "join.askToJoin"),
             ),
             group_state::NearbyRow::Device { name, kind, .. } => (

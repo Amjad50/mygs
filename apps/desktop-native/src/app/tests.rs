@@ -403,6 +403,32 @@ fn connection_feedback_expires_without_hiding_an_offline_host() {
     }
 }
 
+/// The system gives a key without Shift and, beside it, what it writes.
+#[test]
+fn a_key_is_read_as_the_character_it_writes() {
+    use iced::keyboard::{self, Key};
+    let press = |key: &str, written: &str| {
+        let event = keyboard::Event::KeyPressed {
+            key: Key::Character(key.into()),
+            modified_key: Key::Character(written.into()),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Slash),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::SHIFT,
+            text: None,
+            repeat: false,
+        };
+        let event = iced::Event::Keyboard(event);
+        match keys::on_event(event, event::Status::Ignored, window::Id::unique()) {
+            Some(Message::Navigate(_, action)) => action,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(press("/", "?"), "app-menu");
+    assert_eq!(press("7", "/"), "search", "a layout with / on Shift+7");
+    assert_eq!(press("n", "N"), "notifications");
+    assert_eq!(press("y", "Y"), "menu");
+}
+
 #[test]
 fn a_held_enter_confirms_once_and_held_arrows_go_on() {
     use iced::keyboard::{self, key::Named};
