@@ -43,6 +43,7 @@ fn routine(message: &Message) -> bool {
         Message::Heartbeat | Message::Tick(_) => true,
         _ if message.is_frame() => true,
         Message::Library(Changes(Ok(_))) => true,
+        Message::Devices(devices_view::Msg::Status(Ok(_))) => true,
         Message::Downloads(downloads_view::Msg::Reply(Job::Listed(_), Ok(_))) => true,
         Message::Notifications(notifications_view::Msg::Activity(_, Some(_), _)) => true,
         Message::Notifications(notifications_view::Msg::Reply(then, Ok(_))) => {
@@ -122,6 +123,7 @@ impl Questions {
             ("notifications.list", json!({})),
             ("notifications.pending", json!({})),
             ("library.changes", json!({"after": self.after})),
+            ("group.status", json!({})),
         ];
         let jobs = self.jobs.into_iter().map(|host| ("jobs.list", host));
         let calls = fixed.into_iter().chain(jobs);
@@ -159,6 +161,7 @@ fn still(app: &App) -> Option<Questions> {
         && !app.notifications_open
         && app.asks.none()
         && library.local_available
+        && library.members_settled()
         && !(library.loading || library.starting || library.host_down || app.refreshing)
         && app.downloads.quiet();
     let after = app.covers.settled().filter(|_| quiet)?;
@@ -185,6 +188,7 @@ impl App {
         };
         Task::batch([
             library_view::update(self, ChangesPoll),
+            devices_view::read_group(self),
             jobs,
             notifications_view::update(self, Msg::Monitor),
         ])
@@ -285,6 +289,44 @@ mod tests {
             })
         };
         assert!(beat.is_news(1, asked(), None) && beat.is_news(1, asked(), None));
+    }
+
+    /// An open window hears of a device that joins the group or comes back, on every page.
+    #[test]
+    fn a_member_that_comes_is_read_without_a_press() {
+        let status = |online: bool| {
+            json!({"me": {"id": "me", "name": "Here", "kind": "computer"}, "incoming": [],
+                "outgoing": null, "group": {"id": "g", "name": "Home", "members": [
+                    {"id": "me", "name": "Here", "kind": "computer", "this": true, "online": true},
+                    {"id": "den", "name": "Den", "kind": "computer", "online": online}]}})
+        };
+        let hear = |app: &mut App, online| {
+            let told = devices_view::Msg::Status(Ok(status(online)));
+            // The reads that come of it.
+            devices_view::update(app, told).units()
+        };
+        let mut app = app();
+        answer(&mut app);
+        let before = app.rest.now().0;
+        assert_eq!(hear(&mut app, false), 1, "a new member is read");
+        assert_eq!(hear(&mut app, false), 0);
+        let same = devices_view::Msg::Status(Ok(status(false)));
+        drop(app.update(Message::Devices(same)));
+        assert_eq!(
+            app.rest.now().0,
+            before,
+            "its answer does not wake the window"
+        );
+        app.go(Section::Settings);
+        assert_eq!(hear(&mut app, true), 1, "it came, and another page is open");
+        app.go(Section::Library);
+        app.follow_rest();
+        assert_eq!(app.rest.now().1, None, "until its games are there");
+        let games = Ok(json!({"online": true, "games": [{"id": "b", "title": "B"}]}));
+        let read = library_view::Msg::Read("den".into(), games);
+        drop(app.update(Message::Library(read)));
+        assert!(app.library.games.iter().any(|game| game.host_id == "den"));
+        assert_eq!(hear(&mut app, true), 0);
     }
 
     #[test]
