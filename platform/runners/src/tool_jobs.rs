@@ -227,7 +227,7 @@ impl RuntimeManager {
     pub fn attach_jobs(&self, jobs: Arc<dyn JobSink>) {
         let _ = self.workers.jobs.set(jobs);
     }
-    fn records(&self) -> Vec<JobRecord> {
+    pub(crate) fn records(&self) -> Vec<JobRecord> {
         self.workers.jobs.get().map_or_else(Vec::new, |sink| {
             let mut records = sink.records(TOOL_STORE);
             records.retain(|r| r.kind == JobKind::ToolInstall);
@@ -340,9 +340,10 @@ impl RuntimeManager {
             }
             queued.push(self.enqueue(release, RequestKind::Automatic)?);
         }
+        self.queue_companions().await?;
         Ok(queued)
     }
-    fn enqueue(&self, release: Release, request_kind: RequestKind) -> Result<ToolJob> {
+    pub(crate) fn enqueue(&self, release: Release, request_kind: RequestKind) -> Result<ToolJob> {
         ensure!(
             support_runtime::trusted_release(&release)?,
             "Invalid tool release"

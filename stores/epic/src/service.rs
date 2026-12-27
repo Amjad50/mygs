@@ -671,7 +671,8 @@ fn runtimes_root() -> Option<PathBuf> {
         .map(|p| mygs_library::layout::data(p).join("runtimes"))
 }
 
-fn steam_client_path() -> Option<PathBuf> {
+/// The folder of an installed Steam client, which Proton can start a game through without UMU.
+pub fn steam_client_path() -> Option<PathBuf> {
     let home = home().ok()?;
     [
         home.join(".steam/steam"),
