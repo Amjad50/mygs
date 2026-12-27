@@ -3529,7 +3529,7 @@ mod integrated_launch_tests {
             ),
             (
                 Some(serde_json::json!({"code":"store-failed","category":"internal"})),
-                "This game could not start on the host.",
+                "This game could not start on the host. Try again. If it keeps failing, restart the host.",
             ),
             (None, "host-busy"),
             (
