@@ -33,6 +33,16 @@ class Split(unittest.TestCase):
         self.assertEqual(len(names), 4)
 
 
+class Signature(unittest.TestCase):
+    def test_a_bundle_without_our_signature_never_reaches_the_repository(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bundle, kept = Path(folder) / 'MyGS-1-x86_64.flatpak', Path(folder) / 'kept'
+            bundle.write_bytes(b'x')
+            with self.assertRaisesRegex(SystemExit, 'not signed with this key'):
+                flatpak_repo.add(bundle, kept, Path(folder), 'key')
+            self.assertFalse(kept.exists())
+
+
 class References(unittest.TestCase):
     def test_both_files_lead_to_the_signed_repository(self):
         with tempfile.TemporaryDirectory() as folder:

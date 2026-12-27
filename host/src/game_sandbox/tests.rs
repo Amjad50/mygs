@@ -215,10 +215,39 @@ fn players_come_and_go_while_a_container_starts() {
 }
 
 #[test]
-fn every_sandbox_is_strict_and_sees_none_of_our_processes() {
+fn no_game_sees_our_processes_and_a_shared_one_is_strict() {
     // Proton's container asks to share process ids both ways.
-    assert_eq!(limited(128), 4 | 16 | 32);
-    assert_eq!(limited(1 | 256) & (1 | 256), 1 | 256, "its own wishes stay");
+    assert_eq!(limited(Player::Stream, 128), 4 | 16 | 32);
+    assert_eq!(limited(Player::Shared, 128), 4 | 16 | 32);
+    assert_eq!(
+        limited(Player::Here, 128),
+        16 | 32,
+        "every device, still its own processes"
+    );
+    let wishes = limited(Player::Stream, 1 | 256) & (1 | 256);
+    assert_eq!(wishes, 1 | 256, "its own wishes stay");
+}
+
+#[test]
+fn the_observer_runs_as_the_holder_was_started() {
+    let text = |command: Option<Vec<std::ffi::OsString>>| {
+        let parts = command.unwrap();
+        parts
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let line = b"/run/parent/ld.so\0--library-path\0/l\0/run/parent/app/x/myguardian\0--sandbox-holder\09\0--\0game\0";
+    assert_eq!(
+        text(super::holder::observer(line, 42)),
+        "/run/parent/ld.so --library-path /l /run/parent/app/x/myguardian --mynav-observe 42 /run/parent/app/x/mynav.exe"
+    );
+    let line = b"/app/x/myguardian\0--sandbox-holder\09\0--\0game\0--sandbox-holder\0";
+    assert_eq!(
+        text(super::holder::observer(line, 7)),
+        "/app/x/myguardian --mynav-observe 7 /app/x/mynav.exe"
+    );
 }
 
 #[test]

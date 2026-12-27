@@ -6,7 +6,7 @@ use super::{BUS, HOLDER_FLAG, Player};
 use crate::stream_controller_devices::{self as devices, Nodes};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::{CString, OsStr};
+use std::ffi::CString;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -30,9 +30,13 @@ const SHARE_DISPLAY: u32 = 1;
 const SHARE_SOUND: u32 = 2;
 const SHARE_GPU: u32 = 4;
 
-/// The limits of every sandbox, whatever its starter asked for.
-pub(super) fn limited(flags: u32) -> u32 {
-    flags & !SHARE_PIDS | SANDBOX | WATCH_BUS | EXPOSE_PIDS
+/// The flags of every sandbox, whatever its starter asked for.
+pub(super) fn limited(player: Player, flags: u32) -> u32 {
+    let sandbox = match player {
+        Player::Here => 0,
+        _ => SANDBOX,
+    };
+    flags & !SHARE_PIDS | sandbox | WATCH_BUS | EXPOSE_PIDS
 }
 
 /// The host's folders this Flatpak may use, from its `.flatpak-info`: (path, writable). They
@@ -391,23 +395,6 @@ impl Portal {
             .iter()
             .filter(|_| share & SHARE_DISPLAY == 0)
             .filter_map(|name| Some(((*name).to_owned(), starter(name)?)));
-        if self.player == Player::Here {
-            let front = std::iter::once("/usr/bin/env".to_owned())
-                .chain(display.map(|(name, value)| format!("{name}={value}")))
-                .map(|part| bytes(OsStr::new(&part)));
-            let argv: Vec<_> = front.chain(argv).collect();
-            let fds = fds.iter().map(|(to, fd)| (*to, fd.as_fd().into()));
-            return self
-                .spawn_real(
-                    &cwd,
-                    &argv,
-                    fds.collect(),
-                    &envs,
-                    flags | WATCH_BUS,
-                    &options,
-                )
-                .await;
-        }
         let (ours, theirs) = channel::pair()?;
         let number = fds.keys().max().map_or(3, |last| (last + 1).max(3));
         let usr = options.contains_key("usr-fd");
@@ -420,6 +407,42 @@ impl Portal {
         let mut handed: BTreeMap<String, String> =
             envs.extract_if(|name, _| name.starts_with("LD_")).collect();
         handed.extend(display);
+        if self.player != Player::Here {
+            self.restrict(&mut options, share)?;
+        }
+        let argv: Vec<_> = front.into_iter().chain(argv).collect();
+        let mut passed: HashMap<u32, zvariant::Fd> = fds
+            .iter()
+            .map(|(to, fd)| (*to, fd.as_fd().into()))
+            .collect();
+        passed.insert(number, theirs.as_fd().into());
+        let pid = self
+            .spawn_real(
+                b"/\0",
+                &argv,
+                passed,
+                &envs,
+                limited(self.player, flags),
+                &options,
+            )
+            .await?;
+        let cwd = String::from_utf8(cwd).unwrap_or_default();
+        let start = Message::Start {
+            cwd: cwd.trim_end_matches('\0').to_owned(),
+            env: handed,
+        };
+        let shown = self.shown.clone();
+        // Its answer comes after ours: the starter must know the pid before the program can end.
+        std::thread::spawn(move || {
+            if let Err(error) = meet(Peer::new(ours), &shown, &start) {
+                mygs_library::log::line("host", &format!("MyGS game sandbox: {error:#}"));
+            }
+        });
+        Ok(pid)
+    }
+
+    /// What a stricter sandbox may use: our data, our sockets, the game folders, and `share`.
+    fn restrict(&self, options: &mut HashMap<String, OwnedValue>, share: u32) -> Result<()> {
         let (mut writable, mut read_only) = (vec![], vec![]);
         let info = std::fs::read_to_string(mygs_library::flatpak::INFO)?;
         let home = mygs_library::home::get().home()?;
@@ -435,34 +458,11 @@ impl Portal {
             ("sandbox-expose-fd", writable),
             ("sandbox-expose-fd-ro", read_only),
         ] {
-            options.insert(
-                key.into(),
-                Value::from(zvariant::Array::from(list)).try_into()?,
-            );
+            let list = Value::from(zvariant::Array::from(list));
+            options.insert(key.into(), list.try_into()?);
         }
         options.insert("sandbox-flags".into(), OwnedValue::from(share));
-        let argv: Vec<_> = front.into_iter().chain(argv).collect();
-        let mut passed: HashMap<u32, zvariant::Fd> = fds
-            .iter()
-            .map(|(to, fd)| (*to, fd.as_fd().into()))
-            .collect();
-        passed.insert(number, theirs.as_fd().into());
-        let pid = self
-            .spawn_real(b"/\0", &argv, passed, &envs, limited(flags), &options)
-            .await?;
-        let cwd = String::from_utf8(cwd).unwrap_or_default();
-        let start = Message::Start {
-            cwd: cwd.trim_end_matches('\0').to_owned(),
-            env: handed,
-        };
-        let shown = self.shown.clone();
-        // Its answer comes after ours: the starter must know the pid before the program can end.
-        std::thread::spawn(move || {
-            if let Err(error) = meet(Peer::new(ours), &shown, &start) {
-                mygs_library::log::line("host", &format!("MyGS game sandbox: {error:#}"));
-            }
-        });
-        Ok(pid)
+        Ok(())
     }
 
     async fn spawn_real(

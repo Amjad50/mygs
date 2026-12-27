@@ -24,7 +24,8 @@ pub enum Player {
     Stream,
     /// Played here by joined and local players: only the controllers it was given.
     Shared,
-    /// Played here with every device. The sandbox only belongs to MyGS.
+    /// Played here with every device. The sandbox is no stricter than ours, and only belongs to
+    /// MyGS.
     Here,
 }
 

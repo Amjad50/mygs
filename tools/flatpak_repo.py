@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The signed Flatpak repository of MyGS, made from a release's .flatpak file.
+"""The signed Flatpak repository of MyGS, made from a release's signed .flatpak file.
 
   flatpak_repo.py <MyGS-<version>-x86_64.flatpak> <kept repository> <output folder> --keys <GnuPG folder> --large <address>
 
@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import tempfile
 
+import package_repos
+
 ID = 'app.mygamestation.MyGS'
 REF = f'app/{ID}/x86_64/stable'
 SITE = 'https://repo.mygamestation.app/flatpak/'
@@ -31,23 +33,20 @@ def run(*command, **options):
     return subprocess.run([str(part) for part in command], check=True, capture_output=True, text=True, **options).stdout
 
 
-def key_of(keys):
-    listed = run('gpg', '--homedir', keys, '--list-secret-keys', '--with-colons')
-    found = [line.split(':')[9] for line in listed.splitlines() if line.startswith('fpr:')]
-    if not found:
-        raise SystemExit(f'{keys} has no private key')
-    return found[0]
-
-
 def add(bundle, kept, keys, key):
-    """Puts the bundle's build into the kept repository, on top of the one before, and signs it."""
+    """Puts the build of a bundle, which `package_repos.py sign` signed, into the kept repository on top of the one
+    before, and signs it."""
+    data = package_repos.signed_bytes(bundle, keys)
     sign = (f'--gpg-sign={key}', f'--gpg-homedir={keys}')
     if not (kept / 'config').exists():
         kept.mkdir(parents=True, exist_ok=True)
         run('ostree', f'--repo={kept}', 'init', '--mode=archive-z2')
     with tempfile.TemporaryDirectory(dir=kept.parent) as work:
+        # The very bytes that were checked.
+        checked, work = Path(work) / 'bundle', Path(work) / 'repo'
+        checked.write_bytes(data)
         run('ostree', f'--repo={work}', 'init', '--mode=archive-z2')
-        run('flatpak', 'build-import-bundle', work, bundle)
+        run('flatpak', 'build-import-bundle', work, checked)
         run('flatpak', 'build-commit-from', *sign, '--no-update-summary', f'--src-repo={work}', kept, REF)
     run('flatpak', 'build-update-repo', *sign, '--title=MyGS', '--default-branch=stable', f'--homepage={HOME}',
         '--generate-static-deltas', kept)
@@ -93,10 +92,10 @@ def main():
         parser.error(f'{args.output} already exists')
     if not args.large.startswith('https://github.com/my-game-station/'):
         parser.error('--large must be a release of ours')
-    key = key_of(args.keys)
-    add(args.bundle.resolve(), args.kept.resolve(), args.keys, key)
+    key = package_repos.fingerprint(args.keys)
+    add(args.bundle.resolve(), args.kept.resolve(), args.keys.resolve(), key)
     split(args.kept, args.output, args.large)
-    public = subprocess.run(['gpg', '--homedir', str(args.keys), '--export', key], check=True, capture_output=True).stdout
+    public = package_repos.gpg(args.keys, '--export', key)
     references(args.output / 'site/flatpak', public)
     for folder in ('site', 'large'):
         files = [p for p in (args.output / folder).rglob('*') if p.is_file()]

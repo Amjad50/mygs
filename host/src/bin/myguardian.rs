@@ -5,6 +5,17 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|a| a == mygs_host::mynav::FLAG) {
         std::process::exit(mygs_host::mynav::run(&args[1..])?);
     }
+    if args
+        .first()
+        .is_some_and(|a| a == mygs_host::mynav::OBSERVE_FLAG)
+    {
+        if args.len() != 3 {
+            bail!("usage: myguardian --mynav-observe PID HELPER")
+        }
+        let pid = descriptor(&args[1])?;
+        mygs_host::mynav::watch_sandbox(pid.try_into()?, args[2].clone().into());
+        return Ok(());
+    }
     // A streamed game's device view (`mygs_host::stream_controller_devices`), or a local
     // takeover's, which falls back to playing without it.
     use mygs_host::stream_controller_devices::{FLAG, LOCAL_FLAG, run_view, run_view_or_native};

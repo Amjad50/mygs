@@ -117,6 +117,41 @@ impl Held {
     }
 }
 
+/// The command of MyNav's observer for the game `pid`: this program again, started as this one
+/// was (`line`, its command line), because its own file may be a loader's here.
+pub(super) fn observer(line: &[u8], pid: u32) -> Option<Vec<OsString>> {
+    use std::os::unix::ffi::OsStringExt;
+    let parts = line.split(|byte| *byte == 0);
+    let mut command: Vec<OsString> = parts
+        .take_while(|part| *part != super::HOLDER_FLAG.as_bytes())
+        .map(|part| OsString::from_vec(part.to_vec()))
+        .collect();
+    let helper = Path::new(command.last()?).with_file_name("mynav.exe");
+    command.extend([
+        crate::mynav::OBSERVE_FLAG.into(),
+        pid.to_string().into(),
+        helper.into(),
+    ]);
+    Some(command)
+}
+
+/// Observes a container from inside it. It ends with this process and is no part of the game.
+fn observe(pid: u32) -> Option<i32> {
+    use std::os::unix::process::CommandExt;
+    let command = observer(&std::fs::read("/proc/self/cmdline").ok()?, pid)?;
+    let mut observer = std::process::Command::new(&command[0]);
+    observer.args(&command[1..]);
+    unsafe {
+        observer.pre_exec(
+            || match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            },
+        );
+    }
+    Some(observer.spawn().ok()?.id() as i32)
+}
+
 /// Serves `socket` until `Start`, runs the program, and goes on serving until every process of
 /// the game has ended, or MyGS is gone. Returns the program's exit code.
 pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result<i32> {
@@ -140,6 +175,11 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
     )?;
     let mut command = std::process::Command::new(program);
     command.args(args).envs(env);
+    // Proton's container is the last sandbox: the outer one hands the wish on to it.
+    let container = Path::new("/run/parent").is_dir();
+    if container {
+        crate::mynav::forget(&mut command);
+    }
     // A folder this sandbox does not have must not stop the game.
     if Path::new(&cwd).is_dir() {
         command.current_dir(cwd);
@@ -159,8 +199,11 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
     let pid = child.id() as i32;
     devices::forward_signals(pid);
     channel::send(&socket, number, &Message::Done, None, 0)?;
+    let observer = (container && crate::mynav::wanted())
+        .then(|| observe(child.id()))
+        .flatten();
     let mut code = 1;
-    while !devices::reap(pid, &mut code) {
+    while !(devices::reap(pid, &mut code) || observer.is_some_and(devices::only_child)) {
         let mut ready = libc::pollfd {
             fd: socket.as_raw_fd(),
             events: libc::POLLIN,
