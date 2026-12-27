@@ -15,6 +15,9 @@ pub(crate) struct FeatureView {
     api_socket: Option<PathBuf>,
     stopping: bool,
     sessions_started: u64,
+    /// While a close tears its game down: the connection that played it, and what its status
+    /// requests are told meanwhile.
+    ending: tokio::sync::watch::Sender<Option<(usize, Ending)>>,
     /// Ended connections waiting for the host, by device; one task drains each.
     forgets: std::collections::HashMap<String, Vec<EndedConnection>>,
     /// Tests: Close requests that have read `sessions_started`.
@@ -45,6 +48,51 @@ pub(crate) fn publish(h: &Host) {
     view.api_socket = api_socket;
     view.stopping = management.stopping;
     view.sessions_started = management.sessions_started;
+}
+
+#[derive(Clone)]
+struct Ending {
+    end: Option<mygs_host::SessionEnd>,
+    error: Option<String>,
+    refusal: Option<QualityRefusal>,
+}
+
+/// A close starts: tell `lead`, the connection that played, how its session ended.
+pub(crate) fn say_end(h: &Host, lead: usize) {
+    let ending = Ending {
+        end: h.management.session_end.clone(),
+        error: h.last_session_error.clone(),
+        refusal: h.management.session_refusal,
+    };
+    read(&h.management.feature_view)
+        .ending
+        .send_replace(Some((lead, ending)));
+}
+
+/// The close is over: the host answers for itself again.
+pub(crate) fn end_said(h: &Host) {
+    read(&h.management.feature_view).ending.send_replace(None);
+}
+
+/// The status reply for connection `id` once a close is ending the game it played.
+pub(crate) async fn end_of(view: &View, id: usize) -> Reply {
+    let mut ending = read(view).ending.subscribe();
+    let said = ending
+        .wait_for(|said| said.as_ref().is_some_and(|(lead, _)| *lead == id))
+        .await
+        .ok()
+        .and_then(|said| said.clone());
+    let Some((_, said)) = said else {
+        return std::future::pending().await;
+    };
+    Reply {
+        ok: true,
+        message: "ok".into(),
+        session_end: said.end,
+        error: said.refusal.map(|reason| reason.wire()),
+        session_error: said.refusal.map(|reason| reason.to_string()).or(said.error),
+        ..Reply::default()
+    }
 }
 
 /// Queue an ended connection's bookkeeping; true when no task drains this device's yet.

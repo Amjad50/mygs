@@ -683,3 +683,114 @@ async fn a_status_whose_caller_left_is_dropped_while_the_host_mutex_is_held() ->
     busy.close();
     Ok(())
 }
+
+fn connection_id(h: &Host, device: &str) -> usize {
+    let mut peers = h.management.peers.iter();
+    *peers
+        .find(|(_, (peer, _))| peer == device)
+        .expect("the device's connection")
+        .0
+}
+
+/// The member's screen plays a game, and a close holds the host in its teardown: the owner
+/// service hears "closing" and does not answer. Returns the close and the held request.
+async fn closing_game(
+    busy: &BusyHost,
+) -> Result<(tokio::task::JoinHandle<()>, tokio::net::UnixStream)> {
+    let mut guard = busy.host.clone().lock_owned().await;
+    let device = busy.member.fingerprint();
+    let lead = connection_id(&guard, &device);
+    install(&mut guard, "fixture", &device)?;
+    guard.owner_connection = Some(lead);
+    guard.management.fixture_session = Some("s1".into());
+    let game = mss_session::Game {
+        id: "a".repeat(64),
+        name: "never executed".into(),
+        executable: "/bin/true".into(),
+        args: vec![],
+        cwd: Some(busy._directory.path().into()),
+        env: Default::default(),
+        process_visibility: Default::default(),
+    };
+    let client = guard.management.clients[&device].clone();
+    let integration = guard.config.integration.clone().expect("integration");
+    guard.management.runtime_context = Some(launch_resolver::RuntimeContext::new(
+        &integration,
+        client,
+        &game,
+    )?);
+    let close = tokio::spawn(async move {
+        let _ = close_owned_session(&mut guard, CloseReason::ClosedByMygs).await;
+    });
+    let held = busy.owner_request(Duration::from_secs(2)).await;
+    Ok((close, held.expect("the close never told the owner")))
+}
+
+/// The host ends a running game: the screen that plays it is told how at once, on its
+/// connection, not after the teardown, which outlasts a receiver's patience.
+#[tokio::test]
+async fn the_playing_screen_hears_the_end_while_the_game_is_torn_down() -> Result<()> {
+    let busy = BusyHost::new()?;
+    let (endpoint, connection, serving) = busy.connect_served().await?;
+    let (close, held) = closing_game(&busy).await?;
+    for _ in 0..2 {
+        let mut recv = send_action(&connection, Action::Status).await?;
+        let reply: Reply = tokio::time::timeout(Duration::from_secs(2), read_json(&mut recv))
+            .await
+            .expect("the end waited for the teardown")?;
+        let end = reply.session_end.expect("the end is not said");
+        assert_eq!(
+            (end.session_id.as_str(), end.reason),
+            ("s1", CloseReason::ClosedByMygs)
+        );
+        assert!(reply.ok && reply.running.is_none() && reply.session_id.is_none());
+    }
+    assert!(!close.is_finished(), "the teardown did not hold the host");
+    close.abort();
+    let _ = close.await;
+    drop(held);
+    end(endpoint, connection, serving).await;
+    busy.close();
+    Ok(())
+}
+
+/// Another device's status during that teardown waits for the host as before: the end is
+/// said to the screen that played only, also when its status came before the close.
+#[tokio::test]
+async fn another_connection_is_not_told_the_playing_screens_end() -> Result<()> {
+    let busy = BusyHost::new()?;
+    let (endpoint, connection, serving) = busy.connect_served().await?;
+    let guard = busy.host.lock().await;
+    feature_calls::say_end(&guard, usize::MAX);
+    let mut recv = send_action(&connection, Action::Status).await?;
+    let early =
+        tokio::time::timeout(Duration::from_millis(300), read_json::<Reply>(&mut recv)).await;
+    assert!(early.is_err(), "another connection got the end");
+    let lead = connection_id(&guard, &busy.member.fingerprint());
+    feature_calls::say_end(&guard, lead);
+    let reply: Reply = tokio::time::timeout(Duration::from_secs(2), read_json(&mut recv)).await??;
+    assert!(reply.ok);
+    drop(guard);
+    end(endpoint, connection, serving).await;
+    busy.close();
+    Ok(())
+}
+
+/// A receiver gives a slow status up and asks again: the late answer to the first ends
+/// nothing, and the next one is served on the same connection.
+#[tokio::test]
+async fn a_status_given_up_does_not_end_the_connection() -> Result<()> {
+    let busy = BusyHost::new()?;
+    let (endpoint, connection, serving) = busy.connect_served().await?;
+    let guard = busy.host.lock().await;
+    let mut given_up = send_action(&connection, Action::Status).await?;
+    given_up.stop(0u32.into())?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(guard);
+    let mut recv = send_action(&connection, Action::Status).await?;
+    let reply: Reply = tokio::time::timeout(Duration::from_secs(3), read_json(&mut recv)).await??;
+    assert!(reply.ok);
+    end(endpoint, connection, serving).await;
+    busy.close();
+    Ok(())
+}
