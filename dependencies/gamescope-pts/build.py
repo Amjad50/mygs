@@ -11,7 +11,7 @@ import tempfile
 HERE=pathlib.Path(__file__).resolve().parent
 REPO=HERE.parents[1]
 STREAMSCOPE_URL = 'https://github.com/my-game-station/streamscope.git'
-STREAMSCOPE_COMMIT = '7ce83c16580ef59b2971e0dfa04b667091ab5ef4'
+STREAMSCOPE_COMMIT = '9ca5ccd3e8557b7645d0beae2127176e7548afc5'
 SUBMODULES=['subprojects/wlroots','subprojects/libliftoff','subprojects/vkroots','subprojects/libdisplay-info','src/reshade','thirdparty/SPIRV-Headers']
 VULKAN_HEADERS_URL='https://github.com/KhronosGroup/Vulkan-Headers.git'
 # Tag -> commit, checked against the clone: a tag can move. Add a loader version after checking its commit.

@@ -12,7 +12,7 @@ import sys
 # Keep these build identities available when just apps/desktop/tools is copied to a
 # target machine. The package tests compare them with the project's builder.
 GAMESCOPE_FORK = 'https://github.com/my-game-station/streamscope.git'
-GAMESCOPE_COMMIT = '7ce83c16580ef59b2971e0dfa04b667091ab5ef4'
+GAMESCOPE_COMMIT = '9ca5ccd3e8557b7645d0beae2127176e7548afc5'
 LAYER_LIBRARY = 'libVkLayer_MYGS_capture.so'
 LAYER_MANIFEST = 'VkLayer_MYGS_capture.json'
 # The OpenGL size reporter: 64-bit beside the layer, 32-bit (optional build) in i386/.
