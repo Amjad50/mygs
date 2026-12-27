@@ -320,12 +320,10 @@ pub fn height(width: f32) -> f32 {
 
 pub struct GameCard<'a, M> {
     pub art: Option<&'a Art>,
-    /// What stands in the middle of a cover that is no game's: an emulator's own picture.
+    /// What stands in the middle where there is no cover: its name.
     pub mark: Option<Element<'a, M>>,
     pub name: String,
     pub platform: Option<String>,
-    /// What runs on it, or that it is installed; only said.
-    pub state: String,
     pub width: f32,
     pub lit: bool,
     /// Focused, or under the pointer: it flies, and its platform has its colours.
@@ -336,16 +334,9 @@ pub struct GameCard<'a, M> {
 pub fn game<'a, M: Clone + 'static>(view: GameCard<'a, M>, p: Palette, press: M) -> Element<'a, M> {
     let press = Some(press);
     let semantic = crate::accessibility::press(
-        || {
-            let facts = [
-                view.platform.clone().unwrap_or_default(),
-                view.state.clone(),
-            ];
-            let facts: Vec<_> = facts.into_iter().filter(|f| !f.is_empty()).collect();
-            crate::accessibility::Spec {
-                value: Some(facts.join(", ")),
-                ..crate::accessibility::Spec::button(&view.name, true)
-            }
+        || crate::accessibility::Spec {
+            value: Some(view.platform.clone().unwrap_or_default()),
+            ..crate::accessibility::Spec::button(&view.name, true)
         },
         &press,
     );
@@ -578,6 +569,114 @@ pub fn recomp<'a, M: Clone + 'static>(view: Recomp<'_>, p: Palette, press: M) ->
     crate::accessibility::control(card, semantic)
 }
 
+/// A recomp, emulator or extension in a list: its picture fills the card's start, round with it
+/// and straight beside the words.
+pub struct AddOn<'a> {
+    pub art: Option<&'a Art>,
+    /// Its type's, where it has no picture.
+    pub icon: &'static str,
+    pub name: String,
+    /// The game it is for, else what it does.
+    pub about: String,
+    pub platform: Option<String>,
+    pub kind: String,
+    /// What runs on it, or that it is installed.
+    pub state: Option<String>,
+    pub lifted: bool,
+    /// The words are on the picture's left (Arabic).
+    pub mirrored: bool,
+}
+
+pub fn add_on<'a, M: Clone + 'static>(view: AddOn<'_>, p: Palette, press: M) -> Element<'a, M> {
+    let press = Some(press);
+    let semantic = crate::accessibility::press(
+        || {
+            let more = [view.platform.clone(), view.state.clone()];
+            let facts = [view.about.clone(), view.kind.clone()];
+            let facts = facts.into_iter().chain(more.into_iter().flatten());
+            let facts: Vec<_> = facts.filter(|fact| !fact.is_empty()).collect();
+            crate::accessibility::Spec {
+                value: Some(facts.join(", ")),
+                ..crate::accessibility::Spec::button(&view.name, true)
+            }
+        },
+        &press,
+    );
+    let round = tokens::RADIUS_CARD;
+    let mark = tokens::STORE_MARK;
+    let picture: Element<'a, M> = match view.art {
+        Some(Art::Image(handle)) => super::start_picture::StartPicture {
+            handle: handle.clone(),
+            corner: round,
+            mirrored: view.mirrored,
+        }
+        .into(),
+        Some(Art::Icon(handle)) => image(handle.clone())
+            .content_fit(ContentFit::Contain)
+            .width(mark)
+            .height(mark)
+            .into(),
+        Some(Art::Svg(handle)) => svg(handle.clone()).width(mark).height(mark).into(),
+        None => super::icon(view.icon, mark / 2., p.muted).into(),
+    };
+    let radius = if view.mirrored {
+        iced::border::Radius::default().right(round)
+    } else {
+        iced::border::Radius::default().left(round)
+    };
+    let picture = container(picture)
+        .center(tokens::ADD_ON_HEIGHT)
+        .style(move |_| container::Style {
+            background: Some(tokens::ADD_ON_PICTURE.into()),
+            border: Border::default().rounded(radius),
+            ..Default::default()
+        });
+    let small = |words: String| {
+        text(words)
+            .size(tokens::TYPE_12)
+            .shaping(text::Shaping::Advanced)
+            .wrapping(text::Wrapping::None)
+            .color(p.muted)
+    };
+    let logo = view.platform.map(|name| {
+        let logo = platform_logo(&name, tokens::TYPE_16, view.lifted);
+        logo.unwrap_or_else(|| small(name).into())
+    });
+    let facts = row![]
+        .push(logo)
+        .push(small(view.kind))
+        .push(view.state.map(|state| tag(state, p.fg)))
+        .spacing(tokens::SPACE_3)
+        .height(tokens::SPACE_6)
+        .align_y(Alignment::Center);
+    let words = column![
+        super::row::ellipsis(view.name, tokens::TYPE_16, tokens::FONT_BOLD, p.fg),
+        super::row::ellipsis(view.about, tokens::TYPE_14, tokens::FONT, p.muted),
+        Space::new().height(Length::Fill),
+        container(facts).width(Length::Fill).clip(true),
+    ]
+    .padding([tokens::SPACE_3, tokens::SPACE_4])
+    .width(Length::Fill);
+    let ground = if view.lifted {
+        tokens::mix(p.accent, p.surface, tokens::FOCUS_TINT.a)
+    } else {
+        tokens::ADD_ON_GROUND
+    };
+    let card = button(row![picture, words])
+        .padding(0)
+        .width(Length::Fill)
+        .height(tokens::ADD_ON_HEIGHT)
+        .on_press_maybe(press)
+        .style(move |_, _| button::Style {
+            background: Some(ground.into()),
+            border: Border::default().rounded(round),
+            ..Default::default()
+        });
+    let effect = super::motion::Effect::Card;
+    let card = super::motion::animate(card, effect, view.lifted, false, Color::TRANSPARENT);
+    crate::accessibility::control(card, semantic)
+}
+
 /// A panel of a page, with its heading.
 pub fn panel<'a, M: 'a>(
     title: Option<String>,
@@ -633,7 +732,6 @@ mod tests {
                     .then(|| Space::new().width(56.).height(56.).into()),
                 name: name.into(),
                 platform: platform.map(str::to_owned),
-                state: String::new(),
                 width: 160.,
                 lit: false,
                 lifted: false,
@@ -665,6 +763,32 @@ mod tests {
             layout_boxes(card.into())[0].height
         };
         assert_eq!([boxes(0), boxes(12)], [tokens::RECOMP_HEIGHT; 2]);
+    }
+
+    #[test]
+    fn an_add_ons_card_keeps_its_size_whatever_it_has() {
+        let handle = image::Handle::from_rgba(2, 2, vec![255; 16]);
+        let arts = [
+            None,
+            Some(Art::Image(handle.clone())),
+            Some(Art::Icon(handle)),
+        ];
+        for (art, long) in arts.iter().flat_map(|art| [(art, 1), (art, 40)]) {
+            let view = AddOn {
+                art: art.as_ref(),
+                icon: "recomps",
+                name: "Name ".repeat(long),
+                about: "A game ".repeat(long),
+                platform: Some("A platform ".repeat(long)),
+                kind: "Recomp".into(),
+                state: Some("Installed ".repeat(long)),
+                lifted: long > 1,
+                mirrored: false,
+            };
+            let card = container(add_on(view, tokens::DARK, ())).width(tokens::ENTRY_WIDTH);
+            let size = Size::new(tokens::ENTRY_WIDTH, tokens::ADD_ON_HEIGHT);
+            assert_eq!(layout_boxes(card.into())[0].size(), size);
+        }
     }
 
     #[test]

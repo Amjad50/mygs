@@ -326,7 +326,7 @@ pub const CATEGORIES: [[Color; 2]; 5] = [
 pub const PLATFORM_MARK: f32 = 20.0;
 pub const PLATFORM_HEIGHT: f32 = 32.0;
 pub const PLATFORM_LARGE: f32 = 84.0;
-/// An emulator's own picture on its cover, a category's drawing on its empty page, and a line to
+/// An add-on's own picture where it is see-through, a category's drawing on its empty page, and a line to
 /// a category.
 pub const STORE_MARK: f32 = 72.0;
 pub const EMBLEM: f32 = 128.0;
@@ -346,6 +346,10 @@ pub const STORE_WIDE: iced::Size = iced::Size::new(1600.0, 900.0);
 pub const STORE_SEARCH: f32 = 640.0;
 pub const STORE_LOGO: iced::Size = iced::Size::new(340.0, 96.0);
 pub const RECOMP_HEIGHT: f32 = 156.0;
+/// An add-on's card in a list, whose picture is as wide as it is high; its ground and the picture's.
+pub const ADD_ON_HEIGHT: f32 = 104.0;
+pub const ADD_ON_GROUND: Color = hexa(0xffffff0f);
+pub const ADD_ON_PICTURE: Color = hexa(0xffffff14);
 /// A row on Settings › Sources: the name, who signs it and its state.
 pub const SOURCE_ROW_HEIGHT: f32 = 78.0;
 /// The switch track (`.ui-switch`: 44 by 26, an 18 px knob).

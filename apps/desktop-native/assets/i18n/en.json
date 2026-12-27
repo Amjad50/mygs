@@ -190,6 +190,7 @@
   "extstore.source": "Source",
   "extstore.title": "Store",
   "extstore.type.emulator": "Emulator",
+  "extstore.type.extension": "Extension",
   "extstore.type.launcher": "Launcher",
   "extstore.type.recomp": "Recomp",
   "extstore.type.store": "Store",
