@@ -74,15 +74,15 @@ fn cut(words: &str, tails: &[&str], fits: impl Fn(&str) -> bool) -> String {
     shown
 }
 
-/// `words` up to `end`, without a number that `end` would cut in two.
+/// `words` up to `end`, without a number that `end` would cut in two. The word around it stays:
+/// a device can have one long word with digits in it for a name.
 fn whole_numbers(words: &str, end: usize) -> &str {
     let (piece, rest) = words.split_at(end);
-    if rest.starts_with(char::is_whitespace) {
-        return piece.trim_end();
-    }
-    let last = piece.rsplit(char::is_whitespace).next().unwrap_or(piece);
-    let number = last.contains(|c: char| c.is_ascii_digit());
-    piece[..if number { end - last.len() } else { end }].trim_end()
+    let number = |c: char| c.is_ascii_digit() || ".,:".contains(c);
+    let kept = piece.trim_end_matches(number);
+    let cut = rest.starts_with(|c| number(c) || c == '%')
+        && piece[kept.len()..].contains(|c: char| c.is_ascii_digit());
+    if cut { kept } else { piece }.trim_end()
 }
 
 impl<M> Widget<M, iced::Theme, iced::Renderer> for Line {
@@ -206,6 +206,12 @@ mod tests {
             let shown = cut("Update to 1.25 failed", &[""], room(n));
             assert!(!shown.contains('1') || shown.contains("1.25"), "{shown}");
         }
+        // One long word keeps what fits of it.
+        let name = "sdk_google_atv64_amati_x86_64";
+        assert_eq!(cut(name, &[""], room(15)), "sdk_google_atv…", "not atv6");
+        assert_eq!(cut(name, &[""], room(16)), "sdk_google_atv…");
+        assert_eq!(cut(name, &[""], room(17)), "sdk_google_atv64…");
+        assert_eq!(cut("Room at 12:30", &[""], room(11)), "Room at…");
         let words = "The store answered with a long sentence about it";
         let tails = [" · 8.4 GB of 20 GB · 1 Jan", " · 1 Jan", ""];
         let shown = |n| cut(words, &tails, room(n));

@@ -29,6 +29,8 @@ pub const SCENES: &[Scene] = &[
             let kind = ["computer", "phone", "tv", "tablet"][i % 4];
             let name = if i == 1 {
                 "A phone with quite a long name of forty".into()
+            } else if i == 2 {
+                "sdk_google_atv64_amati_x86_64".into()
             } else {
                 format!("Device {i}")
             };
