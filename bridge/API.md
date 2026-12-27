@@ -43,7 +43,7 @@ the same family.
 | backend.start / backend.stop | {} / {afterGame?:boolean} | {ok:true,stop_after_game?}; Stop turns hosting off, or with afterGame stops the host once its game ends; Start cancels a pending stop |
 | app.update-check | {channel} | {version,page,inPlace} for a newer release, else {}. `inPlace`: the release has a file for the way this MyGS was installed |
 | app.update-install | {version} | {ok:true} once it is installed or ready for the restart. Errors are codes (`update-download-failed`, `update-damaged`, `update-save-failed`, `update-not-allowed`, `update-no-permission`, `update-install-failed`, `update-failed`) |
-| app.update-status | {} | {step:"download",percent?} or {step:"install"} while an install runs; {step:"restart"} when a new version is in place and `app.update-restart` finishes it, also after a package manager installed it while a game or download ran; else null |
+| app.update-status | {} | {step:"download",percent?} or {step:"install"} while an install runs; {step:"restart",version?} when a new version is in place and `app.update-restart` finishes it, also after a package manager installed it, while a game or download ran or under the open app (`version` is then the installed one); else null |
 | app.update-restart | {} | {ok:true}; quits MyGS with its tray and host and starts the new version. Refused with `update-game-runs`, `update-downloads-run`, `management-active` or `update-restart-failed` |
 | shutdown | {} | {ok:true}; terminate owned receiver/backend with acknowledged exit |
 

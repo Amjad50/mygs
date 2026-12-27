@@ -127,7 +127,7 @@ pub fn waits() -> Task<Message> {
 /// The window came to the front again.
 pub fn returned(app: &mut App) -> Task<Message> {
     if app.update_looked {
-        look(app, true)
+        Task::batch([look(app, true), waits()])
     } else {
         Task::none()
     }

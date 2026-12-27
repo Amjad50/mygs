@@ -649,7 +649,8 @@ pub fn sync(app: &mut App) -> Task<Message> {
         };
     }
     if open && !app.downloads_open {
-        task = read(app);
+        // The system may have installed a new version since.
+        task = Task::batch([read(app), super::app_update::waits()]);
         if app.downloads.loaded && app.route.modal.is_empty() {
             let last = app.downloads.last_control.clone();
             let still = |key: &String| layout(app).iter().any(|(k, _)| k == key);
