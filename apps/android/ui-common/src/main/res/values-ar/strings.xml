@@ -902,12 +902,21 @@
  <string name="s_group_name">اسم المجموعة</string>
  <string name="s_continue">متابعة</string>
  <string name="s_name_the_group">تسمية المجموعة</string>
+ <string name="s_asking">جارٍ الطلب</string>
  <string name="s_looking_nearby">البحث في الجوار</string>
  <string name="s_kind">النوع</string>
  <string name="s_leave_group">مغادرة المجموعة</string>
  <string name="s_leave_the_s_group" formatted="false">مغادرة مجموعة %s؟</string>
  <string name="s_no_devices_nearby">لا أجهزة قريبة</string>
  <string name="s_not_in_a_group">ليس في مجموعة</string>
+ <string name="s_set_up_this_tv">إعداد هذا التلفزيون</string>
+ <string name="s_home_button_opens_mygs">زر الشاشة الرئيسية يفتح MyGS</string>
+ <string name="s_turn_the_tv_off_after">إيقاف التلفزيون بعد</string>
+ <string name="s_choose_app">اختيار</string>
+ <string name="s_oled_mode">وضع OLED</string>
+ <string name="s_1_hour">ساعة واحدة</string>
+ <string name="s_2_hours">ساعتان</string>
+ <string name="s_4_hours">4 ساعات</string>
  <string name="s_remove_s_from_the_s_group" formatted="false">إزالة %s من مجموعة %s؟</string>
  <string name="s_remove_from_group">إزالة من المجموعة</string>
  <string name="s_removed_from_the_group">أُزيل من المجموعة</string>

@@ -220,18 +220,10 @@ fun SettingsScreen(app:TvApp)=SettingMenuHost(Modifier.fillMaxSize().padding(top
  val installed=app.homeLists?.apps
  val appNames=remember(installed){installed.orEmpty().associate{it.pkg to it.label}}
 
- // Turn off after asks to be a device admin: saved only once granted.
- val pendingOff=remember{arrayOfNulls<String>(1)}
- val askAdmin=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()){
-  pendingOff[0]?.let{v->if(Standby.active(activity))ui.settings.launcher.changeTurnOffAfter(v)};pendingOff[0]=null
-  Standby.asking=false
- }
- // Settings gone, an answer reaches nobody and its choice is lost.
- if(HOME_APP)DisposableEffect(Unit){Standby.giveBackUnused(activity,ui.settings.launcher.turnOffAfter);onDispose{Standby.asking=false}}
+ val askAdmin=rememberStandbyAsk(activity,ui.settings.launcher)
+ if(HOME_APP)LaunchedEffect(Unit){Standby.giveBackUnused(activity,ui.settings.launcher.turnOffAfter)}
  val groups=when(shown){
-  Cat.HOME->own(homePage(app,activity,appNames){v->
-   pendingOff[0]=v;Standby.asking=true;runCatching{askAdmin.launch(Standby.ask(activity))}.onFailure{pendingOff[0]=null;Standby.asking=false}
-  })
+  Cat.HOME->own(homePage(app,activity,appNames,askAdmin))
   Cat.APP->own(appPage(app,described){PlayingDisplayProbe.copyDeviceReport(activity);app.ui.cue(Cue.CONFIRM)})
   Cat.PICTURE->own(servedPage(app,described,"picture"))
   Cat.STREAMING->own(servedPage(app,described,"streaming"))

@@ -84,7 +84,7 @@ class UpdateShots {
   val app=TvApp(ui,TvNav(),model,{ArtCache(activity,model)},{TvPlayer(HapticRouter(quiet){0L},{JSONObject()},{null})},
    GroupController(PreviewGroup("alone"),"","TV","tv",{post{it.run()}}),{_,_,_->},{},{emptyList()},LocalPadMonitor(),
    if(HOME_APP)HomeLists(activity).apply{put("apps",emptyList<HomeApp>());put("inputs",emptyList<HomeInput>())} else null,
-   LauncherReveal(cold=false),"apps",{GameStreamSettings(prefs,prefs,tv=true)},{HostGameValues(it,{_,_,_,_->null},{},{60},post)})
+   LauncherReveal(cold=false),"apps",FirstOpen(prefs,used=true,home=HOME_APP),{GameStreamSettings(prefs,prefs,tv=true)},{HostGameValues(it,{_,_,_,_->null},{},{60},post)})
   val updates=ClientUpdates(activity,activity.lifecycleScope,model,settings,null,TvNotices::update){false}
   fun part(of:String)=Class.forName("app.mygs.core.updates.$of").declaredConstructors.first{it.parameterCount in 1..3}.apply{isAccessible=true}
   if(version!=null)updates.put("published",part("ClientUpdates\$OnlineOffer").newInstance(part("ReleaseFile").newInstance(version,"","")))

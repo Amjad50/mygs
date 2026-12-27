@@ -878,12 +878,21 @@
   <item>@string/s_group_name</item>
   <item>@string/s_continue</item>
   <item>@string/s_name_the_group</item>
+  <item>@string/s_asking</item>
   <item>@string/s_looking_nearby</item>
   <item>@string/s_kind</item>
   <item>@string/s_leave_group</item>
   <item>@string/s_leave_the_s_group</item>
   <item>@string/s_no_devices_nearby</item>
   <item>@string/s_not_in_a_group</item>
+  <item>@string/s_set_up_this_tv</item>
+  <item>@string/s_home_button_opens_mygs</item>
+  <item>@string/s_turn_the_tv_off_after</item>
+  <item>@string/s_choose_app</item>
+  <item>@string/s_oled_mode</item>
+  <item>@string/s_1_hour</item>
+  <item>@string/s_2_hours</item>
+  <item>@string/s_4_hours</item>
   <item>@string/s_remove_s_from_the_s_group</item>
   <item>@string/s_remove_from_group</item>
   <item>@string/s_removed_from_the_group</item>
