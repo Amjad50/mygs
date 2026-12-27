@@ -16,6 +16,8 @@ pub struct JobRowView<'a> {
     pub art: Option<&'a Art>,
     /// The library game's title, when the job carries none.
     pub game_title: Option<String>,
+    /// The device it runs on, when that is another one.
+    pub device: Option<String>,
     pub now: f64,
     pub language: Language,
     /// How wide the row is.
@@ -233,6 +235,19 @@ pub fn job_row<'a, M: 'a>(
             .align_y(iced::Alignment::Center),
         );
     }
+    if let Some(device) = &view.device {
+        heading = heading.push(
+            row![
+                ui::icon("monitor-smartphone", tokens::TYPE_14, palette.muted),
+                text(crate::i18n::isolated(view.language, device.clone()))
+                    .size(tokens::TYPE_11)
+                    .shaping(text::Shaping::Advanced)
+                    .color(palette.muted),
+            ]
+            .spacing(tokens::CAP_PAD)
+            .align_y(iced::Alignment::Center),
+        );
+    }
     let body: Element<'a, M> = if rv.finished {
         let done = downloads::finished_parts(view.language, job, view.now);
         let (ink, ground, icon) = match done.outcome {
@@ -419,6 +434,7 @@ mod tests {
                 job: j,
                 art: None,
                 game_title: None,
+                device: None,
                 now: 0.0,
                 language: Language::En,
                 width: 0.0,
@@ -441,6 +457,7 @@ mod tests {
                 job: job(raw),
                 art: None,
                 game_title: None,
+                device: None,
                 now: 1_766_390_400.0,
                 language: Language::En,
                 width,
@@ -491,6 +508,7 @@ mod tests {
                 job: j.clone(),
                 art: None,
                 game_title: game.map(str::to_owned),
+                device: None,
                 now: 0.0,
                 language: Language::En,
                 width: 0.0,
