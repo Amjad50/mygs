@@ -3,6 +3,8 @@
 use crate::i18n::{count_with, tr};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::path::Path;
 
 pub const RECOMPGS: &str = "https://files.mygamestation.app/recompgs/index.json";
 /// `settings.onboarding` for somebody new, and once it is over.
@@ -168,8 +170,19 @@ impl Folder {
     }
 }
 
+/// The name of the folder that the AppImage leaves when it is added to the app menu. It moves to
+/// the Applications folder; one that is there already stays.
+pub fn leaves(image: &Path, home: &Path) -> Option<String> {
+    let folder = image.parent()?;
+    let stays = folder == home.join("Applications");
+    let name = folder.file_name().filter(|_| !stays)?;
+    Some(name.to_string_lossy().into_owned())
+}
+
 #[derive(Debug, Default)]
 pub struct Onboarding {
+    /// `leaves` for the file that runs.
+    pub leaves: Option<String>,
     open: bool,
     /// The notice opened it for the install alone.
     alone: bool,
@@ -218,6 +231,14 @@ pub struct Onboarding {
 }
 
 impl Onboarding {
+    /// `image` is the AppImage that runs, if it is one.
+    pub fn new(image: Option<&OsStr>, home: Option<&OsStr>) -> Self {
+        let paths = image.zip(home);
+        Self {
+            leaves: paths.and_then(|(image, home)| leaves(image.as_ref(), home.as_ref())),
+            ..Self::default()
+        }
+    }
     /// `saved` is `settings.onboarding`; without it the person used MyGS before.
     pub fn at_start(&mut self, saved: &Value) {
         let saved = saved.as_str().filter(|saved| *saved != DONE);
@@ -233,6 +254,7 @@ impl Onboarding {
             resume: resume.unwrap_or(0),
             serial: self.serial + 1,
             looked: true,
+            leaves: self.leaves.take(),
             ..Self::default()
         };
     }
@@ -247,6 +269,7 @@ impl Onboarding {
         *self = Self {
             serial: self.serial + 1,
             looked: true,
+            leaves: self.leaves.take(),
             ..Self::default()
         };
     }
@@ -605,6 +628,37 @@ mod tests {
     fn who_did_not_join_still_has_the_devices_after_a_restart() {
         let o = open("devices", needs(true, &[]), true);
         assert_eq!(o.page(), Some(Page::Devices));
+    }
+
+    #[test]
+    fn the_folder_that_the_file_leaves_is_named() {
+        let leaves = |image: &str| leaves(Path::new(image), Path::new("/home/player"));
+        let from = |image| leaves(image).unwrap();
+        assert_eq!(from("/home/player/Downloads/MyGS.AppImage"), "Downloads");
+        assert_eq!(from("/mnt/My files/MyGS.AppImage"), "My files");
+        assert_eq!(leaves("/home/player/Applications/MyGS.AppImage"), None);
+        assert_eq!(leaves("/MyGS.AppImage"), None);
+        // It is still known when it opens and closes.
+        let image = OsStr::new("/home/player/Downloads/MyGS.AppImage");
+        let mut o = Onboarding::new(Some(image), Some(OsStr::new("/home/player")));
+        o.at_start(&json!("start"));
+        o.close();
+        o.open_install();
+        assert_eq!(o.leaves.as_deref(), Some("Downloads"));
+    }
+
+    #[test]
+    fn a_page_of_commands_belongs_to_the_item_that_has_them() {
+        let mut reply = needs(true, &IMAGE);
+        reply["items"][0]["commands"] = json!([]);
+        let mut o = open("start", reply.clone(), false);
+        (reply["ok"], reply["code"]) = (json!(false), json!("setup-failed"));
+        assert!(!o.applied(&reply));
+        let Some(Page::Command(at)) = o.page() else {
+            panic!("{:?}", o.page())
+        };
+        assert_eq!(o.items[at].title(), "Full controller support");
+        assert_eq!(o.items[at].commands[0].1, "sudo controller-rule");
     }
 
     #[test]
