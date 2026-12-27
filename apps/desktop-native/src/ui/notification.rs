@@ -129,10 +129,11 @@ pub fn action_button<'a, M: Clone + 'static>(
     Some(button)
 }
 
-/// A question's answers, the safe one first and filled: side by side when they fit in
+/// A question's answers, the safe one first, and the one at `main` filled: side by side when they fit in
 /// `room`, else one under the other across it.
 pub fn answers<'a, M: Clone + 'static>(
     labels: Vec<String>,
+    main: usize,
     room: f32,
     lit: [bool; 2],
     palette: Palette,
@@ -144,7 +145,7 @@ pub fn answers<'a, M: Clone + 'static>(
     let buttons = labels.into_iter().enumerate().map(|(i, label)| {
         let width = if line { Length::Shrink } else { Length::Fill };
         let lit = lit.get(i) == Some(&true);
-        wrap(i, answer(label, i == 0, width, lit, palette, press(i)))
+        wrap(i, answer(label, i == main, width, lit, palette, press(i)))
     });
     if line {
         iced::widget::Row::with_children(buttons)

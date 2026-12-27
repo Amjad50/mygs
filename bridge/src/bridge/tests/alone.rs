@@ -378,3 +378,76 @@ async fn login_tray_and_shortcuts_start_the_appimage_not_a_builds_copy() {
     assert_eq!((read(&other), read(&foreign)), untouched);
     assert_eq!(read(&escaped), odd, "that AppImage is still there");
 }
+
+/// The AppImage goes to its place and into the menu; what starts it follows, also in a program
+/// that still knows the old place.
+#[tokio::test]
+async fn an_appimage_installs_itself() {
+    let Some(place) = alone("an_appimage_installs_itself") else {
+        return;
+    };
+    let tree = place.join("home/.local/opt/mygs-appimage/old");
+    let entry = "[Desktop Entry]\nName=MyGS\nExec=mygs\nIcon=app.mygs.desktop\n";
+    put(
+        &tree.join("share/app.mygs.desktop.desktop"),
+        entry.as_bytes(),
+    );
+    put(&tree.join("share/streamscope.desktop"), b"games");
+    put(&tree.join("icon.png"), b"icon");
+    let downloaded = place.join("My Downloads/MyGS-1.0-x86_64.AppImage");
+    put(&downloaded, b"image");
+    let login = mygs_library::layout::autostart(&place.join("config"));
+    let old = format!("Exec=\"{}\" --tray\n", downloaded.display());
+    put(&login, old.as_bytes());
+    // SAFETY: the only test of this process.
+    unsafe { std::env::set_var("APPIMAGE", &downloaded) };
+    let state = |reply: &Value| {
+        assert_eq!(reply["items"][0]["id"], "menu", "{reply}");
+        reply["items"][0]["state"].clone()
+    };
+    let needs = dispatch("setup.needs".into(), json!({})).await.unwrap();
+    assert_eq!(
+        (state(&needs), &needs["apply"]),
+        (json!("needed"), &json!(true))
+    );
+    let done = dispatch("setup.apply".into(), json!({"items": ["menu"]}));
+    let done = done.await.unwrap();
+    assert_eq!((state(&done), &done["ok"]), (json!("done"), &json!(true)));
+    let image = place.join("home/Applications/MyGS.AppImage");
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+    assert!(!downloaded.exists() && read(&image) == "image");
+    assert_eq!(std::fs::metadata(&image).unwrap().mode() & 0o777, 0o755);
+    let menu = place.join("data/applications/app.mygs.desktop.desktop");
+    let exec = format!("Exec=\"{}\"", image.display());
+    assert_eq!(read(&menu), entry.replace("Exec=mygs", &exec));
+    let icon = "data/icons/hicolor/256x256/apps/app.mygs.desktop.png";
+    assert_eq!(read(&place.join(icon)), "icon");
+    assert_eq!(read(&login), format!("{exec} --tray\n"));
+    assert_eq!(crate::app::launcher_exec().unwrap(), image);
+    // Another kind of install in the menu stays.
+    put(&menu, b"Exec=\"/opt/mygs/bin/mygs-desktop\"\n");
+    let needs = dispatch("setup.needs".into(), json!({})).await.unwrap();
+    assert_eq!(state(&needs), "done");
+    assert!(
+        dispatch("setup.apply".into(), json!({"items": ["other"]}))
+            .await
+            .is_err()
+    );
+}
+
+/// Somebody new has no settings yet. The step stays with the settings, and who has some already
+/// is never new.
+#[tokio::test]
+async fn only_somebody_new_starts_at_the_onboarding() {
+    let Some(_place) = alone("only_somebody_new_starts_at_the_onboarding") else {
+        return;
+    };
+    let settings = || async { dispatch("settings.get".into(), json!({})).await.unwrap() };
+    assert_eq!(settings().await["onboarding"], "start");
+    let step = json!({"settings": {"onboarding": "stores"}});
+    dispatch("settings.save".into(), step).await.unwrap();
+    assert_eq!(settings().await["onboarding"], "stores");
+    assert_eq!(saved_settings().unwrap()["onboarding"], "stores");
+    put(&root().join("desktop.json"), &settings_file());
+    assert_eq!(saved_settings().unwrap()["onboarding"], Value::Null);
+}

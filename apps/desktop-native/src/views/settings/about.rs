@@ -26,13 +26,16 @@ const POINTS: [(&str, &str); 4] = [
     ("settings", "settings"),
 ];
 pub const PREFIX: &str = "settings:about:";
+/// The row that opens the first open once more.
+pub const SET_UP: &str = "settings:about:set-up";
 const WIDTH: f32 = 760.;
 const STORY: f32 = 620.;
 const LOGO: f32 = 96.;
 /// The box and the name beside it, as wide as the drawing.
 const LOGO_ASPECT: f32 = 770. / 256.;
-/// How far the update's button is under the top of the page.
+/// How far the update's button is under the top of the page, and the row Set up MyGS under it.
 const HERO: f32 = 232.1;
+const UNDER: f32 = t::BUTTON_HEIGHT + t::SPACE_2 + t::FIELD_LINE + t::SPACE_4;
 
 fn build_line(version: &str, commit: &str, date: &str) -> String {
     [version, commit, date]
@@ -85,6 +88,7 @@ pub fn update_items(app: &App, x: f32, top: f32, room: f32) -> Vec<(String, Rect
     let buttons = app_update::buttons(app, true);
     let gaps = (buttons.len() - 1) as f32 * t::SPACE_2;
     let wide = buttons.iter().map(|b| b.2).sum::<f32>() + gaps;
+    let left = x;
     let mut x = x + (room - wide) / 2.;
     let mut items = Vec::new();
     for (key, _, width) in buttons {
@@ -92,11 +96,23 @@ pub fn update_items(app: &App, x: f32, top: f32, room: f32) -> Vec<(String, Rect
         items.push((format!("{PREFIX}{key}"), rect, "about-update"));
         x += width + t::SPACE_2;
     }
+    let wide = room.min(t::SETUP_WIDTH);
+    let rect = Rect::new(
+        left + (room - wide) / 2.,
+        top + HERO + UNDER,
+        wide,
+        t::ROW_HEIGHT,
+    );
+    items.push((SET_UP.to_owned(), rect, "about-set-up"));
     items
 }
 
-/// Whether this is one of the update's keys: they stand at the top, the licences at the end.
-pub fn is_update(key: &str) -> bool {
+/// Whether it stands at the top; the licences are at the end.
+pub fn is_top(key: &str) -> bool {
+    key == SET_UP || is_update(key)
+}
+
+fn is_update(key: &str) -> bool {
     let key = key.strip_prefix(PREFIX);
     key.is_some_and(|key| [app_update::MAIN, app_update::PAGE].contains(&key))
 }
@@ -104,6 +120,9 @@ pub fn is_update(key: &str) -> bool {
 pub fn confirm(app: &mut App, key: &str) -> Option<Task<Message>> {
     if is_update(key) {
         return app_update::confirm(app, key.strip_prefix(PREFIX)?);
+    }
+    if key == SET_UP {
+        return Some(crate::views::onboarding::open(app));
     }
     let index = key.strip_prefix(PREFIX)?.parse::<usize>().ok()?;
     let name = CREDITS.get(index)?.0;
@@ -128,6 +147,16 @@ fn insets() -> iced::Padding {
     iced::Padding::new(t::SPACE_3 / 2.)
         .top(t::SPACE_1)
         .bottom(t::SPACE_5)
+}
+
+fn set_up(app: &App, p: Palette) -> Element<'_, Message> {
+    let mut row = ui::row::Row::new(
+        i18n::tr("Set up MyGS"),
+        ui::row::End::opens(""),
+        lit(app, SET_UP),
+    );
+    row.lead = Some((ui::icon("rotate-ccw", t::ICON, p.muted).into(), 0.));
+    super::hot(row.view(p, Some(super::press(SET_UP))), SET_UP)
 }
 
 pub fn view(app: &App, p: Palette) -> Element<'_, Message> {
@@ -201,7 +230,10 @@ pub fn view(app: &App, p: Palette) -> Element<'_, Message> {
             super::press,
             p
         ))
-        .padding(iced::Padding::ZERO.top(t::SPACE_2))
+        .padding(iced::Padding::ZERO.top(t::SPACE_2)),
+        container(set_up(app, p))
+            .max_width(t::SETUP_WIDTH)
+            .padding(iced::Padding::ZERO.top(t::SPACE_2))
     ]
     .spacing(t::SPACE_2)
     .align_x(Center);

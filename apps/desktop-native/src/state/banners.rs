@@ -37,6 +37,8 @@ pub enum Action {
     /// A host's question.
     Ask(crate::state::asks::Card),
     AppUpdate(AppUpdateRef),
+    /// Something of the install is missing, with its icon.
+    SetUp(&'static str),
     OpenGame(String),
     OpenJob(String),
     /// This store's sign-in.
@@ -89,6 +91,12 @@ impl Toast {
     /// It follows its question (`sync_asks`), not the host's notification.
     pub fn is_ask(&self) -> bool {
         matches!(self.action, Some(Action::Ask(_)))
+    }
+
+    /// It stays until its host resolves it. What the install lacks waits for the person too, but
+    /// goes with their answer.
+    pub fn stays(&self) -> bool {
+        self.kind == Kind::NeedsOwner && !matches!(self.action, Some(Action::SetUp(_)))
     }
 }
 
@@ -182,6 +190,13 @@ impl Banners {
         );
         self.present(&id, now, playing);
         Some(id)
+    }
+
+    /// The entry `id` waits for the owner's answer: its banner goes, the entry does not.
+    pub fn wait(&mut self, id: &str) {
+        if let Some(item) = self.items.iter_mut().find(|t| t.id == id) {
+            item.kind = Kind::NeedsOwner;
+        }
     }
 
     /// Says what the entry `id` is about.
@@ -370,11 +385,7 @@ impl Banners {
 
     /// Dismiss: the entry and its banner go. A needs-you entry stays until it is resolved.
     pub fn dismiss(&mut self, id: &str, now: Duration, playing: bool) {
-        if self
-            .items
-            .iter()
-            .any(|t| t.id == id && t.kind == Kind::NeedsOwner)
-        {
+        if self.items.iter().any(|t| t.id == id && t.stays()) {
             return;
         }
         self.items.retain(|t| t.id != id);

@@ -18,6 +18,17 @@ Keep the file in a folder where it can stay: starting MyGS at login and the shor
 
 MyGS tells you about a new version, and replaces the file when you say so.
 
+## Controllers
+
+For all features of controllers, open MyGS once, then run this and restart the computer:
+
+```sh
+sudo install -m644 "$(command ls -t ~/.local/opt/mygs-appimage/*/share/70-mygs-controllers.rules | head -n1)" /etc/udev/rules.d/
+```
+
+Without it a DualSense may play as a plain controller, and players on your other devices may not be able to use theirs in games that
+run here. To undo it, delete `/etc/udev/rules.d/70-mygs-controllers.rules`.
+
 ## Firewall
 
 Your other devices reach this one over UDP 48189 and 48190. The one-line installer opens them. By hand:

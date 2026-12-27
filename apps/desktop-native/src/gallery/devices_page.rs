@@ -17,6 +17,12 @@ pub const SCENES: &[Scene] = &[
         devices(r, status(Value::Null, json!([]), Value::Null));
         nearby(r);
     }),
+    Scene("devices/alone-asking", "a", |r| {
+        devices(r, status(Value::Null, json!([]), Value::Null));
+        nearby(r);
+        r.focus("devices:near:n1");
+        r.pad("confirm");
+    }),
     Scene("devices/alone-nobody", "", |r| {
         devices(r, status(Value::Null, json!([]), Value::Null));
         r.send(Message::Devices(Msg::Nearby(Ok(json!({"rows": []})))));

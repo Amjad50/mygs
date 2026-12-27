@@ -16,6 +16,7 @@ pub mod local_management;
 pub mod log_file;
 pub mod native_save_migration;
 pub mod navigation;
+mod setup;
 pub mod sign_in_helper;
 pub mod single_instance;
 pub mod sound;
@@ -215,6 +216,7 @@ pub const ACTIONS: &[&str] = &[
     "local.list",
     "local.add",
     "local.inspect",
+    "local.scan",
     "local.fix_executable",
     "local.update",
     "identity.search",
@@ -266,6 +268,8 @@ pub const ACTIONS: &[&str] = &[
     "store.web-sign-in.cancel",
     "stores.available",
     "setup.step",
+    "setup.needs",
+    "setup.apply",
     "downloads.activity",
     "jobs.list",
     "jobs.pause",

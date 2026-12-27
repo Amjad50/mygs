@@ -28,7 +28,10 @@ the same family.
 | group.remove | {device} | signs `remove` for another member |
 | group.rename / device.rename | {name} | renames the group (any member) or this device only |
 | profiles.wake | {id} | {online}; sends Wake-on-LAN to a saved host's remembered interfaces, then polls its status for up to a minute; `online:false` when it never answers; fails with "Device access removed." or "No Wake-on-LAN address." |
-| settings.get / settings.save | {} / {settings} | saved local UI preferences; merges keys |
+| settings.get / settings.save | {} / {settings} | saved local UI preferences; merges keys. `onboarding` is `start` for somebody who has no settings yet, then the step the app saves, then `done`; who used MyGS before has none |
+| setup.needs | {folder?} | `{ok,apply,items:[{id,state,commands:[{label?,command}],after}]}`: what the install left to set up. `state`: `done`, `needed` or `unknown` (a firewall that does not tell; never an error). An AppImage lists `menu`, `controller-rule` and `firewall`, a tar the last two, and the rpm, deb and Arch packages `firewall`, each only the firewall that runs here. `apply`: `setup.apply` does them here. A Flatpak answers what its host lists, with commands to copy and `apply` false |
+| setup.apply | {items:[id]} | `{ok,code?,items}` with the states after it. `menu` moves the AppImage to `~/Applications/MyGS.AppImage` and adds the menu entry; the others ask for the password once. Codes: `setup-not-allowed` (refused), `setup-no-permission` (nothing here can ask: show the commands), `setup-failed`. What was done before a refusal stays done |
+| local.scan | {path} | `{ok,games:[{title,executable,cwd,platform,sure}],partial}`: the games in a folder that the library does not have here yet, sure ones first. Each goes to `local.add` with `name` for the title. `partial`: it stopped after 20 s or a million files |
 | hosting.get | {} | the local host's preferences (`get-preferences`) |
 | control | {type,…} | allowlisted local owner RPC (see `host/CONTROL_API.md` for emulator controls) |
 | receiver.start | {hostId,gameId,resume?,options?} | {ok:true,pid}; remote native playback, local uses start-local-game |

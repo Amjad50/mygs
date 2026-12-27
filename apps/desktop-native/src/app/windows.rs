@@ -55,6 +55,7 @@ pub(super) fn pressed(message: &Message) -> bool {
             | Message::Settings(settings_view::Msg::Press(_))
             | Message::Accounts(accounts::Msg::Press(_))
             | Message::Store(store_view::Msg::Press(_))
+            | Message::Onboarding(onboarding_view::Msg::Press(_))
     )
 }
 

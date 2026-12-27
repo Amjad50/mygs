@@ -42,6 +42,7 @@ mod keyboard;
 mod library_page;
 mod live_overlay;
 mod notices;
+mod onboarding;
 mod panel;
 mod settings_pages;
 mod shell;
@@ -50,7 +51,8 @@ mod store_page;
 mod transitions;
 
 /// An area and its scenes. The transitions are a table of their own.
-const AREAS: [(&str, &[Scene]); 12] = [
+const AREAS: [(&str, &[Scene]); 13] = [
+    ("onboarding", onboarding::SCENES),
     ("shell", shell::SCENES),
     ("library", library_page::SCENES),
     ("game", game_page::SCENES),
@@ -629,6 +631,7 @@ fn focus_all() {
     // Nothing is there to focus, or the focus was put on a button of the title bar.
     let none = [
         "notifications/empty",
+        "onboarding/looking",
         "shell/start",
         "shell/close-hover",
         "shell/bell-hover",

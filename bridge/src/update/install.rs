@@ -18,7 +18,7 @@ const FINISH: &str = include_str!("finish.sh");
 const MAX_DOWNLOAD: u64 = 2 << 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Package {
+pub(crate) enum Package {
     Rpm,
     Deb,
     Arch,
@@ -26,7 +26,7 @@ pub(super) enum Package {
 
 /// How this MyGS was installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     AppImage(PathBuf),
     /// The folder that install.sh of the tar made.
     Tar(PathBuf),
@@ -94,7 +94,7 @@ fn kind_of(
     }
 }
 
-pub(super) fn current() -> Kind {
+pub(crate) fn current() -> Kind {
     let (Ok(exe), Ok(home)) = (crate::app::own_exe(), home::get().home()) else {
         return Kind::Other;
     };
@@ -165,10 +165,15 @@ pub(crate) fn restart_waits(waits: bool) {
 static READY: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
 static INSTALLING: Mutex<()> = Mutex::new(());
 
+/// Held while the installed files change; None while something else changes them.
+pub(crate) fn exclusive() -> Option<MutexGuard<'static, ()>> {
+    INSTALLING.try_lock().ok()
+}
+
 /// Downloads this install's file of the release `version`, checks it against the sum in the list
 /// and installs it, or leaves it ready for the restart.
 pub fn install(version: &str) -> Result<Value> {
-    let Ok(_only) = INSTALLING.try_lock() else {
+    let Some(_only) = exclusive() else {
         bail!("update-failed");
     };
     let done = install_as(&current(), version);

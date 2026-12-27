@@ -191,6 +191,7 @@ pub fn items(app: &App, items: &mut Vec<Item>, groups: &mut HashMap<String, Grou
         ("settings-rail", Layout::List),
         ("settings-pane", Layout::List),
         ("about-update", Layout::Grid),
+        ("about-set-up", Layout::List),
         ("about-credits", Layout::Grid),
         ("about-footer", Layout::Grid),
     ]) {
