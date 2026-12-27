@@ -1,16 +1,19 @@
 //! Messages between the outer helper and a holder: JSON on a sequenced socket pair, each with at
-//! most one descriptor. The holder answers every message.
-use anyhow::{Result, bail, ensure};
+//! most one descriptor. The holder says `Ready` first and answers every message with its number,
+//! in order, so an answer that comes late is told from the next one.
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::time::Duration;
+use std::time::Instant;
 
 const MAX_MESSAGE: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Message {
+    /// The holder runs and listens.
+    Ready,
     /// Name the attached controller node `/dev/<node>`.
     Show {
         node: String,
@@ -47,38 +50,29 @@ pub fn pair() -> Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
-/// How long an answer may take before the other end counts as gone.
-pub fn limit(socket: &OwnedFd, time: Duration) -> Result<()> {
-    let value = libc::timeval {
-        tv_sec: time.as_secs() as _,
-        tv_usec: time.subsec_micros() as _,
-    };
-    for option in [libc::SO_RCVTIMEO, libc::SO_SNDTIMEO] {
-        let rc = unsafe {
-            libc::setsockopt(
-                socket.as_raw_fd(),
-                libc::SOL_SOCKET,
-                option,
-                (&raw const value).cast(),
-                std::mem::size_of_val(&value) as _,
-            )
-        };
-        ensure!(
-            rc == 0,
-            "holder socket: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-    Ok(())
+#[derive(Serialize, Deserialize)]
+struct Numbered {
+    number: u64,
+    message: Message,
 }
 
 /// Room for one descriptor's control message, aligned for its header.
 type Control = [u64; 4];
 const FD_BYTES: u32 = std::mem::size_of::<libc::c_int>() as u32;
 
-pub fn send(socket: &OwnedFd, message: &Message, attached: Option<BorrowedFd>) -> Result<()> {
-    let mut data = serde_json::to_vec(message)?;
-    ensure!(data.len() <= MAX_MESSAGE, "holder message is too long");
+/// `flags`: `MSG_DONTWAIT` for a sender that must not wait for room.
+pub fn send(
+    socket: &OwnedFd,
+    number: u64,
+    message: &Message,
+    attached: Option<BorrowedFd>,
+    flags: libc::c_int,
+) -> std::io::Result<()> {
+    let message = message.clone();
+    let mut data = serde_json::to_vec(&Numbered { number, message })?;
+    if data.len() > MAX_MESSAGE {
+        return Err(std::io::Error::other("holder message is too long"));
+    }
     let mut part = libc::iovec {
         iov_base: data.as_mut_ptr().cast(),
         iov_len: data.len(),
@@ -98,13 +92,15 @@ pub fn send(socket: &OwnedFd, message: &Message, attached: Option<BorrowedFd>) -
             std::ptr::write_unaligned(libc::CMSG_DATA(entry).cast(), fd.as_raw_fd());
         }
     }
-    let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &header, libc::MSG_NOSIGNAL) };
-    ensure!(sent >= 0, "holder: {}", std::io::Error::last_os_error());
+    let flags = flags | libc::MSG_NOSIGNAL;
+    if unsafe { libc::sendmsg(socket.as_raw_fd(), &header, flags) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     Ok(())
 }
 
-/// The next message, or None when the other end is gone.
-pub fn receive(socket: &OwnedFd) -> Result<Option<(Message, Option<OwnedFd>)>> {
+/// The next message and its number, or None when the other end is gone.
+pub fn receive(socket: &OwnedFd) -> std::io::Result<Option<(u64, Message, Option<OwnedFd>)>> {
     let mut data = vec![0u8; MAX_MESSAGE];
     let mut part = libc::iovec {
         iov_base: data.as_mut_ptr().cast(),
@@ -115,7 +111,8 @@ pub fn receive(socket: &OwnedFd) -> Result<Option<(Message, Option<OwnedFd>)>> {
     header.msg_iov = &mut part;
     header.msg_iovlen = 1;
     header.msg_control = control.as_mut_ptr().cast();
-    header.msg_controllen = std::mem::size_of_val(&control) as _;
+    // Room for one descriptor: more are cut, closed by the kernel, and refused below.
+    header.msg_controllen = unsafe { libc::CMSG_LEN(FD_BYTES) } as _;
     let length = loop {
         let n = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut header, libc::MSG_CMSG_CLOEXEC) };
         if n >= 0 {
@@ -123,7 +120,7 @@ pub fn receive(socket: &OwnedFd) -> Result<Option<(Message, Option<OwnedFd>)>> {
         }
         let error = std::io::Error::last_os_error();
         if error.kind() != std::io::ErrorKind::Interrupted {
-            bail!("holder: {error}");
+            return Err(error);
         }
     };
     let mut attached = None;
@@ -140,27 +137,78 @@ pub fn receive(socket: &OwnedFd) -> Result<Option<(Message, Option<OwnedFd>)>> {
     if length == 0 {
         return Ok(None);
     }
-    ensure!(
-        header.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) == 0,
-        "holder message was cut"
-    );
-    Ok(Some((serde_json::from_slice(&data[..length])?, attached)))
+    if header.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
+        return Err(std::io::Error::other("holder message was cut"));
+    }
+    let Numbered { number, message } = serde_json::from_slice(&data[..length])?;
+    Ok(Some((number, message, attached)))
 }
 
-/// Sends `message` and waits for its answer.
-pub fn ask(socket: &OwnedFd, message: &Message, attached: Option<BorrowedFd>) -> Result<Answer> {
-    send(socket, message, attached)?;
-    Ok(match receive(socket)? {
-        Some((Message::Done, _)) => Answer::Done,
-        Some((Message::Failed { error }, _)) => Answer::Failed(error),
-        Some(_) => bail!("the holder answered something else"),
-        None => bail!("the holder is gone"),
-    })
-}
-
-/// A refusal keeps the holder; any other failure means that it is gone.
+/// Why a holder did not do what it was asked.
 #[derive(Debug, PartialEq)]
-pub enum Answer {
-    Done,
-    Failed(String),
+pub enum Fault {
+    /// It went with its game.
+    Gone,
+    /// No answer yet. It still has the message, and does it when it runs again.
+    Slow,
+    Refused(String),
+}
+
+/// A holder as the outer helper sees it.
+pub struct Peer {
+    socket: OwnedFd,
+    asked: u64,
+}
+impl Peer {
+    pub fn new(socket: OwnedFd) -> Self {
+        Self { socket, asked: 0 }
+    }
+
+    /// Sends `message` without waiting; returns its number for `answer`.
+    pub fn ask(&mut self, message: &Message, attached: Option<BorrowedFd>) -> Result<u64, Fault> {
+        let number = self.asked + 1;
+        send(&self.socket, number, message, attached, libc::MSG_DONTWAIT).map_err(fault)?;
+        self.asked = number;
+        Ok(number)
+    }
+
+    /// The answer to message `number`; what is left of earlier ones is dropped.
+    pub fn answer(&self, number: u64, until: Instant) -> Result<(), Fault> {
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let mut ready = libc::pollfd {
+                fd: self.socket.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // Rounded up, so a wait never ends just before its time.
+            let wait = left.as_millis() as libc::c_int + i32::from(!left.is_zero());
+            if unsafe { libc::poll(&mut ready, 1, wait) } <= 0 {
+                if until <= Instant::now() {
+                    return Err(Fault::Slow);
+                }
+                continue; // a signal
+            }
+            match receive(&self.socket).map_err(fault)? {
+                None => return Err(Fault::Gone),
+                Some((other, ..)) if other < number => {}
+                Some((_, Message::Done | Message::Ready, _)) => return Ok(()),
+                Some((_, Message::Failed { error }, _)) => return Err(Fault::Refused(error)),
+                Some(_) => return Err(Fault::Refused("an answer of another kind".into())),
+            }
+        }
+    }
+
+    /// Waits for the holder's `Ready`, which has number 0.
+    pub fn ready(&self, until: Instant) -> Result<(), Fault> {
+        self.answer(0, until)
+    }
+}
+
+fn fault(error: std::io::Error) -> Fault {
+    match error.raw_os_error() {
+        Some(libc::EPIPE | libc::ECONNRESET) => Fault::Gone,
+        Some(libc::EAGAIN) => Fault::Slow,
+        _ => Fault::Refused(error.to_string()),
+    }
 }

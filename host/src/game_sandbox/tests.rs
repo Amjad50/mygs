@@ -1,10 +1,12 @@
-use super::channel::{Answer, Message, ask, pair};
+use super::channel::{Fault, Message, Peer, pair, receive, send};
 use super::holder::Held;
 use super::portal::{folders, holder_command, limited};
 use super::*;
+use crate::stream_controller_devices::Nodes;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 fn null() -> OwnedFd {
     std::fs::File::open("/dev/null").unwrap().into()
@@ -77,41 +79,139 @@ fn the_game_cannot_steer_the_holder_with_links() {
 }
 
 #[test]
-fn a_streamed_game_never_shares_the_desktop_whatever_its_environment_says() {
+fn a_streamed_game_never_shares_the_desktop() {
     use super::portal::shared;
-    let plain = |_: &str| None;
-    let compositor = |name: &str| (name == "GAMESCOPE_WAYLAND_DISPLAY").then(|| "g".to_owned());
-    assert_eq!(shared(Player::Stream, plain), 4);
-    assert_eq!(shared(Player::Stream, compositor), 4);
+    assert_eq!(shared(Player::Stream, false), 4);
+    assert_eq!(shared(Player::Stream, true), 4);
     assert_eq!(
-        shared(Player::Shared, compositor),
+        shared(Player::Shared, true),
         4 | 2,
         "in its own window here"
     );
-    assert_eq!(shared(Player::Shared, plain), 4 | 2 | 1);
+    assert_eq!(shared(Player::Shared, false), 4 | 2 | 1);
+}
+
+fn soon() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(5)
+}
+fn done(socket: &OwnedFd, number: u64) {
+    send(socket, number, &Message::Done, None, 0).unwrap();
 }
 
 #[test]
 fn messages_carry_a_descriptor_and_a_gone_holder_is_noticed() {
     let (ours, theirs) = pair().unwrap();
+    let mut peer = Peer::new(ours);
+    let first = peer.ask(&show("hidraw0"), Some(null().as_fd())).unwrap();
+    let (number, message, given) = receive(&theirs).unwrap().unwrap();
+    assert_eq!((number, message), (first, show("hidraw0")));
+    let meta = std::fs::File::from(given.unwrap()).metadata().unwrap();
+    assert!(meta.file_type().is_char_device());
+    done(&theirs, number);
+    assert_eq!(peer.answer(first, soon()), Ok(()));
+    let second = peer.ask(&hide("hidraw0"), None).unwrap();
+    let error = "no".to_owned();
+    send(&theirs, second, &Message::Failed { error }, None, 0).unwrap();
+    assert_eq!(
+        peer.answer(second, soon()),
+        Err(Fault::Refused("no".into()))
+    );
+    let third = peer.ask(&hide("hidraw0"), None).unwrap();
+    drop(theirs);
+    assert_eq!(peer.answer(third, soon()), Err(Fault::Gone));
+    assert_eq!(peer.ask(&hide("hidraw0"), None), Err(Fault::Gone));
+}
+
+#[test]
+fn a_late_answer_is_not_taken_for_the_next() {
+    let (ours, theirs) = pair().unwrap();
+    let mut peer = Peer::new(ours);
+    let first = peer.ask(&hide("hidraw0"), None).unwrap();
+    assert_eq!(
+        peer.answer(first, std::time::Instant::now()),
+        Err(Fault::Slow)
+    );
+    let second = peer.ask(&hide("hidraw1"), None).unwrap();
+    done(&theirs, first);
+    let error = "second".to_owned();
+    send(&theirs, second, &Message::Failed { error }, None, 0).unwrap();
+    assert_eq!(
+        peer.answer(second, soon()),
+        Err(Fault::Refused("second".into()))
+    );
+}
+
+/// Real nodes over the test's own `/dev`, and one holder that has said nothing yet.
+fn nodes_with_holder(
+    real: &Path,
+) -> (
+    SandboxNodes,
+    Arc<Mutex<super::portal::Shown>>,
+    Peer,
+    OwnedFd,
+) {
+    let shown: Arc<Mutex<super::portal::Shown>> = Arc::default();
+    let nodes = SandboxNodes::new(real, shown.clone()).unwrap();
+    let (ours, theirs) = pair().unwrap();
+    (nodes, shown, Peer::new(ours), theirs)
+}
+
+#[test]
+fn a_slow_holder_keeps_a_controller_from_counting_as_withdrawn() {
+    let real = tempfile::tempdir().unwrap();
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real.path());
+    shown.lock().unwrap().holders.push(peer);
+    let error = nodes.withdraw("hidraw9").unwrap_err();
+    assert!(error.to_string().contains("not answered"), "{error}");
+    assert_eq!(shown.lock().unwrap().holders.len(), 1, "it is not gone");
+    // A controller has several nodes: the next ones do not wait as long again.
+    let began = std::time::Instant::now();
+    for node in ["input/event1", "input/event2", "input/js0"] {
+        assert!(nodes.withdraw(node).is_err());
+    }
+    assert!(began.elapsed() < std::time::Duration::from_millis(500));
+    // The view asks again until it is done.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    // It runs again: the first message late, the repeated one in time, and later ones too.
     let holder = std::thread::spawn(move || {
-        let (message, given) = super::channel::receive(&theirs).unwrap().unwrap();
-        assert_eq!(message, show("hidraw0"));
-        let meta = std::fs::File::from(given.unwrap()).metadata().unwrap();
-        assert!(meta.file_type().is_char_device());
-        super::channel::send(&theirs, &Message::Done, None).unwrap();
-        let (_, given) = super::channel::receive(&theirs).unwrap().unwrap();
-        assert!(given.is_none());
-        let error = "no".to_owned();
-        super::channel::send(&theirs, &Message::Failed { error }, None).unwrap();
+        let mut seen = vec![];
+        while let Some((number, message, _)) = receive(&theirs).unwrap() {
+            done(&theirs, number);
+            seen.push(message);
+        }
+        seen
     });
-    let node = null();
-    let first = ask(&ours, &show("hidraw0"), Some(node.as_fd())).unwrap();
-    assert_eq!(first, Answer::Done);
-    let second = ask(&ours, &hide("hidraw0"), None).unwrap();
-    assert_eq!(second, Answer::Failed("no".into()));
-    holder.join().unwrap();
-    assert!(ask(&ours, &hide("hidraw0"), None).is_err());
+    nodes.withdraw("hidraw9").unwrap();
+    nodes.withdraw("hidraw8").unwrap();
+    shown.lock().unwrap().holders.clear();
+    let seen = holder.join().unwrap();
+    assert_eq!(seen[..2], [hide("hidraw9"), hide("input/event1")]);
+    assert_eq!(seen[4..], [hide("hidraw9"), hide("hidraw8")]);
+}
+
+#[test]
+fn players_come_and_go_while_a_container_starts() {
+    let real = tempfile::tempdir().unwrap();
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real.path());
+    let start = Message::Start {
+        cwd: "/".into(),
+        env: Default::default(),
+    };
+    let (known, first) = (shown.clone(), start.clone());
+    let meeting = std::thread::spawn(move || super::portal::meet(peer, &known, &first));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let began = std::time::Instant::now();
+    nodes.withdraw("hidraw9").unwrap();
+    assert!(
+        began.elapsed() < std::time::Duration::from_millis(500),
+        "it waited"
+    );
+    send(&theirs, 0, &Message::Ready, None, 0).unwrap();
+    let (number, message, _) = receive(&theirs).unwrap().unwrap();
+    assert_eq!(message, start);
+    done(&theirs, number);
+    meeting.join().unwrap().unwrap();
+    assert_eq!(shown.lock().unwrap().holders.len(), 1);
 }
 
 #[test]
@@ -196,13 +296,29 @@ fn a_sandbox_without_a_parent_belongs_to_the_process_it_names() {
     process(10, 1, "20 ", "");
     process(20, 10, "", "");
     process(30, 0, "31 ", "");
-    process(31, 30, "32 ", "A=1\0MYGS_SANDBOX_OWNER=20\0");
+    process(
+        31,
+        30,
+        "32 ",
+        "A=1\0MYGS_SANDBOX_OWNER=20\0MYGS_SANDBOX_NUMBER=4\0",
+    );
     process(32, 31, "", "A=1\0MYGS_SANDBOX_OWNER=20\0");
     // Another game's, and one that names nobody.
     process(40, 0, "41 ", "");
     process(41, 40, "", "MYGS_SANDBOX_OWNER=99\0");
     process(50, 0, "", "");
     assert_eq!(owner(proc.path(), 30), Some(20));
+    let ours = owned(proc.path(), 20);
+    let ours: Vec<_> = ours
+        .iter()
+        .map(|s| (s.first, s.program, s.number))
+        .collect();
+    assert_eq!(
+        ours,
+        [(30, 31, Some(4))],
+        "the program inside, not the process around it"
+    );
+    assert!(owned(proc.path(), 10).is_empty());
     assert_eq!(owner(proc.path(), 1), None);
     assert_eq!(owner(proc.path(), 50), None);
     let tree = crate::game_program::descendants(proc.path(), 10);
@@ -216,4 +332,31 @@ fn a_variable_is_read_whole_and_by_its_whole_name() {
     assert_eq!(read("DISPLAY").as_deref(), Some(":7"));
     assert_eq!(read("EMPTY").as_deref(), Some(""));
     assert_eq!(read("DISP"), None);
+}
+
+/// `real` has `hidraw9` and `input/event20` with device `number` (a namespace's test calls this).
+pub(crate) fn nodes_are_checked_and_given(real: &Path, number: u64) {
+    let (mut nodes, shown, peer, theirs) = nodes_with_holder(real);
+    shown.lock().unwrap().holders.push(peer);
+    assert_eq!(nodes.real("hidraw9"), Some(number));
+    assert!(
+        nodes.expose("hidraw9", number + 1).is_err(),
+        "another device has the name"
+    );
+    assert!(nodes.expose("hidraw8", number).is_err(), "gone");
+    let game = tempfile::tempdir().unwrap();
+    let mut held = Held::new(game.path()).unwrap();
+    let holder = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (number, message, given) = receive(&theirs).unwrap().unwrap();
+            held.apply(message, given).unwrap();
+            done(&theirs, number);
+        }
+        // Nothing of the refused ones came.
+        (held.nodes.keys().cloned().collect::<Vec<_>>(), theirs)
+    });
+    nodes.expose("hidraw9", number).unwrap();
+    nodes.expose("input/event20", number).unwrap();
+    let (held, _socket) = holder.join().unwrap();
+    assert_eq!(held, ["hidraw9", "input/event20"]);
 }

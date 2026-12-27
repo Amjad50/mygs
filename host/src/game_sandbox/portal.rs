@@ -1,6 +1,6 @@
 //! The outer side: a private session bus that answers for Flatpak's portal, and the controllers
 //! and folders every sandbox started through it is given.
-use super::channel::{self, Answer, Message};
+use super::channel::{self, Fault, Message, Peer};
 use super::client::{FlatpakProxy, FlatpakProxyBlocking, bytes};
 use super::{BUS, HOLDER_FLAG, Player};
 use crate::stream_controller_devices::{self as devices, Nodes};
@@ -11,7 +11,7 @@ use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{self, OwnedValue, Value};
 
@@ -72,26 +72,54 @@ fn opath(path: &Path) -> Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// How long all holders together may take to answer. The host waits 2 s for ours, and drops the
+/// whole view when we are later than that.
+const ANSWERS: Duration = Duration::from_secs(1);
+/// The same just after a slow one: a controller has several nodes, and the host waits for all.
+const AFTER_SLOW: Duration = Duration::from_millis(20);
+/// How long Proton's container may take until its holder runs.
+const HOLDER_START: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
-struct Shown {
+pub(super) struct Shown {
     nodes: BTreeMap<String, OwnedFd>,
-    holders: Vec<OwnedFd>,
+    pub(super) holders: Vec<Peer>,
+    slow: Option<Instant>,
 }
 impl Shown {
-    /// Asks every holder. A holder that is gone went with its game.
+    /// Asks every holder. One that is gone went with its game. One that is slow stays, and the
+    /// failure makes the view ask again: until it has answered, it may still have the device.
     fn tell(&mut self, message: &Message, node: Option<&OwnedFd>) -> Result<()> {
-        let mut refused = None;
-        self.holders.retain(
-            |holder| match channel::ask(holder, message, node.map(AsFd::as_fd)) {
-                Ok(Answer::Done) => true,
-                Ok(Answer::Failed(error)) => {
-                    refused = Some(error);
+        let recent = self.slow.is_some_and(|at| at.elapsed() < 2 * ANSWERS);
+        let until = Instant::now() + if recent { AFTER_SLOW } else { ANSWERS };
+        let mut slow = false;
+        let asked: Vec<_> = self
+            .holders
+            .iter_mut()
+            .map(|holder| holder.ask(message, node.map(AsFd::as_fd)))
+            .collect();
+        let mut asked = asked.into_iter();
+        let mut failure = None;
+        self.holders.retain(|holder| {
+            let sent = asked.next().unwrap_or(Err(Fault::Gone));
+            match sent.and_then(|number| holder.answer(number, until)) {
+                Ok(()) => true,
+                Err(Fault::Gone) => false,
+                Err(Fault::Slow) => {
+                    slow = true;
+                    failure = Some("a game's sandbox has not answered yet".to_owned());
                     true
                 }
-                Err(_) => false,
-            },
-        );
-        refused.map_or(Ok(()), |error| bail!(error))
+                Err(Fault::Refused(error)) => {
+                    failure = Some(error);
+                    true
+                }
+            }
+        });
+        if slow && !recent {
+            self.slow = Some(Instant::now());
+        }
+        failure.map_or(Ok(()), |error| bail!(error))
     }
 }
 
@@ -101,6 +129,12 @@ pub struct SandboxNodes {
     shown: Arc<Mutex<Shown>>,
 }
 impl SandboxNodes {
+    pub(super) fn new(dev: &Path, shown: Arc<Mutex<Shown>>) -> Result<Self> {
+        Ok(Self {
+            dev: opath(dev)?,
+            shown,
+        })
+    }
     fn shown(&self) -> MutexGuard<'_, Shown> {
         self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -128,7 +162,10 @@ impl Nodes for SandboxNodes {
         let node = node.to_owned();
         let mut shown = self.shown();
         if let Err(error) = shown.tell(&Message::Show { node: node.clone() }, Some(&fd)) {
-            let _ = shown.tell(&Message::Hide { node }, None);
+            // In order after the first, also where that is still waiting.
+            for holder in &mut shown.holders {
+                let _ = holder.ask(&Message::Hide { node: node.clone() }, None);
+            }
             return Err(error);
         }
         shown.nodes.insert(node, fd);
@@ -151,12 +188,16 @@ pub struct Sandbox {
     address: String,
     shown: Arc<Mutex<Shown>>,
     bus: std::process::Child,
+    /// Our loop for the game collects every ended child, so the bus's number may be another's.
+    bus_handle: OwnedFd,
     _connection: zbus::blocking::Connection,
     _folder: tempfile::TempDir,
 }
 impl Drop for Sandbox {
     fn drop(&mut self) {
-        let _ = self.bus.kill();
+        let bus = self.bus_handle.as_raw_fd();
+        let none = std::ptr::null::<libc::siginfo_t>();
+        unsafe { libc::syscall(libc::SYS_pidfd_send_signal, bus, libc::SIGKILL, none, 0) };
         let _ = self.bus.wait();
     }
 }
@@ -189,6 +230,9 @@ impl Sandbox {
             });
         }
         let mut bus = daemon.spawn().context("start the game's own bus")?;
+        let handle = unsafe { libc::syscall(libc::SYS_pidfd_open, bus.id(), 0) } as i32;
+        ensure!(handle >= 0, "watch the game's own bus");
+        let bus_handle = unsafe { OwnedFd::from_raw_fd(handle) };
         let shown = Arc::new(Mutex::new(Shown::default()));
         let address = format!("unix:path={}", socket.display());
         match Self::serve(&socket, &address, player, shown.clone()) {
@@ -196,6 +240,7 @@ impl Sandbox {
                 address,
                 shown,
                 bus,
+                bus_handle,
                 _connection: connection,
                 _folder: folder,
             }),
@@ -228,6 +273,7 @@ impl Sandbox {
             supports: proxy.supports()?,
             real: real.inner().clone(),
             player,
+            started: Mutex::default(),
             shown,
         };
         ensure!(
@@ -257,10 +303,7 @@ impl Sandbox {
     }
 
     pub fn nodes(&self) -> Result<SandboxNodes> {
-        Ok(SandboxNodes {
-            dev: opath(Path::new("/dev"))?,
-            shown: self.shown.clone(),
-        })
+        SandboxNodes::new(Path::new("/dev"), self.shown.clone())
     }
 
     /// The bus's process, a child of ours that is not the game.
@@ -285,12 +328,13 @@ struct Portal {
     supports: u32,
     player: Player,
     shown: Arc<Mutex<Shown>>,
+    /// The portal's process id of each sandbox, in the order of their numbers.
+    started: Mutex<Vec<u32>>,
 }
 
 /// What a game's sandbox shares. A streamed game never gets the desktop's display or sound. One
-/// played here gets its display unless `starter` runs in a compositor of its own.
-pub(super) fn shared(player: Player, starter: impl Fn(&str) -> Option<String>) -> u32 {
-    let own_display = starter("GAMESCOPE_WAYLAND_DISPLAY").is_some();
+/// played here gets its display unless it has a compositor of its own.
+pub(super) fn shared(player: Player, own_display: bool) -> u32 {
     match player {
         Player::Stream => SHARE_GPU,
         _ if own_display => SHARE_GPU | SHARE_SOUND,
@@ -335,7 +379,12 @@ impl Portal {
         mut options: HashMap<String, OwnedValue>,
     ) -> Result<u32> {
         envs.insert(super::OWNER.into(), std::process::id().to_string());
-        let share = shared(self.player, &starter);
+        // This helper runs inside the compositor too. Only a game with every device can have one
+        // that it started itself, and its sandbox's limits are not ours.
+        let compositor = "GAMESCOPE_WAYLAND_DISPLAY";
+        let own_display = std::env::var_os(compositor).is_some()
+            || self.player == Player::Here && starter(compositor).is_some();
+        let share = shared(self.player, own_display);
         let display = DISPLAY
             .iter()
             .filter(|_| share & SHARE_DISPLAY == 0)
@@ -358,7 +407,6 @@ impl Portal {
                 .await;
         }
         let (ours, theirs) = channel::pair()?;
-        channel::limit(&ours, Duration::from_secs(10))?;
         let number = fds.keys().max().map_or(3, |last| (last + 1).max(3));
         let usr = options.contains_key("usr-fd");
         let own = std::env::current_exe()?;
@@ -408,7 +456,7 @@ impl Portal {
         let shown = self.shown.clone();
         // Its answer comes after ours: the starter must know the pid before the program can end.
         std::thread::spawn(move || {
-            if let Err(error) = meet(ours, &shown, &start) {
+            if let Err(error) = meet(Peer::new(ours), &shown, &start) {
                 mygs_library::log::line("host", &format!("MyGS game sandbox: {error:#}"));
             }
         });
@@ -424,6 +472,13 @@ impl Portal {
         flags: u32,
         options: &HashMap<String, OwnedValue>,
     ) -> Result<u32> {
+        let mut envs = envs.clone();
+        let number = {
+            let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+            started.push(0);
+            started.len() - 1
+        };
+        envs.insert(super::NUMBER.into(), number.to_string());
         let options = options
             .iter()
             .map(|(k, v)| Ok((k.as_str(), v.try_clone()?.into())))
@@ -431,7 +486,9 @@ impl Portal {
         let argv: Vec<&[u8]> = argv.iter().map(Vec::as_slice).collect();
         let envs = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let real = FlatpakProxy::new(&self.real).await?;
-        Ok(real.spawn(cwd, &argv, fds, envs, flags, options).await?)
+        let pid = real.spawn(cwd, &argv, fds, envs, flags, options).await?;
+        self.started.lock().unwrap_or_else(PoisonError::into_inner)[number] = pid;
+        Ok(pid)
     }
 }
 
@@ -462,25 +519,32 @@ fn account_home() -> PathBuf {
     PathBuf::from(home.unwrap_or_default().to_string_lossy().into_owned())
 }
 
-/// Gives a new holder the controllers, then lets it start the program. Dropping the socket
-/// on a failure ends the holder, and the starter sees that.
-fn meet(holder: OwnedFd, shown: &Mutex<Shown>, start: &Message) -> Result<()> {
-    let ask = |message: &Message, fd: Option<&OwnedFd>| match channel::ask(
-        &holder,
-        message,
-        fd.map(AsFd::as_fd),
-    )? {
-        Answer::Done => Ok(()),
-        Answer::Failed(error) => bail!(error),
-    };
-    // Held until the holder is on the list, so no controller is missed in between.
+/// Gives a new holder the controllers, then lets it start the program. Dropping it before that
+/// ends the holder, and the starter sees that.
+pub(super) fn meet(mut holder: Peer, shown: &Mutex<Shown>, start: &Message) -> Result<()> {
+    // Not under the lock: a player may join or leave while a container starts.
+    holder
+        .ready(Instant::now() + HOLDER_START)
+        .map_err(|fault| anyhow::anyhow!("the sandbox did not start ({fault:?})"))?;
     let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut asked = vec![];
     for (node, fd) in &shown.nodes {
-        ask(&Message::Show { node: node.clone() }, Some(fd))?;
+        asked.push(holder.ask(&Message::Show { node: node.clone() }, Some(fd.as_fd())));
     }
-    ask(start, None)?;
-    channel::limit(&holder, Duration::from_secs(2))?;
+    asked.push(holder.ask(start, None));
+    let until = Instant::now() + ANSWERS;
+    let mut faults = vec![];
+    for number in asked {
+        match number.and_then(|number| holder.answer(number, until)) {
+            Ok(()) => {}
+            Err(Fault::Gone) => bail!("the sandbox ended at its start"),
+            // It does the rest in order, before anything it is asked later.
+            Err(fault) => faults.push(fault),
+        }
+    }
     shown.holders.push(holder);
+    drop(shown);
+    ensure!(faults.is_empty(), "at the start: {faults:?}");
     Ok(())
 }
 
@@ -515,6 +579,24 @@ impl Portal {
         signal: u32,
         to_process_group: bool,
     ) -> zbus::fdo::Result<()> {
+        // The portal signals the process around the sandbox. That one ends, and what runs inside
+        // goes on. The first program inside passes a signal on.
+        let number = {
+            let started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+            started.iter().rposition(|started| *started == pid)
+        };
+        let ours = super::owned(Path::new("/proc"), std::process::id());
+        let mut ours = ours.iter();
+        if let Some(sandbox) =
+            ours.find(|sandbox| number.is_some() && sandbox.number.map(|n| n as usize) == number)
+        {
+            let target = match signal as i32 {
+                libc::SIGKILL => sandbox.first,
+                _ => sandbox.program,
+            };
+            unsafe { libc::kill(target as i32, signal as i32) };
+            return Ok(());
+        }
         let send = async {
             let real = FlatpakProxy::new(&self.real).await?;
             real.spawn_signal(pid, signal, to_process_group).await

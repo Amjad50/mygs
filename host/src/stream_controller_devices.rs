@@ -466,7 +466,9 @@ fn serve_nodes(
     let mut code = 1;
     let mut connected = true;
     loop {
-        if reap(pid, &mut code) || helper.is_some_and(only_child) {
+        if (reap(pid, &mut code) || helper.is_some_and(only_child))
+            && !(helper.is_some() && crate::game_sandbox::any_left())
+        {
             return Ok(code);
         }
         if connected {

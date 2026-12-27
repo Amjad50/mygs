@@ -102,19 +102,23 @@ impl Held {
         }
     }
 
-    fn answer(&mut self, socket: &OwnedFd, message: Message, given: Option<OwnedFd>) -> Result<()> {
+    fn answer(
+        &mut self,
+        socket: &OwnedFd,
+        (number, message, given): (u64, Message, Option<OwnedFd>),
+    ) -> Result<()> {
         let reply = match self.apply(message, given) {
             Ok(()) => Message::Done,
             Err(error) => Message::Failed {
                 error: format!("{error:#}"),
             },
         };
-        channel::send(socket, &reply, None)
+        Ok(channel::send(socket, number, &reply, None, 0)?)
     }
 }
 
 /// Serves `socket` until `Start`, runs the program, and goes on serving until every process of
-/// the game has ended. Returns the program's exit code.
+/// the game has ended, or MyGS is gone. Returns the program's exit code.
 pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result<i32> {
     ensure!(socket > 2, "invalid holder socket");
     let socket = unsafe { OwnedFd::from_raw_fd(socket) };
@@ -123,12 +127,12 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
         "holder socket",
     )?;
     let mut held = Held::new(Path::new("/dev"))?;
-    let (cwd, env) = loop {
-        let (message, given) = channel::receive(&socket)?.context("MyGS is gone")?;
-        if let Message::Start { cwd, env } = message {
-            break (cwd, env);
+    channel::send(&socket, 0, &Message::Ready, None, 0)?;
+    let (number, cwd, env) = loop {
+        match channel::receive(&socket)?.context("MyGS is gone")? {
+            (number, Message::Start { cwd, env }, _) => break (number, cwd, env),
+            asked => held.answer(&socket, asked)?,
         }
-        held.answer(&socket, message, given)?;
     };
     devices::check(
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
@@ -145,36 +149,34 @@ pub fn run(socket: libc::c_int, program: &OsString, args: &[OsString]) -> Result
         Ok(child) => child,
         Err(error) => {
             let error = format!("start the game: {error}");
-            channel::send(
-                &socket,
-                &Message::Failed {
-                    error: error.clone(),
-                },
-                None,
-            )?;
+            let failed = Message::Failed {
+                error: error.clone(),
+            };
+            channel::send(&socket, number, &failed, None, 0)?;
             bail!(error);
         }
     };
     let pid = child.id() as i32;
     devices::forward_signals(pid);
-    channel::send(&socket, &Message::Done, None)?;
+    channel::send(&socket, number, &Message::Done, None, 0)?;
     let mut code = 1;
-    let mut connected = true;
-    loop {
-        if devices::reap(pid, &mut code) {
-            return Ok(code);
-        }
+    while !devices::reap(pid, &mut code) {
         let mut ready = libc::pollfd {
-            fd: if connected { socket.as_raw_fd() } else { -1 },
+            fd: socket.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
         // A signal ends the wait early; the next round reaps.
-        if unsafe { libc::poll(&mut ready, 1, 100) } > 0 {
-            connected = match channel::receive(&socket) {
-                Ok(Some((message, given))) => held.answer(&socket, message, given).is_ok(),
-                _ => false,
-            };
+        if unsafe { libc::poll(&mut ready, 1, 100) } <= 0 {
+            continue;
+        }
+        let asked = channel::receive(&socket).ok().flatten();
+        if !asked.is_some_and(|asked| held.answer(&socket, asked).is_ok()) {
+            // MyGS is gone. Flatpak only asks a sandbox to end, and then waits for every process
+            // in it. All that this one can see are in it.
+            unsafe { libc::kill(-1, libc::SIGKILL) };
+            return Ok(128 + libc::SIGKILL);
         }
     }
+    Ok(code)
 }

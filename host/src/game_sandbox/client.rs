@@ -65,7 +65,10 @@ pub fn own(program: &OsString, args: &[OsString]) -> Result<i32> {
     let pid = child.id() as i32;
     devices::forward_signals(pid);
     let mut code = 1;
-    while !devices::reap(pid, &mut code) && !devices::only_child(sandbox.bus()) {
+    // A sandbox can outlive the program that asked for it.
+    while !(devices::reap(pid, &mut code) || devices::only_child(sandbox.bus()))
+        || super::any_left()
+    {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     Ok(code)

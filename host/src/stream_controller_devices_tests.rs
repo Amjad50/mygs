@@ -665,3 +665,20 @@ fn game_links_in_namespace() {
 fn the_game_cannot_steer_the_helper_with_links() {
     run_in_namespace("game_links_in_namespace");
 }
+
+/// The inner half of `the_flatpaks_nodes_are_checked_and_given_to_a_running_game`.
+#[test]
+#[ignore = "run by the_flatpaks_nodes_are_checked_and_given_to_a_running_game"]
+fn flatpak_nodes_in_namespace() {
+    if std::env::var_os("MYGS_DEVICE_VIEW_INNER").is_none() {
+        return;
+    }
+    let (real, dev) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_, number) = view_in_namespace(real.path(), dev.path());
+    crate::game_sandbox::nodes_are_checked_and_given(real.path(), number);
+}
+
+#[test]
+fn the_flatpaks_nodes_are_checked_and_given_to_a_running_game() {
+    run_in_namespace("flatpak_nodes_in_namespace");
+}

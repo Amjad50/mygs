@@ -64,18 +64,61 @@ fn wrapped(
     Ok(with_helper(&helper, flag, program, args))
 }
 
-/// The owner of the sandbox whose first process is `pid`. Flatpak starts it from outside, so it
-/// has no parent here; what runs in it names its owner.
-pub(crate) fn owner(proc: &std::path::Path, pid: u32) -> Option<u32> {
+/// Which of its owner's sandboxes it is, beside `OWNER`.
+const NUMBER: &str = "MYGS_SANDBOX_NUMBER";
+
+/// A sandbox as `proc` shows it. Flatpak starts one from outside, so its first process has no
+/// parent here; the program in it names its owner.
+struct Found {
+    /// The first process, whose death ends every other.
+    first: u32,
+    /// The first program in it: our holder, or Proton's container.
+    program: u32,
+    owner: u32,
+    number: Option<u32>,
+}
+
+/// The sandbox whose first process is `pid`, which has no parent.
+fn found(proc: &std::path::Path, pid: u32) -> Option<Found> {
     // The first process of our own sandbox, and of a system.
     if pid == 1 {
         return None;
     }
-    let own = proc.join(pid.to_string());
-    let children = std::fs::read_to_string(own.join(format!("task/{pid}/children"))).ok()?;
-    let mut family = children.split_whitespace().map(|child| proc.join(child));
-    let environ = |process: std::path::PathBuf| std::fs::read(process.join("environ")).ok();
-    family.find_map(|child| portal::variable(&environ(child)?, OWNER)?.parse().ok())
+    let children = proc.join(format!("{pid}/task/{pid}/children"));
+    let children = std::fs::read_to_string(children).ok()?;
+    children.split_whitespace().find_map(|child| {
+        let environ = std::fs::read(proc.join(child).join("environ")).ok()?;
+        let number = |name| portal::variable(&environ, name)?.parse().ok();
+        Some(Found {
+            first: pid,
+            program: child.parse().ok()?,
+            owner: number(OWNER)?,
+            number: number(NUMBER),
+        })
+    })
+}
+
+/// The owner of the sandbox whose first process is `pid`.
+pub(crate) fn owner(proc: &std::path::Path, pid: u32) -> Option<u32> {
+    found(proc, pid).map(|sandbox| sandbox.owner)
+}
+
+/// The sandboxes that belong to `owner`.
+fn owned(proc: &std::path::Path, owner: u32) -> Vec<Found> {
+    let pids = std::fs::read_dir(proc).into_iter().flatten().flatten();
+    pids.filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter(|pid| {
+            let stat = std::fs::read_to_string(proc.join(format!("{pid}/stat")));
+            stat.is_ok_and(|stat| crate::game_program::parent_of(&stat) == Some(0))
+        })
+        .filter_map(|pid| found(proc, pid))
+        .filter(|sandbox| sandbox.owner == owner)
+        .collect()
+}
+
+/// Whether a sandbox of this process still runs.
+pub(crate) fn any_left() -> bool {
+    !owned(std::path::Path::new("/proc"), std::process::id()).is_empty()
 }
 
 fn with_helper(
@@ -94,3 +137,5 @@ fn with_helper(
 #[cfg(test)]
 #[path = "game_sandbox/tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::nodes_are_checked_and_given;
