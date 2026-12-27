@@ -447,7 +447,7 @@ struct Portal {
     player: Player,
     /// The Steam core this game plays with, from its first start that names one.
     steam: Arc<Mutex<Option<super::steam::Joined>>>,
-    /// The private bus's folder, which this game's sandboxes get and no other game's.
+    /// The private bus's folder. This game's sandboxes may read it, and no other game's.
     folder: PathBuf,
     shown: Arc<Mutex<Shown>>,
     /// The portal's process id of each sandbox, in the order of their numbers.
@@ -624,13 +624,15 @@ impl Portal {
         let own = own_data(&info).context("this Flatpak names no data folder")?;
         let session = mygs_library::flatpak::session(unsafe { libc::getuid() });
         let allowed = folders(&info, &account_home());
-        let read_only: Vec<_> = allowed
+        let mut read_only: Vec<_> = allowed
             .iter()
             .filter(|(_, writable)| !writable)
             .filter_map(|(path, _)| opath(path).ok())
             .collect();
+        // To connect it need not write there, and must not: the bus's own settings are beside it.
+        read_only.push(opath(&self.folder)?);
         let needed = needed(&allowed, named, writable_folder);
-        let mut folders = vec![own, session, self.folder.clone()];
+        let mut folders = vec![own, session];
         folders.extend(needed);
         let certain = folders.len();
         for other in others(&allowed, writable_folder) {
