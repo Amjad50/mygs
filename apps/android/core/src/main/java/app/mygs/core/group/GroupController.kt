@@ -80,15 +80,19 @@ class GroupController(
   ui.execute{dispatch(Event.Nearby(rows))}
  }}
 
- /** Pair with or ask to join the nearby [target] (a member adds a device). */
+ /** An ask is on its way; read and set on the UI thread. */
+ private var sending=false
+ /** Pair with or ask to join the nearby [target] (a member adds a device). A second press before the first is answered does nothing: it would end the first. */
  fun ask(target:String){
+  if(sending)return
+  sending=true
   asked++
   dispatch(Event.Asked)
-  work.execute{
+  work.execute{try{
    val reply=runCatching{JSONObject(native.ask(dir,target))}.getOrNull()
    if(reply?.optBoolean("ok")==true)apply(native.wait(dir,-1,0))
    else ui.execute{dispatch(Event.Refused(code(reply)))}
-  }
+  }finally{ui.execute{sending=false}}}
  }
 
  /** Test hook only: ask the device [device] at [address] as Ask on a nearby row does; the digits and approval are the normal ones. A member is not asked: [address] becomes its reach hint. */

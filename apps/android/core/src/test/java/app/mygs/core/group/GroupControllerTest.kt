@@ -75,6 +75,14 @@ class GroupControllerTest {
   assertEquals("the same answer again","busy",(c.screen as Screen.Alone).refused)
  }
 
+ @Test fun a_second_press_before_an_ask_is_answered_asks_nobody(){
+  val native=Fake();val queue=ArrayDeque<Runnable>()
+  val c=GroupController(native,"/data/files","TV","tv",now,work=Executor{queue.addLast(it)},watch=Executor{},ticker=null)
+  c.ask("d");c.ask("d")
+  assertEquals(1,c.asked);assertEquals(1,queue.size)
+  queue.removeFirst().run()
+  c.ask("d");assertEquals("answered, it can ask again",1,queue.size)
+ }
  @Test fun a_quick_switch_away_and_back_leaves_one_watch(){
   val native=Fake();val watches=ArrayDeque<Runnable>()
   val c=GroupController(native,"/data/files","TV","tv",now,now,watch=Executor{watches.addLast(it)},ticker=null)
