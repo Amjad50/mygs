@@ -90,6 +90,8 @@ moves in [design](design.md).
   saves could not be fetched: then nothing replaces the cloud's saves before you chose. Such a start says at its steps that the
   cloud saves could not be fetched.
 - When two sides changed, the newest is kept with a backup of the other, or you are asked, as the store's rules allow.
+- When a host has lost its settings but kept its data, a store game's own Windows setup is used again with the saves in it.
+  A Steam game takes only the setup of the signed-in account.
 - For a recompiled game, saves of another install can be brought over.
 
 ## Streaming

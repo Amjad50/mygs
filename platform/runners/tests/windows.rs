@@ -391,3 +391,99 @@ fn a_half_made_setup_is_finished_and_any_content_still_refuses() {
         b"progress"
     );
 }
+
+#[test]
+fn a_whole_setup_without_its_record_is_used_again_and_nothing_else_is() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = EnvironmentStore::new(temp.path().join("config"), temp.path().join("data"));
+    let prefixes = temp.path().join("data/environments");
+    let setup = |id: &str, link: Option<&str>, registry: Option<&str>| {
+        let prefix = prefixes.join(id);
+        fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        fs::write(prefix.join("drive_c/slot.sav"), id).unwrap();
+        if let Some(link) = link {
+            std::os::unix::fs::symlink(link, prefix.join("pfx")).unwrap();
+        }
+        if let Some(arch) = registry {
+            let text = format!("WINE REGISTRY Version 2\n;; All keys\n\n#arch={arch}\n");
+            fs::write(prefix.join("system.reg"), text).unwrap();
+        }
+    };
+    setup("game-own", Some("."), Some("win64"));
+    let again = store
+        .create_or_reconnect("game-own", WindowsArch::Win64)
+        .unwrap();
+    again.ensure_ready().unwrap();
+    assert_eq!(again.prefix, prefixes.join("game-own"));
+    assert_eq!(store.load("game-own").unwrap().prefix, again.prefix);
+    // Which tool made it is not known: the first one is prepared like a change of tool.
+    assert!(store.record("game-own").unwrap().reconnected);
+    // Recorded now: a second call is as refused as a second creation.
+    assert!(
+        store
+            .create_or_reconnect("game-own", WindowsArch::Win64)
+            .is_err()
+    );
+
+    setup("game-other-arch", Some("."), Some("win32"));
+    setup("game-foreign", None, Some("win64"));
+    setup("game-linked-away", Some("/tmp"), Some("win64"));
+    setup("game-unfinished", Some("."), None);
+    std::os::unix::fs::symlink(prefixes.join("game-own"), prefixes.join("game-link")).unwrap();
+    for id in [
+        "game-other-arch",
+        "game-foreign",
+        "game-linked-away",
+        "game-unfinished",
+        "game-link",
+        "ext-shared",
+    ] {
+        assert!(
+            store.create_or_reconnect(id, WindowsArch::Win64).is_err(),
+            "{id}"
+        );
+        assert!(store.load(id).is_err(), "{id}");
+    }
+    for id in ["game-own", "game-foreign", "game-unfinished"] {
+        assert_eq!(
+            fs::read_to_string(prefixes.join(id).join("drive_c/slot.sav")).unwrap(),
+            id
+        );
+    }
+    // Without anything there it is an ordinary new setup.
+    store
+        .create_or_reconnect("game-new", WindowsArch::Win64)
+        .unwrap();
+    assert!(prefixes.join("game-new/pfx").exists());
+}
+
+/// The settings were lost while a reset had the saves aside: the setup is never started
+/// without them.
+#[test]
+fn a_setup_whose_reset_stopped_asks_for_a_reset_that_brings_its_saves_back() {
+    for whole in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let store = EnvironmentStore::new(temp.path().join("config"), temp.path().join("data"));
+        let prefixes = temp.path().join("data/environments");
+        let prefix = prefixes.join("game-r");
+        if whole {
+            fs::create_dir_all(prefix.join("drive_c/users/steamuser")).unwrap();
+            std::os::unix::fs::symlink(".", prefix.join("pfx")).unwrap();
+            fs::write(prefix.join("system.reg"), "#arch=win64\n").unwrap();
+        }
+        let aside = prefixes.join(".reset-game-r/steamuser/AppData");
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join("slot.sav"), "progress").unwrap();
+        let again = store
+            .create_or_reconnect("game-r", WindowsArch::Win64)
+            .unwrap();
+        assert!(again.ensure_ready().is_err());
+        assert!(aside.join("slot.sav").exists());
+        store.reset("game-r").unwrap();
+        store.load("game-r").unwrap().ensure_ready().unwrap();
+        assert!(!store.record("game-r").unwrap().reconnected);
+        assert!(!prefixes.join(".reset-game-r").exists());
+        let save = prefix.join("drive_c/users/steamuser/AppData/slot.sav");
+        assert_eq!(fs::read_to_string(&save).unwrap(), "progress");
+    }
+}

@@ -37,7 +37,7 @@ fn stopped(record: &EnvironmentRecord) -> bool {
 }
 
 impl EnvironmentStore {
-    fn reset_folder(&self, id: &str) -> PathBuf {
+    pub(crate) fn reset_folder(&self, id: &str) -> PathBuf {
         self.prefixes.join(format!(".reset-{id}"))
     }
 
@@ -138,6 +138,8 @@ impl EnvironmentStore {
             record.profile.state = EnvironmentState::Ready;
             record.runner_binding = None;
             record.runner_layout = None;
+            // A new setup now: no earlier tool made it.
+            record.reconnected = false;
         } else {
             record.profile.state = EnvironmentState::RecoveryRequired;
         }

@@ -196,6 +196,10 @@ pub struct EnvironmentRecord {
     /// The extension a shared environment belongs to; the first to make it keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// Recorded again after its first record was lost: which compatibility tool made it is not
+    /// known, so the first one is prepared as a change of tool, with a copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconnected: bool,
 }
 
 const IMPORT_RECORD_VERSION: u32 = 1;
@@ -278,6 +282,38 @@ fn half_made(prefix: &Path) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// A real folder of this user.
+fn own_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == unsafe { libc::geteuid() })
+}
+
+/// A setup MyGS made earlier and a game ran in: a real folder of this user with the `pfx` link only
+/// MyGS makes, a Windows drive, and a registry of `architecture`.
+fn made_earlier(prefix: &Path, architecture: WindowsArch) -> Result<bool> {
+    if !own_folder(prefix)
+        || !own_folder(&prefix.join("drive_c"))
+        || !fs::read_link(prefix.join("pfx")).is_ok_and(|to| to == Path::new("."))
+    {
+        return Ok(false);
+    }
+    let registry = prefix.join("system.reg");
+    if !fs::symlink_metadata(&registry).is_ok_and(|meta| meta.is_file()) {
+        return Ok(false);
+    }
+    let mut head = Vec::new();
+    fs::File::open(registry)?
+        .take(4096)
+        .read_to_end(&mut head)?;
+    let arch: &[u8] = match architecture {
+        WindowsArch::Win64 => b"#arch=win64",
+        WindowsArch::Win32 => b"#arch=win32",
+    };
+    Ok(head
+        .split(|byte| *byte == b'\n')
+        .any(|line| line.trim_ascii() == arch))
 }
 
 #[derive(Debug, Clone)]
@@ -419,6 +455,45 @@ impl EnvironmentStore {
         let _lock = private_lock(&self.root)?;
         self.create_locked(&path, id, architecture, None)
     }
+    /// The game's own environment `id`, made when there is none. One that MyGS made earlier and
+    /// lost the record of (its settings are gone, its data stayed) is recorded again with
+    /// everything in it, the player's saves too; nothing in it is touched. Only for an `id` that
+    /// MyGS itself derives from the game: the name is what tells whose setup it is. Where a reset
+    /// of it stopped, the setup asks for a reset, which brings back the saves moved aside.
+    pub fn create_or_reconnect(
+        &self,
+        id: &str,
+        architecture: WindowsArch,
+    ) -> Result<EnvironmentProfile> {
+        ensure!(
+            !crate::shared_environment(id),
+            "Environment identity is reserved for extensions"
+        );
+        let path = self.path(id)?;
+        let _lock = private_lock(&self.root)?;
+        let prefix = self.prefixes.join(id);
+        let new = !path.try_exists()? && self.pending_record(id)?.is_none();
+        let stopped_reset = new
+            && own_folder(&self.reset_folder(id))
+            && (own_folder(&prefix) || fs::symlink_metadata(&prefix).is_err());
+        if !new || !stopped_reset && !made_earlier(&prefix, architecture)? {
+            return self.create_locked(&path, id, architecture, None);
+        }
+        safe_absolute(&self.prefixes)?;
+        private_dir(&self.prefixes)?;
+        let state = if stopped_reset {
+            fs::create_dir_all(&prefix)?;
+            EnvironmentState::RecoveryRequired
+        } else {
+            EnvironmentState::Ready
+        };
+        let profile = self.record_new(id, prefix, architecture, None, Some(state))?;
+        mygs_library::log::line(
+            "environment",
+            &format!("setup made earlier is used again environment={id}"),
+        );
+        Ok(profile)
+    }
     /// The shared environment `id` (`ext-...`), made for `owner` when missing. A record without
     /// an owner is given this one. The caller compares the returned owner with its own.
     pub fn ensure_shared(&self, id: &str, owner: &str) -> Result<EnvironmentRecord> {
@@ -466,15 +541,27 @@ impl EnvironmentStore {
         for folder in [&prefix, &self.prefixes] {
             fs::File::open(folder)?.sync_all()?;
         }
+        self.record_new(id, prefix, architecture, owner, None)
+    }
+    /// The first record of the setup in `prefix`, or of one made earlier in the state `earlier`.
+    fn record_new(
+        &self,
+        id: &str,
+        prefix: PathBuf,
+        architecture: WindowsArch,
+        owner: Option<&str>,
+        earlier: Option<EnvironmentState>,
+    ) -> Result<EnvironmentProfile> {
+        let reconnected = earlier.is_some();
         let profile = EnvironmentProfile {
             id: id.into(),
             name: None,
             prefix,
             architecture,
             components: Default::default(),
-            state: EnvironmentState::Ready,
+            state: earlier.unwrap_or(EnvironmentState::Ready),
         };
-        // Only now is it sure that no setup with files of its own has this name.
+        // Only now is it sure that no recorded setup has this name.
         self.keep_earlier_copies(id)?;
         self.write(&EnvironmentRecord {
             profile: profile.clone(),
@@ -485,6 +572,7 @@ impl EnvironmentStore {
             runner_layout: None,
             prepared_migration: None,
             owner: owner.map(Into::into),
+            reconnected,
         })?;
         Ok(profile)
     }
@@ -531,6 +619,7 @@ impl EnvironmentStore {
             runner_layout: None,
             prepared_migration: None,
             owner: None,
+            reconnected: false,
         })
     }
     pub fn acquire(

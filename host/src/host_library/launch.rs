@@ -652,7 +652,7 @@ pub(crate) fn compat_game(
         None => {
             let id = format!("game-{}", game.id.get(..16).unwrap_or(&game.id));
             if environments.record(&id).is_err() {
-                environments.create(&id, mygs_runners::WindowsArch::Win64)?;
+                environments.create_or_reconnect(&id, mygs_runners::WindowsArch::Win64)?;
             }
             // Only this field: another setting may have changed since the read.
             mygs_runners::update_game_settings(root, &game.id, |settings| {
