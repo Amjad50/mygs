@@ -30,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: {persist-credentials: false}
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null  # One test makes a video to decode.
       - run: >-
           JAVA_HOME=$JAVA_HOME_17_X64 ./gradlew --no-daemon :core:testDebugUnitTest :ui-common:testDebugUnitTest
           :receiver:testDebugUnitTest :tv:testLauncherDebugUnitTest :tv:testTvDebugUnitTest :phone:testDebugUnitTest

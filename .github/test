@@ -23,5 +23,5 @@ esac
 "$engine" run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   --security-opt systempaths=unconfined --ulimit nofile=65536:65536 -v "$PWD:/src" -v "$cache:/cache" -w /src \
   -e HOME=/cache/home -e TMPDIR=/cache/t -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
-  -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS="${JOBS:-}" -e CARGO_TERM_COLOR=always \
+  -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS="${JOBS:-default}" -e CARGO_TERM_COLOR=always \
   "$image" bash -euo pipefail -c "$run"

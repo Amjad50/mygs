@@ -4,7 +4,7 @@ FROM fedora:45
 RUN dnf -y -q upgrade \
  && dnf -y -q install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm \
  && dnf -y -q install gcc gcc-c++ clang-devel cmake pkgconf-pkg-config python3 git curl openssl xz zstd unzip rsync file diffutils procps-ng \
-      util-linux which binutils squashfs-tools flatpak nodejs dbus-daemon bubblewrap iproute java-latest-openjdk-devel \
+      util-linux which binutils squashfs-tools flatpak nodejs dbus-daemon python3-gobject python3-gstreamer1 gstreamer1-plugins-ugly gstreamer1-plugins-bad-freeworld bubblewrap iproute java-latest-openjdk-devel \
       ffmpeg gstreamer1-plugin-libav gstreamer1-plugins-good pipewire libsecret libXres libXmu libavif \
       gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel SDL3-devel libei-devel systemd-devel \
       pulseaudio-libs-devel libxkbcommon-devel wayland-devel gtk3-devel webkit2gtk4.1-devel xz-devel glibc-devel.i686 libgcc.i686 \
