@@ -57,6 +57,8 @@ object Made {
  fun invented()=World(listOf(HostView(host("den","Living room PC"),HostStatus.ONLINE,Invented.all.mapIndexed{n,g->
   game("den",n%NAMES.size,g.title,installed=true,source=listOf("steam","epic","gog","amazon")[n%4]){it.copy(id=id(n+201),hasLogo=true,isNew=false,storeUpdate=false,favorite=n==3,forYou=100.0-n,lastPlayed=1_790_000_000L-n*86_400L,
    facts=it.facts.copy(year="2026",description=g.about,genres=listOf(g.kind)))}},libraryKnown=true)))
+ /** The invented games for a store's page: no store's mark, under a made-up device name. */
+ fun store()=World(invented().hosts.map{h->h.copy(host=host("den","Living room"),games=h.games.map{it.copy(source="local",store=null)})})
  /** One white game among dark ones. */
  fun whiteAndDark()=World(listOf(HostView(host("den","GamingPc"),HostStatus.ONLINE,(0..11).map{game("den",it,if(it==0)"White one" else "Dark $it")},libraryKnown=true)))
  /** Every store's mark on a white cover and on a coloured one, installed and not, then titles from two and three stores. */
