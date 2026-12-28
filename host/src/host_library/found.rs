@@ -31,6 +31,8 @@ pub(super) struct Found {
     games: BTreeMap<String, Game>,
     /// By store, the folders whose game is known only after its sign-in.
     waiting: BTreeMap<String, usize>,
+    /// Every folder of `games` and `waiting`, also of a game's second copy.
+    folders: Vec<PathBuf>,
 }
 
 impl Found {
@@ -56,6 +58,7 @@ impl Found {
     pub(super) fn list(&mut self, entries: &mut Vec<Entry>, art: &Path) {
         self.games.clear();
         self.waiting.clear();
+        self.folders.clear();
         for (store, kept) in &self.kept {
             for found in &kept.games {
                 let id = found.game.as_ref();
@@ -70,10 +73,12 @@ impl Found {
                     (None, Some(title)) if id.is_some() => title.clone(),
                     (None, _) => {
                         *self.waiting.entry(store.clone()).or_default() += 1;
+                        self.folders.push(found.folder.clone());
                         continue;
                     }
                 };
                 let Some((id, game)) = id else { continue };
+                self.folders.push(found.folder.clone());
                 let sign_in = listed.is_none();
                 if sign_in {
                     entries.push(entry(&id, &kept.source, game, &title, art));
@@ -136,6 +141,11 @@ fn entry(id: &str, source: &str, game: &str, title: &str, art: &Path) -> Entry {
 }
 
 impl super::HostLibrary {
+    /// The folders of the found games that are listed or counted here: no other list offers them.
+    pub(crate) fn found_folders(&self) -> Vec<PathBuf> {
+        self.found.folders.clone()
+    }
+
     /// The found games with their folders, for this host's own apps, and how many more each store
     /// can name only after its sign-in.
     pub(crate) fn found_games(&self) -> Value {
@@ -196,6 +206,7 @@ mod tests {
         );
         assert_eq!(found.sign_in(&id), Some(true));
         assert_eq!(found.waiting, BTreeMap::from([("epic".to_owned(), 2)]));
+        assert_eq!(found.folders.len(), 3);
 
         // Signed in, the store lists it itself.
         found.read(&[
@@ -205,11 +216,13 @@ mod tests {
         found.list(&mut entries, art);
         assert_eq!((entries.len(), found.sign_in(&id)), (1, Some(false)));
         assert!(found.waiting.is_empty());
+        assert_eq!(found.folders.len(), 1);
 
         // Another account's game, and an installed one.
         let mut others = Vec::new();
         found.list(&mut others, art);
         assert!(others.is_empty() && found.games.is_empty());
+        assert!(found.folders.is_empty(), "it may still be added by hand");
         entries[0].game.installed = true;
         found.list(&mut entries, art);
         assert_eq!(found.sign_in(&id), None);

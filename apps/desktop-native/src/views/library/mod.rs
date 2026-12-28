@@ -127,6 +127,10 @@ impl Covers {
     pub fn settled(&self) -> Option<u64> {
         self.changes.settled()
     }
+    /// Nothing is there, or only an icon in its place.
+    fn lacks(&self, key: &str) -> bool {
+        !self.art.contains_key(key) || self.icons.contains(key)
+    }
     /// A cover of its own, not an icon in its place.
     pub fn has_cover(&self, game: &crate::state::titles::Game) -> bool {
         let key = game.key();

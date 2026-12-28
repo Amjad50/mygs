@@ -48,6 +48,12 @@ impl Logos {
         self.kept.iter().find(|kept| kept.key == key)
     }
 
+    /// It is asked for, or had none.
+    pub(super) fn lacks(&self, key: &str) -> bool {
+        let none = |kept: &Kept| matches!(kept.picture, Picture::Missing);
+        self.asked.contains_key(key) || self.get(key).is_some_and(none)
+    }
+
     fn put(&mut self, kept: Kept) {
         self.kept.retain(|old| old.key != kept.key);
         self.kept.push_back(kept);

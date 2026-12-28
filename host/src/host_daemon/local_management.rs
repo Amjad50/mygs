@@ -500,7 +500,6 @@ struct Media {
     previous_target: Option<PathBuf>,
 }
 
-/// A file or folder that is missing, unreadable or too large (`storage`).
 /// `found` without MyGS itself and the games that the library has here already.
 fn not_listed(
     found: Vec<super::folder_scan::Found>,
@@ -522,6 +521,22 @@ fn not_listed(
         })
         .collect()
 }
+/// `found` without the games in `kept`, the folders an earlier MyGS left: the library lists those,
+/// and added a second time they would be there twice. Reads the drives.
+fn not_kept(
+    found: Vec<super::folder_scan::Found>,
+    kept: &[PathBuf],
+) -> Vec<super::folder_scan::Found> {
+    // A picked folder may reach the same game through a link.
+    let real = |path: &std::path::Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let kept: Vec<_> = kept.iter().map(|folder| real(folder)).collect();
+    let is_kept = |file: PathBuf| kept.iter().any(|folder| file.starts_with(folder));
+    found
+        .into_iter()
+        .filter(|game| !is_kept(real(&game.executable)))
+        .collect()
+}
+/// A file or folder that is missing, unreadable or too large (`storage`).
 fn storage(message: impl Into<String>) -> StoreError {
     StoreError::new(ErrorCategory::Storage, codes::STORAGE, message)
 }
@@ -695,10 +710,24 @@ async fn dispatch(shared: &Arc<Shared>, op: &str, request: &Map<String, Value>) 
             let folder = path(request, "path").map_err(refused)?;
             ensure!(folder.is_dir(), storage("The folder is missing"));
             let added = local::load(&registry.games)?;
-            let listed = shared.library.0.lock().await.games();
             let scan = super::blocking(move || super::folder_scan::scan(&folder)).await;
-            let games = not_listed(scan.games, &added, &listed);
-            Ok(json!({"ok":true,"games":games,"partial":scan.partial}))
+            // The library knows what an earlier MyGS left once that search has ended.
+            if let Ok(stores) = shared.stores.store_registry() {
+                let _ = tokio::time::timeout(Duration::from_secs(15), async {
+                    while stores.kept().searching() {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                })
+                .await;
+            }
+            let (listed, kept) = {
+                let library = shared.library.0.lock().await;
+                (library.games(), library.found_folders())
+            };
+            let partial = scan.partial;
+            let games = super::blocking(move || not_kept(scan.games, &kept)).await;
+            let games = not_listed(games, &added, &listed);
+            Ok(json!({"ok":true,"games":games,"partial":partial}))
         }
         "local.fix_executable" => {
             let file = path(request, "path").map_err(refused)?;
@@ -895,6 +924,32 @@ mod tests {
         let left = not_listed(games, &[own], &library);
         let titles: Vec<_> = left.iter().map(|game| game.title.as_str()).collect();
         assert_eq!(titles, ["Elder Bling"]);
+    }
+    #[test]
+    fn a_search_leaves_out_what_an_earlier_mygs_left() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("MyGS/Epic");
+        let link = temp.path().join("linked");
+        for game in ["abc123", "abc123 Two"] {
+            std::fs::create_dir_all(store.join(game)).unwrap();
+            std::fs::write(store.join(game).join("game.exe"), "x").unwrap();
+        }
+        symlink(&store, &link).unwrap();
+        let found = |folder: PathBuf| super::super::folder_scan::Found {
+            title: "Any".into(),
+            executable: folder.join("game.exe"),
+            cwd: folder,
+            platform: "windows",
+            sure: true,
+        };
+        let games = vec![
+            found(store.join("abc123")),
+            found(link.join("abc123")),
+            found(store.join("abc123 Two")),
+        ];
+        let left = not_kept(games, &[store.join("abc123")]);
+        let left: Vec<_> = left.iter().map(|game| game.cwd.clone()).collect();
+        assert_eq!(left, [store.join("abc123 Two")]);
     }
     #[test]
     fn registration_validates_native_and_windows_and_keeps_duplicate_ids_out() {

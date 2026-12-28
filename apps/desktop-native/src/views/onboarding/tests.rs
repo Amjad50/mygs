@@ -39,6 +39,7 @@ fn status(group: Value) -> Value {
 }
 
 fn answered(app: &mut App, needs: Value, near: Value) {
+    say(app, |s| Msg::Found(s, Ok(json!({"searching": false}))));
     say(app, |s| Msg::Needs(s, Ok(needs)));
     let nearby = Ok(json!({ "rows": near }));
     let _ = app.update(Message::Devices(devices::Msg::Nearby(nearby)));
@@ -584,4 +585,122 @@ async fn a_question_without_an_answer_goes_out_again() {
     let begun = tokio::time::Instant::now();
     assert!(sent.next().await.is_some());
     assert_eq!(begun.elapsed(), RETRY);
+}
+
+fn shows(app: &App, words: &str) -> bool {
+    let shown = crate::test_support::texts(app.view());
+    shown.iter().any(|line| line == words)
+}
+
+/// `named` is what the host lists, each with its store and whether that waits for the sign-in.
+fn left(searching: bool, named: &[(&str, &str, bool)], waiting: Value) -> Value {
+    let game = |(id, store, sign_in): &(&str, &str, bool)| json!({"id": id, "store": store, "title": id, "folder": "/g", "sign_in": sign_in});
+    json!({"searching": searching, "games": named.iter().map(game).collect::<Vec<_>>(),
+        "waiting": waiting, "drives": [{"path": "/media/old", "games": 9}]})
+}
+
+#[test]
+fn games_that_an_earlier_mygs_left_are_counted_once_and_named_after_the_search() {
+    let mut app = new("games", needs(true), json!([]));
+    assert!(shows(&app, "No games yet"));
+    let units = |app: &mut App, reply: Reply| {
+        let serial = app.onboarding.serial;
+        update(app, Msg::Found(serial, reply)).units()
+    };
+    // After a second, once more.
+    let asks = again(Task::done(press("setup:none"))).units();
+    assert_eq!(units(&mut app, Ok(left(true, &[], json!({})))), asks);
+    assert!(app.onboarding.seeks && shows(&app, "Looking for games"));
+    // The way on never waits for it.
+    assert!(!app.onboarding.busy);
+    let named = [("b", "gog", true), ("c", "steam", false)];
+    let waiting = json!({"epic": 2, "amazon": 0});
+    let hosts = app.library.hosts().len();
+    let ended = units(&mut app, Ok(left(false, &named, waiting)));
+    assert_eq!(
+        ended, hosts,
+        "the library is read once more, and that is all"
+    );
+    assert!(shows(&app, "We found 2 games"));
+    let game = |id: &str, source: &str, installed: bool, found: Value| {
+        json!({"id": id, "title": id, "title_key": format!("name:{}", &id[..1]),
+            "source": source, "installed": installed, "found": found})
+    };
+    let games = json!({"online": true, "games": [
+        game("a", "steam", true, Value::Null),
+        // The same title from another store.
+        game("a2", "gog", false, json!({"sign_in": true})),
+        game("b", "gog", false, json!({"sign_in": true})),
+        game("c", "steam", false, json!({"sign_in": false})),
+        game("d", "steam", false, Value::Null)]});
+    let read = library::Msg::Read("local".into(), Ok(games));
+    let _ = app.update(Message::Library(read));
+    assert!(shows(&app, "We found 5 games"), "a, b, c and two of Epic");
+    assert!(shows(&app, "Steam, GOG, Epic Games"));
+
+    // An error ends the search, and what was found stays.
+    let mut app = new("games", needs(true), json!([]));
+    let _ = units(&mut app, Ok(left(true, &[], json!({"epic": 1}))));
+    let error = || Err(json!({"message": "connection-required"}));
+    assert_eq!(units(&mut app, error()), 0);
+    assert!(!app.onboarding.seeks && shows(&app, "We found 1 game"));
+    // One from a host that still starts says nothing.
+    let mut app = ready(json!({"onboarding": "games"}));
+    assert_eq!(units(&mut app, error()), asks);
+    assert!(app.onboarding.seeks);
+    // Only what the install lacks: nothing is looked for.
+    app.onboarding.open_install();
+    assert!(!app.onboarding.seeks);
+}
+
+#[test]
+fn a_store_tells_of_its_games_here_until_it_is_signed_in() {
+    use crate::state::stores::Then as Account;
+    let mut app = new("stores", needs(true), json!([]));
+    let account = |app: &mut App, then: Account, value: Value| {
+        let reply = accounts::Msg::Reply(then, Ok(value));
+        let _ = app.update(Message::Accounts(reply));
+    };
+    let store = |id: &str, name: &str| json!({"identity": {"id": id, "name": name}, "capabilities": {"supported": ["account"]}});
+    let stores = [("steam", "Steam"), ("epic", "Epic Games"), ("gog", "GOG")];
+    let list = stores.map(|(id, name)| store(id, name));
+    account(&mut app, Account::List, json!({"stores": list}));
+    for (id, _) in stores {
+        let out = json!({"state": "signed_out"});
+        account(&mut app, Account::Account(id.into()), out);
+    }
+    app.window_size = iced::Size::new(800., 560.);
+    let named = [
+        ("b", "gog", true),
+        ("c", "epic", true),
+        ("d", "steam", false),
+    ];
+    let reply = left(false, &named, json!({"epic": 2}));
+    say(&mut app, |s| Msg::Found(s, Ok(reply)));
+    assert!(shows(&app, "3 games on this PC") && shows(&app, "1 game on this PC"));
+    let lines = |app: &App| {
+        let shown = crate::test_support::texts(app.view());
+        shown
+            .iter()
+            .filter(|line| line.ends_with("on this PC"))
+            .count()
+    };
+    assert_eq!(lines(&app), 2, "Steam's game waits for nothing");
+    let place = |app: &App| {
+        let mut stage = crate::test_support::Stage::new(app.window_size);
+        let keys = ["steam", "epic", "gog"].map(|id| format!("{}{id}", accounts::PICK));
+        keys.map(|key| {
+            let at = stage.find(app.view_with_accessibility(true), &key);
+            at.map(|at| at.y)
+        })
+    };
+    let [steam, epic, gog] = place(&app);
+    assert!(
+        steam.is_some() && steam == epic && epic == gog,
+        "one line of buttons"
+    );
+    let signed_in = json!({"state": "connected", "name": "Robin"});
+    account(&mut app, Account::Account("epic".into()), signed_in);
+    assert_eq!(lines(&app), 1);
+    assert_eq!(place(&app), [steam, None, gog], "nothing moves");
 }

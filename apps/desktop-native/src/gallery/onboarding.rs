@@ -38,6 +38,23 @@ pub const SCENES: &[Scene] = &[
         r.read("local", true, vec![]);
         steps(r, image());
     }),
+    Scene("onboarding/2-games-looking", "*", |r| {
+        r.boot_with(json!({"onboarding": "games"}));
+        r.read("local", true, vec![]);
+        steps(r, image());
+        left(r, true, json!({}));
+    }),
+    Scene("onboarding/2-games-left", "*z", |r| {
+        kept(r);
+        at(r, "games");
+        left(r, false, json!({"epic": 2}));
+    }),
+    Scene("onboarding/2-games-left-unnamed", "", |r| {
+        r.boot_with(json!({"onboarding": "games"}));
+        r.read("local", true, vec![]);
+        steps(r, image());
+        left(r, false, json!({"epic": 2, "amazon": 1}));
+    }),
     Scene("onboarding/2-searching", "", |r| {
         games(r);
         at(r, "games");
@@ -53,17 +70,10 @@ pub const SCENES: &[Scene] = &[
         at(r, "games");
         found(r, 24);
     }),
-    Scene("onboarding/3-stores", "*mz", |r| {
-        start(r, "stores");
-        steps(r, image());
-        settings_pages::list_stores(r);
-        for store in ["steam", "epic", "gog", "amazon"] {
-            let state = match store {
-                "steam" => json!({"state": "connected", "name": "Robin"}),
-                _ => json!({"state": "signed_out"}),
-            };
-            settings_pages::account_state(r, store, state);
-        }
+    Scene("onboarding/3-stores", "*mz", stores),
+    Scene("onboarding/3-stores-left", "*mz", |r| {
+        stores(r);
+        left(r, false, json!({"epic": 3}));
     }),
     Scene("onboarding/4-covers", "*mzh", |r| at(r, "covers")),
     Scene("onboarding/4-covers-skip", "*", |r| {
@@ -131,6 +141,43 @@ pub const SCENES: &[Scene] = &[
     }),
 ];
 
+fn stores(r: &mut Room) {
+    start(r, "stores");
+    steps(r, image());
+    settings_pages::list_stores(r);
+    for store in ["steam", "epic", "gog", "amazon"] {
+        let state = match store {
+            "steam" => json!({"state": "connected", "name": "Robin"}),
+            _ => json!({"state": "signed_out"}),
+        };
+        settings_pages::account_state(r, store, state);
+    }
+}
+
+/// The host's answer about the games that an earlier MyGS left.
+fn left(r: &mut Room, searching: bool, waiting: Value) {
+    let game =
+        json!({"id": "g02", "store": "gog", "title": "Left", "folder": "/g", "sign_in": true});
+    let games = if searching { json!([]) } else { json!([game]) };
+    let reply = json!({"searching": searching, "games": games, "waiting": waiting, "drives": []});
+    let serial = r.app.onboarding.serial;
+    r.send(Message::Onboarding(Msg::Found(serial, Ok(reply))));
+    r.land();
+}
+
+/// Only games that an earlier MyGS left: nothing is installed.
+fn kept(r: &mut Room) {
+    r.boot();
+    let game = |i: usize| {
+        let mut game = title(i);
+        game["installed"] = json!(false);
+        game["found"] = json!({"sign_in": i == 2});
+        game
+    };
+    r.read("local", true, [0, 2, 5].map(game).to_vec());
+    r.art();
+}
+
 fn start(r: &mut Room, step: &str) {
     r.boot_with(json!({ "onboarding": step }));
 }
@@ -167,6 +214,8 @@ fn covers(r: &mut Room, count: usize) {
 /// The answers that decide the steps.
 fn steps(r: &mut Room, needs: Value) {
     let serial = r.app.onboarding.serial;
+    let none = Ok(json!({"searching": false}));
+    r.send(Message::Onboarding(Msg::Found(serial, none)));
     r.send(Message::Onboarding(Msg::Needs(serial, Ok(needs))));
     let sources = json!({"sources": []});
     if r.app.onboarding.offers_recompgs() {
