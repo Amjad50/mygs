@@ -376,6 +376,9 @@ abstract class ScreenShots(private val set:String,private val size:String,privat
   // Playing.
   shot("play01-starting",Made.TWO){play({Phase.Starting(it,it.copies.first(),"Preparing the game",LaunchSteps("preparing",listOf("checking","starting_steam","signing_in","syncing_saves","starting_game"),"signing_in"))})}
   shot("play02-starting-plain",Made.TWO){play({Phase.Starting(it,it.copies.first(),"Connecting")})}
+  shot("play22-no-cloud-saves",Made.TWO){play({Phase.Starting(it,it.copies.first(),"Starting game",LaunchSteps("starting",listOf("checking","syncing_saves","starting_game"),"starting_game"),savesNotFetched=true)})}
+  // The steps are over, the picture is not there yet.
+  shot("play23-no-cloud-saves-waiting",Made.TWO){play({Phase.Starting(it,it.copies.first(),"Waiting for the picture",savesNotFetched=true)})}
   shot("play03-take-over",Made.TWO){play({Phase.Asking(it,it.copies.first(),"game-on-other-screen","Starfall Rally","Living room","g","d",viewers=true)})}
   shot("play04-close-first",Made.TWO,pad=true){play({Phase.Asking(it,it.copies.first(),"game-waiting","Hollow Pines","studybook","g","d")})}
   shot("play05-launcher",Made.TWO){play({Phase.LauncherNeeded(it,it.copies.first(),LauncherNeeded("madebox","Madebox","https://example.invalid/",true))})}
