@@ -548,6 +548,12 @@ impl PreparedClient {
         wrapped.extend(args.iter().cloned());
         Some((bwrap, wrapped))
     }
+    /// False once a core this client held could not be ended for certain: it may still write saves.
+    /// One that failed before the client got it is the session broker's to quarantine; no local
+    /// game starts beside that one either.
+    pub fn cleaned_up(&self) -> bool {
+        !self.cleanup_failed
+    }
     pub async fn stop(&mut self) -> Result<()> {
         anyhow::ensure!(
             !self.cleanup_failed,
