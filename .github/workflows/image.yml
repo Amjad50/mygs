@@ -9,6 +9,7 @@ on:
 permissions: {contents: read, packages: write}
 jobs:
   image:
+    if: github.ref == 'refs/heads/main'  # Only reviewed code makes the image that everyone's tests run in.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
