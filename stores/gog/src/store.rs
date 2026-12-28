@@ -166,8 +166,8 @@ impl Gog {
 /// The same in the plan and in a download that goes on.
 pub(crate) fn folder_there() -> StoreError {
     error(
-        codes::ALREADY_INSTALLED,
-        "The game's folder is already there. Import it instead",
+        codes::FOLDER_TAKEN,
+        "Files MyGS did not put there are in the game's folder. Choose another location",
     )
 }
 

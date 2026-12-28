@@ -8,7 +8,7 @@ use crate::store::{Inner, error, not_installed};
 use mygs_store_contract::codes::*;
 use mygs_store_contract::*;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) struct Worker {
@@ -91,6 +91,86 @@ impl Worker {
         }
     }
 
+    /// nile's `update` or `verify` of an installed game.
+    fn change(
+        &self,
+        action: &str,
+        game: &str,
+        bytes: Option<u64>,
+        progress: &dyn ProgressSink,
+        stop: &dyn StopSignal,
+    ) -> StoreResult<JobOutcome> {
+        let data = &self.inner.data;
+        data.note_own_files(game, data.uninstall_begun(game))
+            .map_err(failed("The job could not start"))?;
+        match self.nile(&[action, game], true, bytes, progress, stop)? {
+            None => Ok(JobOutcome::Stopped),
+            Some(true) => {
+                data.note_own_files(game, false)
+                    .map_err(failed("The job could not finish"))?;
+                Ok(JobOutcome::Completed(Value::Null))
+            }
+            Some(false) => Err(again()),
+        }
+    }
+
+    /// Whether `folder` is recorded as the installed copy of `game`.
+    fn installed_in(&self, game: &str, folder: &Path) -> bool {
+        let record = self.inner.data.record(game);
+        record.is_some_and(|record| record["path"] == json!(folder))
+    }
+
+    /// Records the game in `folder` as installed. `None` when stopped, false when nile does not
+    /// find the game there.
+    fn import(
+        &self,
+        game: &str,
+        folder: &Path,
+        progress: &dyn ProgressSink,
+        stop: &dyn StopSignal,
+    ) -> StoreResult<Option<bool>> {
+        let data = &self.inner.data;
+        let path = folder.to_string_lossy();
+        let args = ["import", "--path", &path, game];
+        let _installing = self.inner.installing(game);
+        if self.nile(&args, false, None, progress, stop)?.is_none() {
+            return Ok(None);
+        }
+        data.remember_game(game, folder);
+        data.forget_saved_list(game);
+        Ok(Some(self.installed_in(game, folder)))
+    }
+
+    /// A game an earlier MyGS left in its own folder: recorded, then checked, so that only what
+    /// is missing or changed is fetched. It counts as installed only after the whole check.
+    /// `None` when nile cannot record it; a download then writes the game over what is there.
+    fn take_over(
+        &self,
+        game: &str,
+        folder: &Path,
+        bytes: Option<u64>,
+        progress: &dyn ProgressSink,
+        stop: &dyn StopSignal,
+    ) -> StoreResult<Option<JobOutcome>> {
+        // Recorded already: the host ended during the check.
+        if !self.installed_in(game, folder) {
+            match self.import(game, folder, progress, stop)? {
+                None => return Ok(Some(JobOutcome::Stopped)),
+                Some(false) => return Ok(None),
+                Some(true) => {}
+            }
+        }
+        let ended = self.change("verify", game, bytes, progress, stop);
+        if !matches!(ended, Ok(JobOutcome::Completed(_))) {
+            self.inner
+                .data
+                .forget_game(game)
+                .map_err(failed("The job could not finish"))?;
+            self.inner.drop_forgotten();
+        }
+        ended.map(Some)
+    }
+
     fn run_job(
         &self,
         job: &JobInput,
@@ -121,6 +201,14 @@ impl Worker {
                 // uninstall left with the player's files.
                 if !data.may_fill(game, &dir) {
                     return Err(crate::store::folder_there());
+                }
+                if own_files::in_games_folder(&dir)
+                    && dir.join("fuel.json").is_file()
+                    && !data.partial(game).exists()
+                    && let Some(ended) =
+                        self.take_over(game, &dir, payload.bytes, progress, stop)?
+                {
+                    return Ok(ended);
                 }
                 // A cleanup that stopped halfway: only this marker still names what it left.
                 if data
@@ -176,17 +264,7 @@ impl Worker {
                 } else {
                     "verify"
                 };
-                data.note_own_files(game, data.uninstall_begun(game))
-                    .map_err(failed("The job could not start"))?;
-                match self.nile(&[action, game], true, payload.bytes, progress, stop)? {
-                    None => Ok(JobOutcome::Stopped),
-                    Some(true) => {
-                        data.note_own_files(game, false)
-                            .map_err(failed("The job could not finish"))?;
-                        done()
-                    }
-                    Some(false) => Err(again()),
-                }
+                self.change(action, game, payload.bytes, progress, stop)
             }
             JobAction::Uninstall => {
                 let record = data.record(game).ok_or_else(not_installed)?;
@@ -253,17 +331,10 @@ impl Worker {
                         "Choose the folder of the game",
                     )
                 })?;
-                let path = source.to_string_lossy();
-                let args = ["import", "--path", &path, game];
-                let _installing = self.inner.installing(game);
-                if self.nile(&args, false, None, progress, stop)?.is_none() {
-                    return Ok(JobOutcome::Stopped);
-                }
-                data.remember_game(game, &source);
-                data.forget_saved_list(game);
-                match data.record(game) {
-                    Some(r) if r["path"] == json!(source) => done(),
-                    _ => Err(error(
+                match self.import(game, &source, progress, stop)? {
+                    None => Ok(JobOutcome::Stopped),
+                    Some(true) => done(),
+                    Some(false) => Err(error(
                         ErrorCategory::Integrity,
                         INTEGRITY,
                         "This folder does not hold this game",

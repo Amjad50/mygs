@@ -38,6 +38,10 @@ moves in [design](design.md).
   Session secrets are kept in the desktop's Secret Service.
 - MyGS uses each store's own services with your own account and respects what you own. It does not sell anything.
 - Steam games run with or without the Steam app open.
+- A game that an earlier MyGS downloaded is used again after a new install: Download checks its files and fetches only
+  what is missing or changed, whichever account downloaded it. GOG games are fetched again into the same folder. The
+  player's own files stay. Epic, GOG and Amazon games are recognised in a games folder named MyGS. A folder that the Steam
+  app or another program made is never written to, and the message says so.
 - MyGS does not carry what each store needs to work: it downloads this support when you sign in. Pressing the store starts
   the sign-in and the download together, and signing in waits only at the step that needs the support: Steam for its QR code
   and to send a password, Amazon Games to open its page, Epic Games to finish on its page. GOG never waits. The

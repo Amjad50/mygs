@@ -46,7 +46,7 @@ import {
 } from "./storage";
 import type { ReportProgress } from "./protocol";
 import { bounded, requestError } from "./request-budget";
-import { parseAcf } from "./registration";
+import { mygsManifestState, parseAcf } from "./registration";
 export interface ContentSource {
   owned(signal?: AbortSignal): Promise<string[]>;
   ownedDepots?(signal?: AbortSignal): Promise<string[]>;
@@ -673,12 +673,23 @@ export class Installer {
         };
       } else {
         const present = await exists(path);
+        const acfPath = this.manifestPath(path, id);
+        await noSymlinks(acfPath);
+        const content = (await exists(acfPath))
+          ? await readFile(acfPath, "utf8")
+          : undefined;
+        const kept =
+          content === undefined
+            ? null
+            : mygsManifestState(content, id, path, !!shared);
         if (
-          (await exists(this.manifestPath(path, id))) ||
-          (present && (basename(path) !== id || !(await lstat(path)).isDirectory()))
+          (content !== undefined && !kept) ||
+          (present &&
+            ((!kept && basename(path) !== id) || !(await lstat(path)).isDirectory()))
         )
           throw new SafeError(
             "This folder or Steam installation is not managed by MyGS",
+            "folder_taken",
           );
         if (!present) {
           await mkdir(dirname(path), { recursive: true });
@@ -698,7 +709,23 @@ export class Installer {
             recordVersion: 1,
           }),
         };
-        await this.store.saveInstall(record);
+        if (kept) {
+          // A game an earlier MyGS installed: its build and language stay, its files are checked
+          // like an update's. Nothing is recorded before they are, so a stop changes nothing.
+          if (!shared) {
+            platform =
+              kept.UserConfig?.platform_override_source === "windows"
+                ? "windows"
+                : "linux";
+            requestedLanguage = kept.UserConfig?.language || requestedLanguage;
+          }
+          record = {
+            ...record,
+            platform,
+            kept: true,
+            manifestHash: sha1(content!),
+          };
+        } else await this.store.saveInstall(record);
       }
       if (checking) platform = record.platform;
       const updating = !!record.manifestHash;
@@ -890,9 +917,9 @@ export class Installer {
           });
         }
       }
-      // Every file the new build lists may already be in the Steam app's copy: each is
-      // checked by its checksum and replaced only when it differs.
-      if (record.steamApp)
+      // Every file the new build lists may already be in the Steam app's copy, or in one an
+      // earlier MyGS left: each is checked by its checksum and replaced only when it differs.
+      if (record.steamApp || record.kept)
         record = {
           ...record,
           files: planned.map((p) => ({ path: p.file.filename, sha1: "" })),

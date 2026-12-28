@@ -261,7 +261,8 @@ impl Data {
     }
 
     /// Whether a download of `game` may write into `folder`: nothing is there, it is the folder an
-    /// unfinished download of it made (a marker that cannot tell counts by its path), or an uninstall or a cancel of the game left it.
+    /// unfinished download of it made (a marker that cannot tell counts by its path), an uninstall or a
+    /// cancel of the game left it, or it is in MyGS's own games folder, from an earlier MyGS.
     pub fn may_fill(&self, game: &str, folder: &Path) -> bool {
         let kept = self.kept(game);
         let list = |name: &str| kept[name].as_array().into_iter().flatten();
@@ -274,6 +275,7 @@ impl Data {
         };
         !folder.exists()
             || own_files::is_empty_folder(folder)
+            || own_files::in_games_folder(folder)
             || files::read(&self.partial(game)).is_some_and(|marker| {
                 let identity = marker["identity"].as_str();
                 marker["path"].as_str().map(Path::new) == Some(folder)

@@ -55,8 +55,8 @@ pub(crate) fn not_installed() -> StoreError {
 pub(crate) fn folder_there() -> StoreError {
     error(
         ErrorCategory::Conflict,
-        ALREADY_INSTALLED,
-        "The game's folder is already there. Import it instead",
+        FOLDER_TAKEN,
+        "Files MyGS did not put there are in the game's folder. Choose another location",
     )
 }
 

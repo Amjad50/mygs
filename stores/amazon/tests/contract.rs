@@ -647,6 +647,72 @@ fn a_stopped_download_ends_nile_and_keeps_its_partial_data() {
     );
 }
 
+/// Alpha as an earlier MyGS left it in `MyGS/<store>`, with a file of the player's.
+fn kept_alpha(f: &Fixture) -> (PathBuf, PathBuf) {
+    let library = f.dir.join("Games/MyGS/Store");
+    let folder = library.join("Alpha Quest");
+    fs::create_dir_all(folder.join("bin")).unwrap();
+    fs::write(folder.join("bin/Alpha.exe"), "damaged").unwrap();
+    fs::write(folder.join("fuel.json"), "{}").unwrap();
+    fs::write(folder.join("save"), "mine").unwrap();
+    (library, folder)
+}
+
+fn commands(f: &Fixture) -> Vec<String> {
+    let calls = f.nile_calls().into_iter();
+    calls
+        .map(|call| call[0].as_str().unwrap_or_default().to_owned())
+        .filter(|cmd| ["import", "install", "verify"].contains(&cmd.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_game_an_earlier_mygs_left_is_checked_instead_of_refused() {
+    let parent = tempfile::tempdir().unwrap();
+    let f = fixture(parent.path());
+    sign_in(&f.store);
+    let (library, folder) = kept_alpha(&f);
+    let plan = download(&f, &library);
+    let before = commands(&f).len();
+    let worker = f.store.job_worker(JobAction::Download).unwrap();
+    let go = || {
+        let input = job(&plan, plan.payload.clone(), false);
+        worker.run(&input, &RecordedProgress::default(), &StopSwitch::default())
+    };
+    // A check that fails leaves the files, and no installed game.
+    f.mark("nile-fail");
+    assert!(go().is_err());
+    assert_eq!(
+        game(&f.store, ALPHA).unwrap().install,
+        InstallState::NotInstalled
+    );
+    assert!(folder.join("bin/Alpha.exe").exists());
+    fs::remove_file(f.dir.join("nile-fail")).unwrap();
+    assert!(matches!(go().unwrap(), JobOutcome::Completed(_)));
+    assert_eq!(commands(&f)[before..], ["import", "verify"].repeat(2));
+    let alpha = game(&f.store, ALPHA).unwrap();
+    assert_eq!(alpha.install, InstallState::Installed);
+    assert_eq!(alpha.installations[0].path, folder);
+    assert_eq!(fs::read(folder.join("bin/Alpha.exe")).unwrap(), b"game");
+    assert_eq!(fs::read(folder.join("save")).unwrap(), b"mine");
+}
+
+#[test]
+fn a_kept_folder_without_a_whole_game_gets_the_download() {
+    let parent = tempfile::tempdir().unwrap();
+    let f = fixture(parent.path());
+    sign_in(&f.store);
+    let (library, folder) = kept_alpha(&f);
+    fs::remove_file(folder.join("bin/Alpha.exe")).unwrap();
+    let plan = download(&f, &library);
+    let worker = f.store.job_worker(JobAction::Download).unwrap();
+    let input = job(&plan, plan.payload.clone(), false);
+    let ended = worker.run(&input, &RecordedProgress::default(), &StopSwitch::default());
+    assert!(matches!(ended.unwrap(), JobOutcome::Completed(_)));
+    assert_eq!(commands(&f).last().unwrap(), "install");
+    assert_eq!(fs::read(folder.join("save")).unwrap(), b"mine");
+}
+
 #[test]
 fn a_failed_nile_run_is_a_temporary_job_error() {
     let parent = tempfile::tempdir().unwrap();

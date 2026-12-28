@@ -447,6 +447,9 @@ fn safe_reply_error(value: &Value) -> String {
         Some("steam_cleanup_required") => {
             "Steam cleanup needs review on the host before changing game files"
         }
+        Some("folder_taken") => {
+            "Files MyGS did not put there are in the game's folder. Choose another location"
+        }
         Some("signin_in_progress") => "Steam sign-in is already in progress. Wait for it to finish",
         Some("rate_limited") => "Steam requests are cooling down. Wait, then retry",
         Some("consent_required") => "Review the Steam account notice in Settings > Accounts",
@@ -527,7 +530,7 @@ pub(crate) fn job_error(
         "cancelled" => (C::Cancelled, "Cancelled".into()),
         "ENOSPC" | "no_space" => (C::Storage, SPACE_FIX.into()),
         "EACCES" | "EROFS" => (C::Storage, PERMISSION_FIX.into()),
-        "state_busy" => (C::Conflict, error.to_string()),
+        "state_busy" | "folder_taken" => (C::Conflict, error.to_string()),
         _ if text.contains("enospc")
             || text.contains("no space left")
             || text.contains("insufficient free space") =>
@@ -635,6 +638,7 @@ mod tests {
             ),
             (Some("cancelled"), "", false, C::Cancelled, None),
             (Some("language_unavailable"), "", false, C::Internal, None),
+            (Some("folder_taken"), "", false, C::Conflict, None),
             (
                 None,
                 "The connected Steam account does not own this game",

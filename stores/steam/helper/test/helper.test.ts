@@ -872,12 +872,109 @@ test("a download reuses an app ID folder only without the Steam manifest", async
   await rm(path);
   await mkdir(path);
   await writeFile(join(path, "cache"), "game data");
-  await writeFile(acf, manifest);
+  await writeFile(acf, manifest.toString().replace('"Universe"', '"universe"'));
   await expect(install()).rejects.toThrow("not managed by MyGS");
   await rm(acf);
   await install();
   expect(await readFile(join(path, "game"), "utf8")).toBe("hello");
   expect(await readFile(join(path, "cache"), "utf8")).toBe("game data");
+});
+async function keptGame() {
+  const root = await fixture(),
+    path = join(root, "library/steamapps/common/1"),
+    acf = join(root, "library/steamapps/appmanifest_1.acf"),
+    texts: Record<string, string> = { same: "hello", damaged: "world", missing: "again" };
+  const fetched: string[] = [];
+  const source: any = {
+    appInfo: async () => info,
+    owned: async () => ["1"],
+    steamId: () => "7656",
+    manifest: async () => ({
+      files: Object.entries(texts).map(([filename, text]) => ({
+        filename,
+        size: "5",
+        sha_content: hash(text),
+        chunks: [{ sha: hash(text), offset: "0", cb_original: 5 }],
+      })),
+    }),
+    chunk: async (_a: string, _d: string, sha: string) => {
+      const text = Object.values(texts).find((text) => hash(text) === sha)!;
+      fetched.push(text);
+      return Buffer.from(text);
+    },
+  };
+  const first = new Installer(
+    await StateStore.open(join(root, "earlier")),
+    source,
+    async () => false,
+  );
+  const signal = new AbortController().signal;
+  await first.install("1", path, "windows", signal, () => {});
+  fetched.length = 0;
+  // A new MyGS: another state, the same game folder and Steam manifest.
+  const store = await StateStore.open(join(root, "private"));
+  const installer = new Installer(store, source, async () => false);
+  return { path, acf, store, source, installer, fetched, signal };
+}
+test("a game an earlier MyGS installed is taken over and only its bad files are fetched", async () => {
+  const { path, acf, store, installer, fetched, signal } = await keptGame();
+  // Another account downloaded it.
+  await writeFile(acf, (await readFile(acf, "utf8")).replace("7656", "7999"));
+  await writeFile(join(path, "damaged"), "wrong");
+  await rm(join(path, "missing"));
+  await writeFile(join(path, "save"), "mine");
+  // The build that is there stays, whatever platform was asked for.
+  const game = await installer.install("1", path, "linux", signal, () => {});
+  expect(game.managed).toBe(true);
+  expect(fetched.sort()).toEqual(["again", "world"]);
+  expect(await readFile(join(path, "damaged"), "utf8")).toBe("world");
+  expect(await readFile(join(path, "save"), "utf8")).toBe("mine");
+  const record = (await store.installs())["1"]!;
+  expect(record.platform).toBe("windows");
+  expect(record.pending).toBe(false);
+  expect(record.kept).toBeUndefined();
+  expect(record.manifestHash).toBe(hash(await readFile(acf, "utf8")));
+  await installer.install("1", path, "windows", signal, () => {}, "verify");
+  await installer.uninstall("1");
+  expect(await exists(join(path, "same"))).toBe(false);
+  expect(await readFile(join(path, "save"), "utf8")).toBe("mine");
+});
+test("a stopped take-over changes no game file and records nothing", async () => {
+  const { path, acf, store, source, installer, signal } = await keptGame();
+  await writeFile(join(path, "damaged"), "wrong");
+  const before = await readFile(acf, "utf8");
+  const chunk = source.chunk;
+  source.chunk = async () => {
+    throw new Error("offline");
+  };
+  await expect(
+    installer.install("1", path, "windows", signal, () => {}),
+  ).rejects.toThrow();
+  expect((await store.installs())["1"]).toBeUndefined();
+  expect(await readFile(join(path, "damaged"), "utf8")).toBe("wrong");
+  expect(await readFile(join(path, "same"), "utf8")).toBe("hello");
+  expect(await readFile(acf, "utf8")).toBe(before);
+  source.chunk = chunk;
+  await installer.install("1", path, "windows", signal, () => {});
+  expect(await readFile(join(path, "damaged"), "utf8")).toBe("world");
+});
+test("a manifest Steam wrote or touched is never taken over", async () => {
+  const { path, acf, store, installer, signal } = await keptGame();
+  const own = await readFile(acf, "utf8");
+  for (const text of [
+    own.replace('\t"LastOwner"', '\t"LastPlayed"\t\t"5"\n\t"LastOwner"'),
+    own.replace('"StateFlags"\t\t"4"', '"StateFlags"\t\t"6"'),
+    own + "\n",
+    own.replace('"installdir"\t\t"1"', '"installdir"\t\t"Other"'),
+  ]) {
+    expect(text).not.toBe(own);
+    await writeFile(acf, text);
+    await expect(
+      installer.install("1", path, "windows", signal, () => {}),
+    ).rejects.toMatchObject({ code: "folder_taken" });
+    expect(await readFile(acf, "utf8")).toBe(text);
+  }
+  expect((await store.installs())["1"]).toBeUndefined();
 });
 test("launch readiness requires existing executable and working directory and recommendations are not requirements", async () => {
   const root = await fixture();

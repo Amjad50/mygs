@@ -479,3 +479,19 @@ for (const action of ["retry", "uninstall"] as const) {
     expect(await f.sharedRecord()).toBeUndefined();
   });
 }
+
+test("a shared app an earlier MyGS left is checked and recorded, not refused", async () => {
+  const f = await fixture();
+  await f.installGame("1");
+  await f.install("1");
+  // A new MyGS has no record of it.
+  for (const [key, record] of Object.entries(await f.store.installs()))
+    if (record.shared) await f.store.deleteInstall(key);
+  f.chunks.length = 0;
+  await f.install("1");
+  expect(f.chunks).toEqual([]);
+  const record = await f.sharedRecord();
+  expect(record?.pending).toBe(false);
+  expect(record?.usedBy).toEqual(["1"]);
+  expect(record?.files.length).toBeGreaterThan(0);
+});

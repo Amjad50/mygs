@@ -551,6 +551,18 @@ pub fn brought_nothing(marker: &serde_json::Value, folder: &Path) -> bool {
     true
 }
 
+/// The default game location's name; every store has a folder in it that only MyGS fills.
+pub const GAMES_FOLDER: &str = "MyGS";
+
+/// Whether `folder` is a game's folder in one of MyGS's own, `MyGS/<store>/<game>` on any drive.
+/// A MyGS that was installed again knows no more of a game than this place. A location with
+/// another name proves nothing: other launchers use names like `Games/GOG` too.
+pub fn in_games_folder(folder: &Path) -> bool {
+    let own = |path: &Path| path.file_name().is_some_and(|name| name == GAMES_FOLDER);
+    folder.ancestors().nth(2).is_some_and(own)
+        && std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir())
+}
+
 /// A folder with nothing in it, such as one a download made just before it was cut short.
 pub fn is_empty_folder(folder: &Path) -> bool {
     std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir())

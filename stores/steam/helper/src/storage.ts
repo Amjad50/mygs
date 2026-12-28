@@ -55,6 +55,8 @@ export interface Install {
   launchInfo?: Record<string, any>;
   /** The Steam app's own copy, updated by MyGS but never recorded as MyGS's. */
   steamApp?: true;
+  /** Files an earlier MyGS left, being checked: those of the build in the folder are MyGS's. */
+  kept?: true;
   /** The folder a move is taking this install to. */
   movingTo?: string;
   /** A published cross-disk move whose original copy still needs cleanup. */

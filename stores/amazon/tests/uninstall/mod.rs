@@ -297,11 +297,11 @@ impl Partial {
     }
 }
 
-/// The player's own copy is there: Download asks to import it and changes nothing.
+/// The player's own copy is there: Download says so and changes nothing.
 fn refused(p: &Partial) {
     let refused = plan_download(&p.f, &p.f.dir.join("library")).unwrap_err();
-    assert_eq!(refused.code, codes::ALREADY_INSTALLED);
-    assert!(refused.message.contains("Import it instead"));
+    assert_eq!(refused.code, codes::FOLDER_TAKEN);
+    assert!(refused.message.contains("Choose another location"));
     let resumed = p.go(false).unwrap_err();
     assert_eq!(
         (resumed.code, resumed.message),
@@ -662,8 +662,8 @@ fn only_the_folder_an_uninstall_left_is_filled_again() {
                 put(&folder, PLAYERS);
                 let before = names(&folder);
                 for refused in [plan().unwrap_err(), download().unwrap_err()] {
-                    assert_eq!(refused.code, codes::ALREADY_INSTALLED);
-                    assert!(refused.message.contains("Import it instead"));
+                    assert_eq!(refused.code, codes::FOLDER_TAKEN);
+                    assert!(refused.message.contains("Choose another location"));
                 }
                 assert_eq!(names(&folder), before);
                 assert_eq!(fs::read(folder.join("video.ini")).unwrap(), b"my settings");
