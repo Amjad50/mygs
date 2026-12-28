@@ -778,6 +778,7 @@ async fn run() -> Result<()> {
             preparation_stages: false,
             game_ready_progress: false,
             update_progress: false,
+            saves_notice: false,
             host_output: quality.host_output,
             stream_target: None,
             capture: CaptureMethod::Streamscope,
@@ -1104,6 +1105,7 @@ async fn run() -> Result<()> {
         preparation_stages,
         game_ready_progress,
         update_progress,
+        saves_notice,
         ..
     } = &mut action
     {
@@ -1117,6 +1119,10 @@ async fn run() -> Result<()> {
             && server
                 .iter()
                 .any(|cap| cap == mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY);
+        *saves_notice = supports_stages
+            && server
+                .iter()
+                .any(|cap| cap == mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY);
     }
     let stop = stop_on_signal()?;
     stage(ConnectStage::Launch);

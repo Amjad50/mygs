@@ -446,7 +446,7 @@ fn store_failed(message: &str) -> Value {
     json!({"ok": false, "message": message, "error": {"category": "internal", "code": "store-failed", "message": message}})
 }
 
-const STATUS_KEYS: [&str; 39] = [
+const STATUS_KEYS: [&str; 40] = [
     "machine_name",
     "address",
     "host_name",
@@ -485,6 +485,7 @@ const STATUS_KEYS: [&str; 39] = [
     "local_game_note",
     "local_game_choice",
     "local_game_offline",
+    "local_game_saves",
     "local_game_update",
 ];
 

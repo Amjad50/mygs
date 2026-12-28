@@ -63,6 +63,8 @@ pub struct Snapshot {
     pub stages: Vec<&'static str>,
     /// `slow` or `repeat`, decided here from the launcher's stage lines.
     pub note: Option<&'static str>,
+    /// `not_fetched`: the game starts without its cloud saves.
+    pub saves: Option<&'static str>,
     pub offline: bool,
 }
 
@@ -85,6 +87,7 @@ impl LocalPlay {
                 .tracker
                 .note(tokio::time::Instant::now())
                 .map(crate::launch_progress::Note::code),
+            saves: i.tracker.saves(),
             offline: i.offline,
         }
     }
@@ -639,6 +642,7 @@ mod tests {
             // The note is decided here; one the launcher writes is not taken.
             line("note=slow"),
             line("offline"),
+            line("saves=not_fetched"),
             "sleep 30".into(),
         ]
         .join("; ");
@@ -662,6 +666,7 @@ mod tests {
         assert_eq!(s.stage, Some("syncing_saves"));
         assert_eq!(s.note, Some("repeat"), "an earlier stage again is a repeat");
         assert!(s.offline, "an offline Epic launch says so");
+        assert_eq!(s.saves, Some("not_fetched"));
         assert_eq!(
             s.stages,
             vec!["checking", "syncing_saves", "starting_game", "playing"]
@@ -669,6 +674,7 @@ mod tests {
         assert_eq!(local.stop(Duration::from_secs(5)).await, Some(Ok(())));
         let s = local.snapshot();
         assert_eq!((s.stage, s.note), (None, None), "a new launch starts clean");
+        assert_eq!(s.saves, None);
     }
 
     /// A stop whose wait ran out does not leave an error once the launcher exits cleanly.

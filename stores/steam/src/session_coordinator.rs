@@ -360,6 +360,12 @@ fn rules_cached(config: &crate::standalone::RuntimeConfig, id: u32) -> bool {
             .is_some_and(|ufs| !ufs.is_empty())
     })
 }
+/// Whether Steam's list on this host names Cloud save rules for the game.
+pub(crate) fn has_cloud_rules(app: u32, account: &str) -> bool {
+    crate::standalone::RuntimeConfig::from_env()
+        .and_then(|config| config.for_account_for_app(account, &app.to_string()))
+        .is_ok_and(|config| rules_cached(&config, app))
+}
 fn plan_reference(
     root: &Path,
     config: &crate::standalone::RuntimeConfig,
@@ -447,9 +453,7 @@ impl Starter for AccountStarter {
         plan_reference(&self.0, &config, app, account, mapping, true)
     }
     fn rules_cached(&self, app: &str, account: &str) -> bool {
-        let config = crate::standalone::RuntimeConfig::from_env()
-            .and_then(|config| config.for_account_for_app(account, app));
-        config.is_ok_and(|config| app.parse().is_ok_and(|id| rules_cached(&config, id)))
+        app.parse().is_ok_and(|app| has_cloud_rules(app, account))
     }
     fn start_reference<'a>(
         &'a self,

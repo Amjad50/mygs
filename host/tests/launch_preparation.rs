@@ -21,6 +21,7 @@ fn request() -> Request {
             preparation_stages: false,
             game_ready_progress: false,
             update_progress: false,
+            saves_notice: false,
             stream_target: None,
             host_output: None,
             controller: None,
@@ -48,6 +49,7 @@ async fn preparing_frames_over_quic_are_not_taken_as_the_reply() {
                 preparation_stages: false,
                 game_ready_progress: false,
                 update_progress: false,
+                saves_notice: false,
                 ..
             }
         ));

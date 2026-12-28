@@ -282,6 +282,18 @@ fn startup_progress_is_versioned_and_never_an_acceptance() {
     assert_eq!(startup_progress(&updating).unwrap(), Some("preparing"));
     report.progress(updating.clone());
     assert_eq!(report.step("progress"), &json!(0.4));
+    // Missing cloud saves: in both phases, beside the progress, and only as a word.
+    let mut unsynced = updating.clone();
+    unsynced["saves"] = json!("not_fetched");
+    assert_eq!(startup_progress(&unsynced).unwrap(), Some("preparing"));
+    report.progress(unsynced.clone());
+    assert_eq!(report.step("saves"), &json!("not_fetched"));
+    unsynced.as_object_mut().unwrap().remove("progress");
+    unsynced["phase"] = json!("starting");
+    assert_eq!(startup_progress(&unsynced).unwrap(), Some("starting"));
+    let mut wordless = unsynced.clone();
+    wordless["saves"] = Value::Null;
+    assert!(startup_progress(&wordless).is_err());
     let mut too_far = updating.clone();
     too_far["progress"] = json!(1.5);
     let mut starting = updating.clone();

@@ -764,6 +764,8 @@ pub struct CloudSession {
     copy: SaveCopy<'static>,
     /// This launch confirmed a sync: a game that never starts leaves that result.
     confirmed: std::cell::Cell<bool>,
+    /// The game plays without a transfer, and none was ever confirmed here.
+    never_synced: bool,
 }
 
 pub(crate) const RECORD_STORE: &str = "steam";
@@ -1832,6 +1834,7 @@ impl CloudSession {
                 before: None,
                 copy,
                 confirmed: Default::default(),
+                never_synced: false,
             });
         }
         let mut session = Self {
@@ -1847,6 +1850,7 @@ impl CloudSession {
             before,
             copy,
             confirmed: Default::default(),
+            never_synced: false,
         };
         if action == CloudAction::Local {
             if previous_phase == Some(TransferPhase::Download) {
@@ -1890,16 +1894,9 @@ impl CloudSession {
             // online launch uploads by itself when Cloud has not moved.
             session.journal.mark_pending(&session.binding)?;
             session.journal.note_offline(&session.binding)?;
-            if let Err(error) = session.records.mark_local_newer(
-                RECORD_STORE,
-                &session.binding.steam_id,
-                &record_game_id(session.binding.app_id),
-            ) {
-                mygs_library::log::line(
-                    "steam",
-                    &format!("Cloud record not marked for offline play: {error:#}"),
-                );
-            }
+            session.play_unsynced();
+            // Through the Steam app, Steam's own sync still brings them.
+            session.never_synced &= !runtime.is_attached();
             return Ok(session);
         }
         if previous.is_none() {
@@ -2074,6 +2071,32 @@ impl CloudSession {
         self.keep_local("conflict_changed")
     }
 
+    /// The game plays without a transfer: a record of an earlier sync learns that this host's
+    /// saves are newer, and without one the cloud's saves were never here.
+    fn play_unsynced(&mut self) {
+        match self.records.mark_local_newer(
+            RECORD_STORE,
+            &self.binding.steam_id,
+            &record_game_id(self.binding.app_id),
+        ) {
+            Ok(synced_before) => self.never_synced = !synced_before,
+            Err(error) => mygs_library::log::line(
+                "steam",
+                &format!("Cloud record not marked for local play: {error:#}"),
+            ),
+        }
+    }
+
+    /// The game starts without the saves this account may have in Cloud: it has some by Steam's
+    /// own list, and none were ever synced on this host.
+    pub fn saves_not_fetched(&self) -> bool {
+        self.never_synced
+            && crate::session_coordinator::has_cloud_rules(
+                self.binding.app_id,
+                &self.binding.steam_id,
+            )
+    }
+
     /// No transfer this launch: the game plays this host's saves, which stay pending.
     fn keep_local(mut self, reason: &str) -> Result<Self> {
         mygs_library::log::line(
@@ -2084,16 +2107,7 @@ impl CloudSession {
             ),
         );
         self.journal.mark_pending(&self.binding)?;
-        if let Err(error) = self.records.mark_local_newer(
-            RECORD_STORE,
-            &self.binding.steam_id,
-            &record_game_id(self.binding.app_id),
-        ) {
-            mygs_library::log::line(
-                "steam",
-                &format!("Cloud record not marked for local play: {error:#}"),
-            );
-        }
+        self.play_unsynced();
         self.upload = false;
         self.status = CloudStatus {
             state: CloudState::PendingUpload,
@@ -7208,6 +7222,7 @@ for line in sys.stdin:
         )
         .await
         .unwrap();
+        assert!(session.never_synced);
         session.finish(&mut runtime).await.unwrap();
         runtime.stop().await;
         drop(session);

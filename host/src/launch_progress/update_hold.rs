@@ -396,6 +396,7 @@ mod tests {
             preparation_stages: true,
             game_ready_progress: true,
             update_progress,
+            saves_notice: false,
             stream_target: None,
             host_output: None,
             controller: None,

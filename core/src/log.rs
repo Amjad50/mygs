@@ -769,6 +769,8 @@ pub enum LaunchProgress {
     Stages(Vec<&'static str>),
     /// The game was prepared offline.
     Offline,
+    /// The game starts without the saves its account has in the cloud (`SAVES_NOT_FETCHED`).
+    SavesNotFetched,
     /// What to say about the current step: `slow`, `repeat`, or `None` for nothing.
     Note(Option<&'static str>),
 }
@@ -817,6 +819,14 @@ pub fn launch_offline() {
     line(PROGRESS, "offline");
     announce(LaunchProgress::Offline);
 }
+/// What a launch says about its saves, in the launcher's log line, the host's status and the
+/// progress frames.
+pub const SAVES_NOT_FETCHED: &str = "not_fetched";
+/// The game starts without its cloud saves, on a host that never had them.
+pub fn launch_saves_not_fetched() {
+    line(PROGRESS, &format!("saves={SAVES_NOT_FETCHED}"));
+    announce(LaunchProgress::SavesNotFetched);
+}
 /// The note on the current step: `slow`, `repeat` or `none`.
 pub fn launch_note(code: &str) {
     if let Some(note) = known_note(code) {
@@ -824,8 +834,8 @@ pub fn launch_note(code: &str) {
         announce(LaunchProgress::Note(note));
     }
 }
-/// A launch progress line written by `launch_stage`, `launch_stages`, `launch_offline` or
-/// `launch_note`; other lines are `None`.
+/// A launch progress line written by `launch_stage`, `launch_stages`, `launch_offline`,
+/// `launch_saves_not_fetched` or `launch_note`; other lines are `None`.
 pub fn parse_launch_progress(text: &str) -> Option<LaunchProgress> {
     let mut words = text.split(' ');
     let (_time, process, component, message) =
@@ -835,6 +845,9 @@ pub fn parse_launch_progress(text: &str) -> Option<LaunchProgress> {
     }
     if message == "offline" {
         return Some(LaunchProgress::Offline);
+    }
+    if let Some(saves) = message.strip_prefix("saves=") {
+        return (saves == SAVES_NOT_FETCHED).then_some(LaunchProgress::SavesNotFetched);
     }
     if let Some(stage) = message.strip_prefix("stage=") {
         return known_stage(stage).map(LaunchProgress::Stage);
@@ -894,6 +907,12 @@ mod tests {
             parse_launch_progress(offline.trim_end()),
             Some(LaunchProgress::Offline)
         );
+        let saves = |value: &str| {
+            let text = formatted("myhost", 7, PROGRESS, &format!("saves={value}"), now);
+            parse_launch_progress(text.trim_end())
+        };
+        assert_eq!(saves("not_fetched"), Some(LaunchProgress::SavesNotFetched));
+        assert_eq!(saves("other"), None);
         let other = formatted("myhost", 7, "launch", "stage=playing", now);
         assert_eq!(parse_launch_progress(other.trim_end()), None);
     }
@@ -932,6 +951,7 @@ mod tests {
         launch_note("none");
         launch_stages(&["checking", "playing"]);
         launch_offline();
+        launch_saves_not_fetched();
         // Other tests share the process-wide channel: look only at this test's own events.
         let mut seen = Vec::new();
         while let Ok(event) = events.try_recv() {
@@ -943,6 +963,7 @@ mod tests {
             LaunchProgress::Note(None),
             LaunchProgress::Stages(vec!["checking", "playing"]),
             LaunchProgress::Offline,
+            LaunchProgress::SavesNotFetched,
         ] {
             assert!(seen.contains(&expected), "{expected:?}");
         }

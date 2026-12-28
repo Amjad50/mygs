@@ -1561,6 +1561,11 @@ pub async fn prepare_steam_launch_with_budget(
         }
         result = prepare_steam_once(launch, client, budget, context, started).await;
     }
+    if let Ok(Some(session)) = &result
+        && session.saves_not_fetched()
+    {
+        mygs_library::log::launch_saves_not_fetched();
+    }
     result
 }
 

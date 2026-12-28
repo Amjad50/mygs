@@ -132,6 +132,10 @@ pub struct StageFrame {
     /// (launch-update-progress-v1). Only to a receiver that asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<f64>,
+    /// `not_fetched`: the game starts without its cloud saves (launch-saves-notice-v1). Only to a
+    /// receiver that asked, which takes any other value as nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saves: Option<String>,
 }
 impl StageFrame {
     fn valid(&self) -> bool {
@@ -155,6 +159,8 @@ pub struct Tracker {
     stages: Vec<&'static str>,
     stage: Option<&'static str>,
     repeat: bool,
+    /// The game starts without its cloud saves; it stays said until the launch is over.
+    saves_missed: bool,
     /// When the current step, or its repeat, started.
     since: Instant,
 }
@@ -169,6 +175,7 @@ impl Tracker {
             stages: Vec::new(),
             stage: None,
             repeat: false,
+            saves_missed: false,
             since: now,
         }
     }
@@ -178,6 +185,7 @@ impl Tracker {
             LaunchProgress::Stages(stages) => self.stages = stages,
             // Offline is its own flag, and the note is decided here, not by the announcer.
             LaunchProgress::Offline | LaunchProgress::Note(_) => {}
+            LaunchProgress::SavesNotFetched => self.saves_missed = true,
             LaunchProgress::Stage(stage) => {
                 let forward = self
                     .stage
@@ -192,6 +200,11 @@ impl Tracker {
     }
     pub fn stage(&self) -> Option<&'static str> {
         self.stage
+    }
+    /// `not_fetched` once the launch said so.
+    pub fn saves(&self) -> Option<&'static str> {
+        self.saves_missed
+            .then_some(mygs_library::log::SAVES_NOT_FETCHED)
     }
     pub fn stages(&self) -> &[&'static str] {
         &self.stages
@@ -223,6 +236,7 @@ impl Tracker {
             .to_owned(),
             note: self.note(now),
             progress: None,
+            saves: None,
         }
     }
 }
@@ -231,7 +245,7 @@ impl Tracker {
 pub struct Reporter {
     events: Option<tokio::sync::broadcast::Receiver<LaunchProgress>>,
     tracker: Tracker,
-    sent: Option<(Option<&'static str>, Option<Note>)>,
+    sent: Option<(Option<&'static str>, Option<Note>, Option<&'static str>)>,
     /// The phase of the last v2 frame.
     phase: Option<Phase>,
     changes: usize,
@@ -240,6 +254,8 @@ pub struct Reporter {
     frames: usize,
     /// The receiver takes a store update's progress on preparing frames.
     pub update_progress: bool,
+    /// The receiver takes what the launch says about its saves.
+    pub saves_notice: bool,
     /// Frames written while a store update held the launch, which the receiver allows on top.
     update_frames: usize,
     /// When the receiver had its first frame.
@@ -271,19 +287,24 @@ impl Reporter {
             waiting_for_game: false,
             frames: 0,
             update_progress: false,
+            saves_notice: false,
             update_frames: 0,
             first_frame: None,
         }
     }
-    /// Resolves when the stage or note differs from the last frame. Never for v1, and never
+    /// What this receiver is told about the saves.
+    fn saves(&self) -> Option<&'static str> {
+        self.tracker.saves().filter(|_| self.saves_notice)
+    }
+    /// Resolves when the stage, the note or the saves differ from the last frame. Never for v1, and never
     /// after `MAX_CHANGES` (the heartbeat still carries the latest).
     pub async fn changed(&mut self) {
-        let Some(events) = self.events.as_mut() else {
-            return std::future::pending().await;
-        };
         loop {
             let now = Instant::now();
-            let state = (self.tracker.stage(), self.tracker.note(now));
+            let state = (self.tracker.stage(), self.tracker.note(now), self.saves());
+            let Some(events) = self.events.as_mut() else {
+                return std::future::pending().await;
+            };
             if self.changes < MAX_CHANGES && self.sent != Some(state) {
                 return;
             }
@@ -390,7 +411,8 @@ impl Reporter {
         if self.waiting_for_game && phase == Phase::Starting {
             frame.mygs_launch_progress = mss_transport::GAME_READY_PROGRESS_VERSION;
         }
-        let state = (self.tracker.stage(), frame.note);
+        frame.saves = self.saves().map(str::to_owned);
+        let state = (self.tracker.stage(), frame.note, self.saves());
         if self.sent != Some(state) {
             self.changes += 1;
             if self.sent.map(|sent| sent.1) != Some(frame.note) {
@@ -433,6 +455,18 @@ fn progress_asked(frame: &StageFrame, action: &crate::Action) -> bool {
             action,
             crate::Action::Launch {
                 update_progress: true,
+                ..
+            }
+        )
+}
+
+/// So does what a frame says about the saves.
+fn saves_asked(frame: &StageFrame, action: &crate::Action) -> bool {
+    frame.saves.is_none()
+        || matches!(
+            action,
+            crate::Action::Launch {
+                saves_notice: true,
                 ..
             }
         )
@@ -578,6 +612,7 @@ fn receive_one(
             serde_json::from_value(value).context("invalid launch preparation progress")?;
         ensure!(frame.valid(), "invalid launch preparation progress");
         ensure!(progress_asked(&frame, action), "unexpected update progress");
+        ensure!(saves_asked(&frame, action), "unexpected word on the saves");
         if frame.waiting_for_game() {
             ensure!(
                 matches!(
@@ -613,6 +648,71 @@ fn receive_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The frames of a launch that turns out to start without its cloud saves.
+    fn frames_without_saves(saves_notice: bool) -> Vec<StageFrame> {
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        let mut reporter = Reporter::over(Some(rx), stages(Plan::SteamStandalone));
+        reporter.saves_notice = saves_notice;
+        let now = Instant::now();
+        let first = reporter.next(Phase::Preparing, now).unwrap();
+        tx.send(LaunchProgress::Stage("syncing_saves")).unwrap();
+        tx.send(LaunchProgress::SavesNotFetched).unwrap();
+        let second = reporter.next(Phase::Preparing, now).unwrap();
+        // It stays, also with a note and while the game starts.
+        let slow = reporter.next(Phase::Preparing, now + SLOW).unwrap();
+        let starting = reporter.next(Phase::Starting, now + SLOW).unwrap();
+        vec![first, second, slow, starting]
+    }
+    #[tokio::test]
+    async fn a_receiver_that_asked_hears_until_the_game_starts_that_its_saves_are_missing() {
+        let saves = |frames: Vec<StageFrame>| {
+            let saves = frames.into_iter().map(|frame| frame.saves);
+            saves.collect::<Vec<_>>()
+        };
+        let missing = || Some("not_fetched".to_owned());
+        assert_eq!(
+            saves(frames_without_saves(true)),
+            [None, missing(), missing(), missing()]
+        );
+        // An older receiver would end the launch over a field it does not know.
+        for frame in frames_without_saves(false) {
+            let frame = serde_json::to_value(frame).unwrap();
+            assert!(frame.get("saves").is_none());
+        }
+    }
+    #[tokio::test]
+    async fn missing_saves_are_a_change_only_for_a_receiver_that_asked() {
+        for asked in [true, false] {
+            let (tx, rx) = tokio::sync::broadcast::channel(8);
+            let mut reporter = Reporter::over(Some(rx), stages(Plan::SteamStandalone));
+            reporter.saves_notice = asked;
+            reporter.next(Phase::Preparing, Instant::now()).unwrap();
+            tx.send(LaunchProgress::SavesNotFetched).unwrap();
+            let changed =
+                tokio::time::timeout(Duration::from_millis(200), reporter.changed()).await;
+            assert_eq!(changed.is_ok(), asked);
+        }
+    }
+    #[test]
+    fn a_word_on_the_saves_is_taken_only_by_a_launch_that_asked() {
+        let mut frame = frames_without_saves(true).remove(1);
+        let action = |fields: Value| -> crate::Action {
+            let mut action = serde_json::json!({"type": "launch", "game": "g"});
+            action
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            serde_json::from_value(action).unwrap()
+        };
+        let asked = action(serde_json::json!({"saves_notice": true}));
+        assert!(saves_asked(&frame, &asked));
+        assert!(!saves_asked(&frame, &action(serde_json::json!({}))));
+        // A later host may say something else.
+        frame.saves = Some("another".into());
+        assert!(frame.valid() && saves_asked(&frame, &asked));
+        frame.saves = None;
+        assert!(saves_asked(&frame, &action(serde_json::json!({}))));
+    }
     #[test]
     fn only_the_stages_a_launch_goes_through_in_launch_order() {
         assert_eq!(
@@ -695,6 +795,7 @@ mod tests {
             preparation_stages: false,
             game_ready_progress: false,
             update_progress: false,
+            saves_notice: false,
             stream_target: None,
             host_output: None,
             controller: None,
