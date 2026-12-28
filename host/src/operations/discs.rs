@@ -198,7 +198,7 @@ fn loop_from_response(text: &str) -> Result<PathBuf> {
     ensure!(paths.len() == 1, "UDisks returned an unknown loop device");
     Ok(paths[0].clone())
 }
-fn unescape(text: &str) -> Result<PathBuf> {
+pub(crate) fn unescape(text: &str) -> Result<PathBuf> {
     let mut result = vec![];
     let bytes = text.as_bytes();
     let mut index = 0;

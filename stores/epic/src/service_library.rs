@@ -1,6 +1,45 @@
 //! The Epic library: the owned and installed lists Legendary reports, merged into games.
 use super::*;
 
+impl EpicService {
+    /// `kept` without the folders of unfinished downloads and of what an uninstall left, named by the folder each
+    /// game of the account downloads into.
+    pub(crate) fn name_kept(
+        &self,
+        mut kept: Vec<mygs_store_contract::KeptGame>,
+    ) -> Vec<mygs_store_contract::KeptGame> {
+        let root = &self.0.root;
+        let read = |file: PathBuf| read_json::<Value>(&file).ok().flatten();
+        let mut own = mygs_store_contract::kept::uninstalled_folders(&root.join("kept"));
+        for entry in std::fs::read_dir(root.join("transfers"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let marker = read(entry.path().join("partial-install.json")).unwrap_or_default();
+            own.extend(marker["path"].as_str().map(PathBuf::from));
+        }
+        kept.retain(|found| !own.iter().any(|own| found.is_in(own)));
+        if kept.is_empty() {
+            return kept;
+        }
+        let games = discover_cached_library(root).unwrap_or_default().games;
+        let names: Vec<(String, String)> = games
+            .into_iter()
+            .filter_map(|game| {
+                let file = root.join(format!("legendary/metadata/{}.json", game.app_name));
+                let name = read(file)?["metadata"]["customAttributes"]["FolderName"]["value"]
+                    .as_str()
+                    .unwrap_or(&game.app_name)
+                    .to_owned();
+                Some((game.app_name, name))
+            })
+            .collect();
+        mygs_store_contract::kept::name_by_folder(&mut kept, &names);
+        kept
+    }
+}
+
 pub(super) fn string_array(output: &Value, key: &str) -> Result<Vec<String>> {
     let Some(value) = output.get(key) else {
         return Ok(Vec::new());
@@ -189,4 +228,59 @@ pub(super) fn epic_game_id(app: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn a_kept_folder_is_named_after_the_accounts_game_that_downloads_into_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("epic");
+    let put = |path: &str, value: Value| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, value.to_string()).unwrap();
+    };
+    let game = |app: &str| {
+        json!({"app_name": app, "title": app, "installed": false, "platform": "Windows",
+            "install_size": 1, "can_run_offline": false})
+    };
+    let folder =
+        |name: &str| json!({"metadata": {"customAttributes": {"FolderName": {"value": name}}}});
+    let kept = |name: &str| {
+        mygs_store_contract::KeptGame::new(dir.path().join("MyGS/Epic Games").join(name))
+    };
+    let service = EpicService::new(root.clone(), root.join("unused"));
+    let all = || {
+        vec![
+            kept("Big Game"),
+            kept("two"),
+            kept("Paused"),
+            kept("Unknown"),
+        ]
+    };
+    // Signed out: nothing is known about any.
+    assert!(
+        service
+            .name_kept(all())
+            .iter()
+            .all(|found| found.game.is_none())
+    );
+    let games = json!({"games": [game("one"), game("two"), game("three")], "synced_at": 1});
+    put("library.json", games);
+    put("legendary/metadata/one.json", folder("Big Game"));
+    put("legendary/metadata/two.json", json!({}));
+    put("legendary/metadata/three.json", folder("Paused"));
+    put(
+        "transfers/three/partial-install.json",
+        json!({"path": kept("Paused").folder}),
+    );
+    let named: Vec<_> = service
+        .name_kept(all())
+        .into_iter()
+        .map(|found| found.game)
+        .collect();
+    assert_eq!(
+        named,
+        [Some("one".to_owned()), Some("two".to_owned()), None]
+    );
 }

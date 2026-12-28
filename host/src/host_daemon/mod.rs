@@ -54,6 +54,7 @@ mod group_control;
 pub mod heap;
 pub mod identity_control;
 pub mod job_control;
+pub mod kept_games;
 mod layout_control;
 mod listen;
 mod live_settings;

@@ -234,6 +234,17 @@ impl Data {
         }
     }
 
+    /// `keep_folder` after an uninstall: what is left there is no game any more.
+    pub fn keep_uninstalled(&self, game: &str, folder: &Path) -> Result<()> {
+        match own_files::folder_identity(folder) {
+            Some(identity) if !own_files::is_empty_folder(folder) => {
+                let entry = json!({"path": folder, "identity": identity, "uninstalled": true});
+                self.remember(game, "left_alone", entry)
+            }
+            _ => self.keep_folder(game, folder),
+        }
+    }
+
     /// A discard found `folder` missing, or not to be the one its download's `marker` names. A
     /// new download may fill it only once it is that folder. A marker that cannot tell counts
     /// for the folder that is there now, and for none that comes later.
