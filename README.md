@@ -61,12 +61,11 @@ Or take the file yourself:
 
 | For | Newest version | Instructions |
 | --- | --- | --- |
-| Flatpak, any Linux; no Steam games yet | [Add](https://repo.mygamestation.app/flatpak/MyGS.flatpakref) | [How to install](docs/install/flatpak.md) |
-| AppImage, any Linux | [Download](https://get.mygamestation.app/appimage) | [How to install](docs/install/appimage.md) |
 | Fedora | [Download](https://get.mygamestation.app/fedora) | [How to install](docs/install/fedora.md) |
 | Arch, CachyOS | [Download](https://get.mygamestation.app/arch) | [How to install](docs/install/arch.md) |
 | Ubuntu | [Download](https://get.mygamestation.app/ubuntu) | [How to install](docs/install/ubuntu.md) |
 | Other Linux, without root | [Download](https://get.mygamestation.app/linux) | [How to install](docs/install/linux.md) |
+| AppImage, any Linux | [Download](https://get.mygamestation.app/appimage) | [How to install](docs/install/appimage.md) |
 | Android phone or tablet | [Download](https://get.mygamestation.app/phone) | [How to install](docs/install/android-phone.md) |
 | Android TV, Google TV | [Download](https://get.mygamestation.app/tv) | [How to install](docs/install/android-tv.md) |
 | MyGS Launcher, the TV's home screen | [Download](https://get.mygamestation.app/tv-launcher) | [How to install](docs/install/android-tv-launcher.md) |
@@ -75,6 +74,23 @@ Then open MyGS. Your installed games are there. Sign in to your stores in Settin
 **Devices**: one approval and two digits, and both know each other.
 
 Every version, with its `SHA256SUMS`, is in [Releases](https://github.com/my-game-station/mygs/releases).
+
+### Flatpak
+
+MyGS is also a Flatpak, from our own signed repository. Steam games do not start in it yet.
+
+| For | Newest version | Instructions |
+| --- | --- | --- |
+| Any Linux with Flatpak | [Add](https://repo.mygamestation.app/flatpak/MyGS.flatpakref) | [How to install](docs/install/flatpak.md) |
+
+**Why is MyGS not on Flathub yet?** We would like it to be. But [Flathub's rules](https://docs.flathub.org/docs/for-app-authors/requirements)
+for new apps are very strict, and today an app like MyGS has little chance of being accepted. There are two main reasons:
+
+1. **MyGS is new.** Flathub generally does not accept apps that have existed only for a short time, and wants to see real use first.
+2. **MyGS is largely developed and maintained with AI.** Flathub allows no AI-made or AI-assisted content in the file that builds the package,
+   wants AI-made code in the app declared, and can refuse an app because of it.
+
+Until that changes, use one of the downloads above, or our own Flatpak repository.
 
 ## Where things are
 
