@@ -135,7 +135,7 @@ impl EpicService {
         // helper during metadata publication.
         let result = self.execute_job(&spec, stop.clone(), tx).await;
         let progress = forward.await.ok();
-        self.stamp_partial_marker(&spec.app_name);
+        self.stamp_partial_marker(&spec);
         if *stop.borrow() {
             return Ok(Outcome::Stopped);
         }
@@ -168,11 +168,23 @@ impl EpicService {
     }
 
     /// Notes on the marker of a new install that the job has stopped writing: the storage
-    /// cleanup takes the game folder only while nothing was written in it after this.
-    fn stamp_partial_marker(&self, app: &str) {
-        if let Ok(marker) = std::fs::File::options()
-            .write(true)
-            .open(self.partial_marker(app))
+    /// cleanup takes the game folder only while nothing was written in it after this. A job that
+    /// went to another location knows nothing about that folder: another launcher may have
+    /// filled it since.
+    fn stamp_partial_marker(&self, spec: &JobSpec) {
+        let app = spec.app_name.as_str();
+        let wrote = || -> Result<bool> {
+            let transfer = self.0.root.join("transfers").join(app).join("legendary");
+            let base = self.install_base(spec.install_dir.clone())?;
+            let folder = Self::game_folder(app, &base, &transfer)?;
+            let marker: Option<Value> = read_json(&self.partial_marker(app))?;
+            Ok(folder.is_some() && marker.is_some_and(|marker| marker["path"] == json!(folder)))
+        };
+        if spec.kind == "install"
+            && wrote().unwrap_or(false)
+            && let Ok(marker) = std::fs::File::options()
+                .write(true)
+                .open(self.partial_marker(app))
         {
             let _ = marker.set_modified(std::time::SystemTime::now());
         }
@@ -230,52 +242,131 @@ impl EpicService {
         Ok(())
     }
 
-    /// The folder Legendary puts `app` in, from the metadata of the run in `transfer`.
+    /// The folder Legendary puts `app` in, from the metadata of the run in `transfer`: the name
+    /// Epic gives, else the app's own. `None` when it cannot be told.
     fn game_folder(app: &str, base: &Path, transfer: &Path) -> Result<Option<PathBuf>> {
         let metadata: Option<Value> =
             read_json(&transfer.join("metadata").join(format!("{app}.json")))?;
-        Ok(metadata
-            .as_ref()
-            .and_then(|m| m["metadata"]["customAttributes"]["FolderName"]["value"].as_str())
-            .filter(|n| {
-                !n.is_empty() && !n.contains('/') && *n != "." && *n != ".." && !n.contains('\0')
-            })
-            .map(|name| base.join(name)))
+        let Some(metadata) = metadata else {
+            return Ok(None);
+        };
+        let name = metadata["metadata"]["customAttributes"]["FolderName"]["value"]
+            .as_str()
+            .unwrap_or(app);
+        // Legendary joins the name as it is, so one with a `/` is a folder further down.
+        let plain = |part| matches!(part, std::path::Component::Normal(_));
+        let inside =
+            !name.is_empty() && !name.contains('\0') && Path::new(name).components().all(plain);
+        Ok(inside.then(|| base.join(name)))
     }
 
     /// Remembers the folder a new install is about to create, so a cancel that drops
-    /// partial data removes only what this job wrote. Answers a folder that an earlier MyGS left.
+    /// partial data removes only what this job wrote. Answers a folder that an earlier MyGS left;
+    /// one with the files of someone else is refused.
     pub(super) fn note_new_folder(
         &self,
         spec: &JobSpec,
         base: &Path,
         transfer: &Path,
     ) -> Result<Option<PathBuf>> {
-        let marker = self.partial_marker(&spec.app_name);
-        if marker.exists() {
-            return Ok(None);
-        }
-        let Some(folder) = Self::game_folder(&spec.app_name, base, transfer)? else {
+        let app = spec.app_name.as_str();
+        let Some(folder) = Self::game_folder(app, base, transfer)? else {
             return Ok(None);
         };
-        if !folder.exists() {
+        let marker = self.partial_marker(app);
+        let started = read_json::<Value>(&marker).ok().flatten();
+        if started.is_some_and(|started| started["path"] == json!(folder)) {
+            return Ok(None);
+        }
+        if !folder.exists() && !marker.exists() {
             write_json(&marker, &json!({ "path": folder }))?;
             return Ok(None);
         }
+        if !folder.exists() || own_files::is_empty_folder(&folder) {
+            // It was there, or the marker names the unfinished download in another location: the
+            // note tells the next run that the files in it are this game's.
+            std::fs::create_dir_all(&folder)?;
+            self.keep_folder(app, &folder)?;
+            return Ok(None);
+        }
+        if self.left_by_earlier(app, &folder, transfer)? {
+            // From now on no other game's.
+            self.keep_folder(app, &folder)?;
+            return Ok(Some(folder));
+        }
+        // A download that an older version began in a folder that was there already, without a note.
+        let resumes = !marker.exists()
+            && !self.kept_note(app).exists()
+            && transfer.join(format!("tmp/{app}.resume")).is_file();
+        ensure!(
+            resumes || self.kept_here(app, &folder),
+            crate::contract::folder_there()
+        );
+        self.keep_folder(app, &folder)?;
+        Ok(None)
+    }
+
+    /// Whether an earlier MyGS made `folder`, and no other game here has it.
+    fn left_by_earlier(&self, app: &str, folder: &Path, transfer: &Path) -> Result<bool> {
         let installed: BTreeMap<String, Value> =
             read_json(&transfer.join("installed.json"))?.unwrap_or_default();
-        let others = installed
-            .iter()
-            .filter(|(app, _)| **app != spec.app_name)
-            .filter_map(|(_, record)| record["install_path"].as_str().map(PathBuf::from));
+        let others = installed.iter().filter(|(other, _)| *other != app);
+        let mut others: Vec<PathBuf> = others
+            .filter_map(|(_, record)| record["install_path"].as_str().map(PathBuf::from))
+            .collect();
         // The folders of other games' unfinished downloads.
-        let mut others: Vec<PathBuf> = others.collect();
         for entry in std::fs::read_dir(self.0.root.join("transfers"))? {
-            let unfinished: Option<Value> = read_json(&entry?.path().join("partial-install.json"))?;
-            others.extend(unfinished.and_then(|m| m["path"].as_str().map(PathBuf::from)));
+            let entry = entry?;
+            if entry.file_name() == app {
+                continue;
+            }
+            match read_json::<Value>(&entry.path().join("partial-install.json")) {
+                Ok(started) => {
+                    others.extend(started.and_then(|m| m["path"].as_str().map(PathBuf::from)));
+                }
+                // It may name this folder.
+                Err(_) => return Ok(false),
+            }
         }
-        let free = own_files::left_by_earlier(&folder, &spec.app_name, others, &[]);
-        Ok(Some(folder).filter(|folder| free && !own_files::is_empty_folder(folder)))
+        let notes = [self.0.root.join("kept")];
+        Ok(own_files::left_by_earlier(folder, app, others, &notes))
+    }
+
+    fn kept_note(&self, app: &str) -> PathBuf {
+        self.0.root.join("kept").join(format!("{app}.json"))
+    }
+
+    fn kept(&self, app: &str) -> Value {
+        let note = read_json::<Value>(&self.kept_note(app)).ok().flatten();
+        note.filter(Value::is_object).unwrap_or_else(|| json!({}))
+    }
+
+    /// Whether `folder` is noted as the game's and still the same folder.
+    fn kept_here(&self, app: &str, folder: &Path) -> bool {
+        let note = self.kept(app);
+        let entries = note["folders"].as_array().into_iter().flatten();
+        entries
+            .filter(|entry| entry["path"] == json!(folder))
+            .any(|entry| {
+                let identity = entry["identity"].as_str();
+                identity.is_none_or(|identity| own_files::made_at(identity, folder))
+            })
+    }
+
+    /// Notes a folder that is the game's: a download started in it, an uninstall left the
+    /// player's files in it, or an earlier MyGS the game. A later install may go there.
+    fn keep_folder(&self, app: &str, folder: &Path) -> Result<()> {
+        crate::files::private_dir(&self.0.root.join("kept"))?;
+        let mut folders = self.kept(app)["folders"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        folders.retain(|entry| entry["path"] != json!(folder));
+        folders.push(json!({"path": folder, "identity": own_files::folder_identity(folder)}));
+        write_json(
+            &self.kept_note(app),
+            &json!({"version": 1, "folders": folders}),
+        )
     }
 
     pub(super) async fn execute_job(
@@ -365,7 +456,17 @@ impl EpicService {
         {
             let _guard = self.0.account_operation.lock().await;
             ensure!(!*cancel.borrow(), "Epic operation paused");
-            prepare_transfer(&self.0.root.join("legendary"), &transfer)?;
+            let canonical = self.0.root.join("legendary");
+            prepare_transfer(&canonical, &transfer)?;
+            if spec.kind == "install" && !canonical.join("installed.json").exists() {
+                // What a stopped run left is no installed game: Legendary would take it for one.
+                match std::fs::remove_file(transfer.join("installed.json")) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error.into());
+                    }
+                    _ => {}
+                }
+            }
             if let Some(base) = &base {
                 kept = self.note_new_folder(spec, base, &transfer)?;
             }
@@ -581,6 +682,9 @@ impl EpicService {
                 publish_transfer(&self.0.root.join("legendary"),transfer,spec)?;
                 let canonical=read_json::<BTreeMap<String,Value>>(&self.0.root.join("legendary/installed.json"))?.unwrap_or_default();
                 ensure!(!canonical.contains_key(&spec.app_name),"Epic registration publication did not finish; retry uninstall");
+            }
+            if plan.install_dir().is_dir() {
+                self.keep_folder(&spec.app_name, plan.install_dir())?;
             }
             plan.complete()?;
             Ok(Some(format!("Removed {} original files; kept modified files, untracked files and Windows environments",summary.removed)))
@@ -799,8 +903,164 @@ pub(super) fn publish_transfer(canonical: &Path, transfer: &Path, spec: &JobSpec
 
 #[cfg(test)]
 mod tests {
-    use super::files_lock;
-    use std::time::Duration;
+    use super::*;
+
+    struct Folders {
+        dir: tempfile::TempDir,
+        service: EpicService,
+    }
+
+    impl Folders {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("epic");
+            for app in ["one", "two"] {
+                let metadata = root.join("transfers").join(app).join("legendary/metadata");
+                std::fs::create_dir_all(&metadata).unwrap();
+                std::fs::create_dir_all(metadata.with_file_name("tmp")).unwrap();
+                std::fs::write(
+                    metadata.join(format!("{app}.json")),
+                    json!({"metadata": {"customAttributes": {"FolderName": {"value": "Game"}}}})
+                        .to_string(),
+                )
+                .unwrap();
+            }
+            let service = EpicService::new(root.clone(), root.join("unused"));
+            Self { dir, service }
+        }
+
+        /// What an install of `app` into `base` finds.
+        fn note(&self, app: &str, base: &str) -> Result<Option<PathBuf>> {
+            let spec = JobSpec {
+                app_name: app.into(),
+                kind: "install".into(),
+                install_dir: None,
+                platform: None,
+                target_version: None,
+                automatic: false,
+            };
+            let transfer = self.service.0.root.join("transfers").join(app);
+            let base = self.dir.path().join(base);
+            self.service
+                .note_new_folder(&spec, &base, &transfer.join("legendary"))
+        }
+
+        fn put(&self, path: &str) {
+            let path = self.dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "file").unwrap();
+        }
+
+        fn refused(&self, app: &str, base: &str) {
+            let error = self.note(app, base).unwrap_err();
+            let error = error.downcast_ref::<mygs_store_contract::StoreError>();
+            assert_eq!(
+                error.unwrap().code,
+                mygs_store_contract::codes::FOLDER_TAKEN
+            );
+        }
+    }
+
+    #[test]
+    fn an_install_goes_on_in_a_folder_it_began_in_and_never_into_someone_elses() {
+        let f = Folders::new();
+        f.put("heroic/Game/save");
+        f.refused("one", "heroic");
+        // A new folder.
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        f.put("a/Game/part");
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        // The unfinished download in `a` says nothing about another location.
+        f.refused("one", "heroic");
+        assert_eq!(f.note("one", "b").unwrap(), None);
+        f.put("b/Game/part");
+        assert_eq!(f.note("one", "b").unwrap(), None);
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        // The other game with that folder name.
+        f.refused("two", "a");
+        f.refused("two", "b");
+    }
+
+    #[test]
+    fn a_folder_that_was_there_empty_can_be_resumed_but_not_a_new_one_in_its_place() {
+        let f = Folders::new();
+        let folder = f.dir.path().join("c/Game");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(f.note("one", "c").unwrap(), None);
+        f.put("c/Game/part");
+        assert_eq!(f.note("one", "c").unwrap(), None);
+        std::fs::rename(&folder, f.dir.path().join("away")).unwrap();
+        f.put("c/Game/theirs");
+        f.refused("one", "c");
+    }
+
+    #[test]
+    fn a_download_an_older_version_paused_in_a_folder_that_was_there_goes_on() {
+        let f = Folders::new();
+        f.put("d/Game/part");
+        f.refused("one", "d");
+        f.put("epic/transfers/one/legendary/tmp/one.resume");
+        assert_eq!(f.note("one", "d").unwrap(), None);
+    }
+
+    #[test]
+    fn what_a_stopped_download_left_opens_no_other_folder() {
+        let f = Folders::new();
+        std::fs::create_dir_all(f.dir.path().join("c/Game")).unwrap();
+        assert_eq!(f.note("one", "c").unwrap(), None);
+        f.put("epic/transfers/one/legendary/tmp/one.resume");
+        f.put("heroic/Game/save");
+        f.refused("one", "heroic");
+    }
+
+    #[test]
+    fn a_job_in_another_location_does_not_make_a_folder_look_untouched() {
+        let f = Folders::new();
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        f.put("a/Game/part");
+        let spec = |base: &str| JobSpec {
+            app_name: "one".into(),
+            kind: "install".into(),
+            install_dir: Some(f.dir.path().join(base)),
+            platform: None,
+            target_version: None,
+            automatic: false,
+        };
+        let marker = f.service.partial_marker("one");
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let file = std::fs::File::options().write(true).open(&marker).unwrap();
+        file.set_modified(old).unwrap();
+        f.service.stamp_partial_marker(&spec("b"));
+        assert_eq!(marker.metadata().unwrap().modified().unwrap(), old);
+        // So a cancel leaves what another launcher put there since.
+        f.service.discard_partial(&spec("b")).unwrap();
+        assert!(f.dir.path().join("a/Game/part").exists());
+        f.service.stamp_partial_marker(&spec("a"));
+        assert!(marker.metadata().unwrap().modified().unwrap() > old);
+    }
+
+    #[test]
+    fn a_kept_folder_goes_to_one_game_and_damaged_notes_only_stop_a_take_over() {
+        let f = Folders::new();
+        f.put("MyGS/Store/Game/game.exe");
+        f.put("epic/transfers/two/partial-install.json");
+        f.refused("one", "MyGS/Store");
+        assert_eq!(f.note("one", "new").unwrap(), None);
+        std::fs::remove_file(f.dir.path().join("epic/transfers/two/partial-install.json")).unwrap();
+        let folder = f.dir.path().join("MyGS/Store/Game");
+        assert_eq!(f.note("one", "MyGS/Store").unwrap(), Some(folder.clone()));
+        assert_eq!(f.note("one", "MyGS/Store").unwrap(), Some(folder));
+        f.refused("two", "MyGS/Store");
+    }
+
+    #[test]
+    fn a_game_without_a_folder_name_is_looked_for_under_its_own() {
+        let f = Folders::new();
+        let metadata = "epic/transfers/one/legendary/metadata/one.json";
+        std::fs::write(f.dir.path().join(metadata), "{}").unwrap();
+        f.put("e/one/theirs");
+        f.refused("one", "e");
+    }
 
     /// A lock released a moment later is taken: a child forked on another thread holds a
     /// copy of the lock until its exec, so the next job on the same game must not fail.

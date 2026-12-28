@@ -861,6 +861,15 @@ pub fn store_error(error: anyhow::Error) -> StoreError {
         .with_detail(mygs_library::log::redact(&format!("{error:#}")).into_owned())
 }
 
+/// Other files are where the game would go; a download never writes over them.
+pub(crate) fn folder_there() -> StoreError {
+    StoreError::new(
+        ErrorCategory::Conflict,
+        codes::FOLDER_TAKEN,
+        "Files MyGS did not put there are in the game's folder. Choose another location",
+    )
+}
+
 /// `store_error` for an error the caller keeps (a host reply that still shows its whole
 /// text). The typed classes are read from the error; the text checks read the whole chain.
 pub fn store_error_of(error: &anyhow::Error) -> StoreError {

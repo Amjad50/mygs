@@ -790,7 +790,8 @@ pub(crate) fn job_error(error: &anyhow::Error) -> mygs_downloads::JobError {
     if matches!(
         error.downcast_ref::<EpicLaunchError>(),
         Some(EpicLaunchError::ThirdPartyStoreRequired | EpicLaunchError::MemoryRequired)
-    ) {
+    ) || error.is::<mygs_store_contract::StoreError>()
+    {
         return crate::store_error_of(error).into();
     }
     let cause = failure_diagnostic(error);

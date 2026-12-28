@@ -497,6 +497,24 @@ test("the second game of a shared app an earlier MyGS left gets its files too", 
   expect(await exists(f.sharedDir)).toBe(false);
 });
 
+test("a folder another Steam game has is never used for a shared app", async () => {
+  const f = await fixture();
+  await f.installGame("1");
+  await mkdir(f.sharedDir, { recursive: true });
+  const other = join(f.path, "steamapps", "appmanifest_9.acf");
+  for (const text of ['"AppState" { "appid" "9" "installdir" "shared tool" }', "damaged"]) {
+    await writeFile(other, text);
+    await expect(f.install("1")).rejects.toMatchObject({ code: "folder_taken" });
+  }
+  expect(await f.sharedRecord()).toBeUndefined();
+  await rm(other);
+  // Without one, a file that is not the depot's own is still not written over.
+  await writeFile(join(f.sharedDir, "file-32"), "theirs");
+  await f.installGame("2", true, { "32": { sharedinstall: "1", depotfromapp: "3" } });
+  await expect(f.install("2")).rejects.toMatchObject({ code: "folder_taken" });
+  expect(await readFile(join(f.sharedDir, "file-32"), "utf8")).toBe("theirs");
+});
+
 test("a failed take-over of a shared app records nothing, and it can be taken later", async () => {
   const f = await fixture();
   await f.installGame("1");

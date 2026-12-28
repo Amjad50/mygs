@@ -452,6 +452,7 @@ elif cmd=='sync-saves':
         print('[Core] INFO: Successfully completed savegame download.',file=sys.stderr)
 elif cmd=='import':
     (root/'installed.json').write_text(json.dumps({a[1]:{'app_name':a[1],'install_path':a[2]}}))
+    if (state/'hold-import').exists(): time.sleep(30)
 elif cmd=='install' and '--repair' in a and a[1]=='uninstalled':
     if (state/'fail-repair').exists():
         print('[cli] ERROR: connection reset',file=sys.stderr); sys.exit(1)
@@ -1424,6 +1425,22 @@ async fn a_game_an_earlier_mygs_left_is_recorded_and_checked() {
     let own = dir.path().join("Games/MyGS/Store");
     fs::create_dir_all(own.join("Kept")).unwrap();
     fs::write(own.join("Kept/save"), "mine").unwrap();
+    // The same folder where MyGS keeps no games of its own is someone else's.
+    let other = dir.path().join("Games/Store");
+    fs::create_dir_all(other.join("Kept")).unwrap();
+    fs::write(other.join("Kept/save"), "theirs").unwrap();
+    let refused = json!({"app_name":"uninstalled","install_dir":other});
+    service.request("epic.install", refused).await.unwrap();
+    let job = finished_job(&service).await;
+    assert_eq!(job["state"], "failed");
+    assert!(
+        job["message"]
+            .as_str()
+            .unwrap()
+            .contains("Choose another location")
+    );
+    assert!(commands().is_empty());
+    service.jobs.records_mut().clear();
     fs::write(legendary.join("fail-repair"), "").unwrap();
     let install = json!({"app_name":"uninstalled","install_dir":own});
     service
@@ -1452,6 +1469,60 @@ async fn a_game_an_earlier_mygs_left_is_recorded_and_checked() {
         json!(own.join("Kept"))
     );
     recorded_then_checked(commands());
+}
+
+#[tokio::test]
+async fn a_take_over_stopped_while_it_is_recorded_leaves_no_installed_game() {
+    let (dir, service) = fixture();
+    service
+        .request("epic.login", json!({"code":"fixture"}))
+        .await
+        .unwrap();
+    service.request("epic.sync", json!({})).await.unwrap();
+    let legendary = dir.path().join("epic/legendary");
+    fs::create_dir_all(legendary.join("metadata")).unwrap();
+    fs::write(
+        legendary.join("metadata/uninstalled.json"),
+        json!({"metadata":{"customAttributes":{"FolderName":{"value":"Kept"}}}}).to_string(),
+    )
+    .unwrap();
+    let own = dir.path().join("Games/MyGS/Store");
+    fs::create_dir_all(own.join("Kept")).unwrap();
+    fs::write(own.join("Kept/save"), "mine").unwrap();
+    fs::write(legendary.join("hold-import"), "").unwrap();
+    let started = service
+        .request(
+            "epic.install",
+            json!({"app_name":"uninstalled","install_dir":own}),
+        )
+        .await
+        .unwrap();
+    let transfer = dir.path().join("epic/transfers/uninstalled/legendary");
+    for _ in 0..500 {
+        if transfer.join("installed.json").exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(transfer.join("installed.json").exists());
+    service
+        .request("epic.cancel", json!({"job_id":started["id"]}))
+        .await
+        .unwrap();
+    service.jobs.records_mut().clear();
+    // Another location then, where Legendary ends without having installed anything.
+    fs::write(legendary.join("fast-no-install"), "").unwrap();
+    let elsewhere = dir.path().join("Other");
+    service
+        .request(
+            "epic.install",
+            json!({"app_name":"uninstalled","install_dir":elsewhere}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(finished_job(&service).await["state"], "failed");
+    assert!(!legendary.join("installed.json").exists());
+    assert_eq!(fs::read_to_string(own.join("Kept/save")).unwrap(), "mine");
 }
 
 #[tokio::test]

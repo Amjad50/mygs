@@ -684,6 +684,24 @@ fn a_game_an_earlier_mygs_left_is_checked_instead_of_refused() {
     fs::write(&other, json!({"version": 1, "path": folder}).to_string()).unwrap();
     assert_eq!(go().unwrap_err().code, codes::FOLDER_TAKEN);
     fs::remove_file(other).unwrap();
+    // Also an empty one, just made for the other game's first file.
+    let empty = library.join("Alpha Quest");
+    let away = f.dir.join("away");
+    fs::rename(&empty, &away).unwrap();
+    fs::create_dir(&empty).unwrap();
+    fs::create_dir_all(f.data().join("partial")).unwrap();
+    let marker = f.data().join("partial").join(BETA);
+    fs::write(&marker, json!({"version": 1, "path": empty}).to_string()).unwrap();
+    assert_eq!(go().unwrap_err().code, codes::FOLDER_TAKEN);
+    fs::remove_file(marker).unwrap();
+    fs::remove_dir(&empty).unwrap();
+    fs::rename(&away, &empty).unwrap();
+    // Nor is it taken while nile's record cannot be read.
+    let records = f.data().join("nile/installed.json");
+    let readable = fs::read(&records).unwrap();
+    fs::write(&records, "[{").unwrap();
+    assert_eq!(go().unwrap_err().code, codes::FOLDER_TAKEN);
+    fs::write(&records, readable).unwrap();
     // A crash after nile recorded the game, before the end of its check.
     f.mark("slow");
     let crashed = AmazonStore::new(f.data(), f.dir.join("nile"), f.vault.clone());
@@ -709,6 +727,19 @@ fn a_game_an_earlier_mygs_left_is_checked_instead_of_refused() {
         game(&f.store, ALPHA).unwrap().install,
         InstallState::NotInstalled
     );
+    // Another run of nile that writes its older records back during the check.
+    f.mark("linger");
+    let written = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !f.dir.join("recorded").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            fs::write(&records, "[]").unwrap();
+            fs::remove_file(f.dir.join("linger")).unwrap();
+        });
+        go()
+    });
+    assert!(written.is_err(), "no installed game, no success");
     let before = commands(&f).len();
     // A check that fails leaves the files, and no installed game.
     f.mark("nile-fail");

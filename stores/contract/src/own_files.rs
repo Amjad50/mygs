@@ -579,6 +579,16 @@ pub fn left_by_earlier(
     installed: impl IntoIterator<Item = PathBuf>,
     notes: &[PathBuf],
 ) -> bool {
+    in_games_folder(folder) && !of_another_game(folder, game, installed, notes)
+}
+
+/// Whether another game than `game` has `folder`, by the same facts as `left_by_earlier`.
+pub fn of_another_game(
+    folder: &Path,
+    game: &str,
+    installed: impl IntoIterator<Item = PathBuf>,
+    notes: &[PathBuf],
+) -> bool {
     let same = |other: &Path| {
         other == folder
             || matches!((other.canonicalize(), folder.canonicalize()), (Ok(a), Ok(b)) if a == b)
@@ -587,16 +597,15 @@ pub fn left_by_earlier(
         let read = std::fs::read(note).ok();
         let note = read.and_then(|note| serde_json::from_slice::<serde_json::Value>(&note).ok());
         note.is_none_or(|note| {
-            let entries = ["paths", "left_alone"].iter();
+            let entries = ["paths", "left_alone", "folders"].iter();
             let kept = entries.flat_map(|key| note[key].as_array().into_iter().flatten());
             kept.chain([&note])
                 .filter_map(|entry| entry.as_str().or_else(|| entry["path"].as_str()))
                 .any(|path| same(Path::new(path)))
         })
     };
-    in_games_folder(folder)
-        && !installed.into_iter().any(|other| same(&other))
-        && !notes
+    installed.into_iter().any(|other| same(&other))
+        || notes
             .iter()
             .filter_map(|folder| std::fs::read_dir(folder).ok())
             .flatten()

@@ -114,6 +114,23 @@ impl Worker {
         }
     }
 
+    /// Whether an earlier MyGS left `folder`; it is noted as this game's then, so that no other
+    /// game's download can take it. Refused when it is someone else's. The caller holds `claims`.
+    fn claim(&self, game: &str, folder: &Path) -> StoreResult<bool> {
+        let data = &self.inner.data;
+        if !data.may_fill(game, folder) {
+            return Err(crate::store::folder_there());
+        }
+        let left = !data.partial(game).exists()
+            && !own_files::is_empty_folder(folder)
+            && data.left_by_earlier(game, folder);
+        if left {
+            data.keep_folder(game, folder)
+                .map_err(failed("The download could not start"))?;
+        }
+        Ok(left)
+    }
+
     /// Has nile record the game in `folder`. `None` when stopped, false when it does not find the
     /// game there. The caller holds `installing`.
     fn import(
@@ -160,6 +177,10 @@ impl Worker {
         }
         drop(installing);
         self.inner.drop_forgotten();
+        // Another run of nile that began earlier may have written its older records back.
+        if matches!(ended, Ok(Some(JobOutcome::Completed(_)))) && data.record(game).is_none() {
+            return Err(again());
+        }
         ended
     }
 
@@ -191,16 +212,17 @@ impl Worker {
                 let dir = location.join(folder);
                 // A folder this download did not start is not downloaded over, except one an
                 // uninstall left with the player's files.
-                if !data.may_fill(game, &dir) {
-                    return Err(crate::store::folder_there());
-                }
-                if data.left_by_earlier(game, &dir)
-                    && dir.join("fuel.json").is_file()
-                    && !data.partial(game).exists()
-                    && let Some(ended) =
+                // Checked and noted in one step, for the same reason as `claim`.
+                let claims = || self.inner.claims.lock().unwrap_or_else(|e| e.into_inner());
+                let mut claimed = claims();
+                if self.claim(game, &dir)? && dir.join("fuel.json").is_file() {
+                    drop(claimed);
+                    if let Some(ended) =
                         self.take_over(game, &dir, payload.bytes, progress, stop)?
-                {
-                    return Ok(ended);
+                    {
+                        return Ok(ended);
+                    }
+                    claimed = claims();
                 }
                 // A cleanup that stopped halfway: only this marker still names what it left.
                 if data
@@ -232,6 +254,7 @@ impl Worker {
                     files::write(&data.partial(game), &started)
                         .map_err(failed("The download could not start"))?;
                 }
+                drop(claimed);
                 if data.record(game).is_none() {
                     data.forget_lists(game);
                 }
