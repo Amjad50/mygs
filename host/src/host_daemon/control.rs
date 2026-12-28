@@ -344,18 +344,6 @@ pub fn lan_address() -> Option<std::net::Ipv4Addr> {
     mygs_discovery::find::lan_address(&mygs_discovery::find::interfaces())
 }
 
-/// Every `ip:port` a paired device may reach this host at, LAN first and VPNs after
-/// (`mygs_discovery::find::usable_addresses`), at most six.
-pub fn reach_addresses(port: u16) -> Vec<String> {
-    let interfaces = mygs_discovery::find::interfaces();
-    let lan = mygs_discovery::find::lan_address(&interfaces).map(std::net::IpAddr::V4);
-    mygs_discovery::find::usable_addresses(&interfaces, lan)
-        .into_iter()
-        .take(6)
-        .map(|ip| std::net::SocketAddr::new(ip, port).to_string())
-        .collect()
-}
-
 /// The QUIC port the worker reports (`native.address` is `ip:port`), 0 when unknown.
 fn native_port(native: &Value) -> u16 {
     native["address"]

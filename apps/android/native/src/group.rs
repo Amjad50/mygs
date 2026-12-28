@@ -187,7 +187,10 @@ pub(crate) fn status(dir: &Path) -> Result<Value> {
             if let Some(member) = g.member(&id) {
                 row["certificate"] = json!(mss_transport::cursor::hex(&member.certificate));
             }
-            row["hints"] = json!(g.hints().devices.get(&id).cloned().unwrap_or_default());
+            // The app reads `addresses` and `reported`: what other members told goes with those.
+            let mut hints = g.hints().devices.get(&id).cloned().unwrap_or_default();
+            hints.reported.append(&mut hints.told);
+            row["hints"] = json!(hints);
         }
     }
     status["version"] = json!(version);
@@ -337,6 +340,7 @@ pub(crate) fn listen_stop() {
         return;
     };
     if let Some(listener) = listener {
+        lock(&station.group).set_serving(None);
         runtime().block_on(listener.stop());
     }
     let status = station.status(&Default::default(), false);

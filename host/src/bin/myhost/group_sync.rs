@@ -41,6 +41,7 @@ pub(crate) fn refusal(group: Option<&Group>, connection: &quinn::Connection) -> 
             reason: Some(mygs_store_contract::codes::NOT_MEMBER.into()),
             entry: None,
             past: Vec::new(),
+            reach: Default::default(),
         })
 }
 
@@ -68,12 +69,12 @@ pub(crate) async fn answer(
         let host = host.clone();
         tokio::spawn(async move {
             let mut h = host.lock().await;
-            let added = changed.added.clone();
+            let contact = changed.contact.clone();
             if let Err(error) = apply(&mut h, changed).await {
                 mygs_library::log::line("group", &format!("group change not applied: {error:#}"));
             }
             if let Some(station) = &h.management.station {
-                station.meet(&added);
+                station.meet(&contact);
             }
         });
     }
