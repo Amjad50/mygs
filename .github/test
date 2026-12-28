@@ -1,0 +1,27 @@
+#!/bin/bash
+# Runs one group of tests in the image of .github/Containerfile, as a user without rights: .github/test GROUP
+# Works on GitHub and on any Linux with Docker or Podman. What it builds is kept in CACHE (default: target/tests).
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+group=${1:?parts, host, desktop, tools, steam or style}
+engine=${ENGINE:-docker}
+image=${IMAGE:-ghcr.io/my-game-station/mygs-tests}
+cache=${CACHE:-$PWD/target/tests}
+mkdir -p "$cache"/{cargo,target,home,t}
+
+case $group in
+  parts) run='cargo test --locked --no-fail-fast --workspace --exclude mygs-host' ;;
+  host) run='cargo test --locked --no-fail-fast -p mygs-host' ;;
+  desktop) run='cargo test --locked --no-fail-fast --manifest-path apps/desktop-native/Cargo.toml' ;;
+  style) run='cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings' ;;
+  tools) run="python3 -m unittest discover -s tools -p 'test_*.py' && python3 -m unittest discover -s apps/desktop/tools -p 'test_*.py'" ;;
+  steam) run='cd stores/steam/helper && bun install --frozen-lockfile && bun test && bun run check' ;;
+  *) echo "no group $group"; exit 2 ;;
+esac
+
+# The tests start sandboxes of their own (bubblewrap), which the usual filters of a container forbid.
+"$engine" run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  --security-opt systempaths=unconfined --ulimit nofile=65536:65536 -v "$PWD:/src" -v "$cache:/cache" -w /src \
+  -e HOME=/cache/home -e TMPDIR=/cache/t -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
+  -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS="${JOBS:-}" -e CARGO_TERM_COLOR=always \
+  "$image" bash -euo pipefail -c "$run"

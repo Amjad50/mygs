@@ -1,0 +1,17 @@
+# What the tests of MyGS need. GitHub's tests run in this image, and .github/test runs them the same way anywhere else.
+FROM fedora:45
+# The upgrade first: the image and the packages may be of different days, and zstd refuses a library of another version.
+RUN dnf -y -q upgrade \
+ && dnf -y -q install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm \
+ && dnf -y -q install gcc gcc-c++ clang-devel cmake pkgconf-pkg-config python3 git curl openssl xz zstd unzip rsync file diffutils procps-ng \
+      util-linux which binutils squashfs-tools flatpak nodejs dbus-daemon bubblewrap iproute java-latest-openjdk-devel \
+      ffmpeg gstreamer1-plugin-libav gstreamer1-plugins-good pipewire libsecret libXres libXmu libavif \
+      gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel SDL3-devel libei-devel systemd-devel \
+      pulseaudio-libs-devel libxkbcommon-devel wayland-devel gtk3-devel webkit2gtk4.1-devel xz-devel glibc-devel.i686 libgcc.i686 \
+      google-noto-sans-fonts google-noto-sans-arabic-fonts \
+ && dnf clean all
+ENV RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:/usr/local/bin:/usr/bin:/usr/sbin
+RUN curl -fsSL https://sh.rustup.rs | CARGO_HOME=/opt/cargo sh -s -- -y -q --profile minimal -c rustfmt -c clippy && chmod -R a+rX /opt/rustup /opt/cargo
+RUN curl -fsSLo /root/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip \
+ && echo 'a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e  /root/bun.zip' | sha256sum -c --quiet \
+ && unzip -qj /root/bun.zip '*/bun' -d /usr/local/bin && rm /root/bun.zip
