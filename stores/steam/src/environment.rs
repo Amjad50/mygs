@@ -96,7 +96,10 @@ pub fn prepare_managed_install(
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            if let Err(error) = environments.create(&automatic, mygs_runners::WindowsArch::Win64) {
+            // The settings may be gone while the account's own setup for this game stayed.
+            let made =
+                environments.create_or_reconnect(&automatic, mygs_runners::WindowsArch::Win64);
+            if let Err(error) = made {
                 // Another completion can win creation; accept only its valid same identity.
                 environments
                     .record(&automatic)
@@ -117,12 +120,15 @@ pub fn prepare_managed_install(
     )
     .is_err()
     {
+        // Lost with the settings: a setup MyGS made under this name is this account's.
         ensure!(
-            std::fs::read_dir(&profile.prefix)?.all(|entry| entry.is_ok_and(|entry| entry
-                .file_name()
-                == "pfx"
-                && entry.file_type().is_ok_and(|kind| kind.is_symlink())
-                && std::fs::read_link(entry.path()).is_ok_and(|target| target == Path::new(".")))),
+            environments.holds_own_setup(&automatic, profile.architecture)?
+                || std::fs::read_dir(&profile.prefix)?.all(|entry| entry.is_ok_and(|entry| entry
+                    .file_name()
+                    == "pfx"
+                    && entry.file_type().is_ok_and(|kind| kind.is_symlink())
+                    && std::fs::read_link(entry.path())
+                        .is_ok_and(|target| target == Path::new(".")))),
             "This Windows environment contains progress without a verified Steam account binding. Review its account before using it"
         );
         crate::environment_account::bind_environment(
@@ -235,6 +241,53 @@ mod tests {
             Some(env)
         );
         assert_eq!(store.list().unwrap().len(), 1);
+    }
+    #[test]
+    fn a_setup_whose_settings_are_lost_is_used_again_by_its_own_account_only() {
+        let (temp, source, store, game) = fixture();
+        let config = source.parent().unwrap();
+        let env = prepare_managed_install(&source, &store, config, &game, ACCOUNT)
+            .unwrap()
+            .unwrap();
+        // The game ran, then the host lost everything but the data and the installation.
+        let prefix = store.load(&env).unwrap().prefix;
+        fs::create_dir(prefix.join("drive_c")).unwrap();
+        fs::write(
+            prefix.join("system.reg"),
+            "WINE REGISTRY Version 2\n#arch=win64\n",
+        )
+        .unwrap();
+        fs::write(prefix.join("drive_c/slot.sav"), "progress").unwrap();
+        let installs = fs::read(source.join("installs.json")).unwrap();
+        fs::remove_dir_all(config).unwrap();
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("installs.json"), installs).unwrap();
+        let store = EnvironmentStore::new(config.into(), temp.path().join("data"));
+        let other = "76561198000000001";
+        let own = prepare_managed_install(&source, &store, config, &game, other).unwrap();
+        assert_eq!(own, Some(format!("steam-account-{other}-123")));
+        assert!(
+            !store
+                .load(&own.unwrap())
+                .unwrap()
+                .prefix
+                .join("drive_c")
+                .exists()
+        );
+        fs::remove_file(config.join("compatibility-games.json")).unwrap();
+        let again = prepare_managed_install(&source, &store, config, &game, ACCOUNT).unwrap();
+        assert_eq!(again.as_deref(), Some(env.as_str()));
+        assert_eq!(store.load(&env).unwrap().prefix, prefix);
+        assert_eq!(
+            fs::read(prefix.join("drive_c/slot.sav")).unwrap(),
+            b"progress"
+        );
+        assert_eq!(
+            crate::environment_account::bound_account(&source, &env)
+                .unwrap()
+                .as_deref(),
+            Some(ACCOUNT)
+        );
     }
     #[test]
     fn a_selected_shared_environment_is_bound_on_first_use() {

@@ -85,6 +85,8 @@ moves in [design](design.md).
 - Progress is never silently replaced. MyGS keeps a backup before it changes a side.
 - Steam and Epic cloud saves sync before play and after it. A failed upload is kept and tried again.
 - When two sides changed, the newest is kept with a backup of the other, or you are asked, as the store's rules allow.
+- When a host has lost its settings but kept its data, a store game's own Windows setup is used again with the saves in it.
+  A Steam game takes only the setup of the signed-in account.
 - For a recompiled game, saves of another install can be brought over.
 
 ## Streaming

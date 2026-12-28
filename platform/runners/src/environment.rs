@@ -280,6 +280,36 @@ fn half_made(prefix: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// A setup MyGS made earlier and a game ran in: a real folder of this user with the `pfx` link only
+/// MyGS makes, a Windows drive, and a registry of `architecture`.
+fn made_earlier(prefix: &Path, architecture: WindowsArch) -> Result<bool> {
+    let folder = |path: &Path| {
+        fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.is_dir() && meta.uid() == unsafe { libc::geteuid() })
+    };
+    if !folder(prefix)
+        || !folder(&prefix.join("drive_c"))
+        || !fs::read_link(prefix.join("pfx")).is_ok_and(|to| to == Path::new("."))
+    {
+        return Ok(false);
+    }
+    let registry = prefix.join("system.reg");
+    if !fs::symlink_metadata(&registry).is_ok_and(|meta| meta.is_file()) {
+        return Ok(false);
+    }
+    let mut head = Vec::new();
+    fs::File::open(registry)?
+        .take(4096)
+        .read_to_end(&mut head)?;
+    let arch: &[u8] = match architecture {
+        WindowsArch::Win64 => b"#arch=win64",
+        WindowsArch::Win32 => b"#arch=win32",
+    };
+    Ok(head
+        .split(|byte| *byte == b'\n')
+        .any(|line| line.trim_ascii() == arch))
+}
+
 #[derive(Debug, Clone)]
 pub struct EnvironmentStore {
     pub(crate) root: PathBuf,
@@ -419,6 +449,42 @@ impl EnvironmentStore {
         let _lock = private_lock(&self.root)?;
         self.create_locked(&path, id, architecture, None)
     }
+    /// The game's own environment `id`, made when there is none. One that MyGS made earlier and
+    /// lost the record of (its settings are gone, its data stayed) is recorded again with
+    /// everything in it, the player's saves too; nothing in it is touched. Only for an `id` that
+    /// MyGS itself derives from the game: the name is what tells whose setup it is.
+    pub fn create_or_reconnect(
+        &self,
+        id: &str,
+        architecture: WindowsArch,
+    ) -> Result<EnvironmentProfile> {
+        ensure!(
+            !crate::shared_environment(id),
+            "Environment identity is reserved for extensions"
+        );
+        let path = self.path(id)?;
+        let _lock = private_lock(&self.root)?;
+        let prefix = self.prefixes.join(id);
+        if path.try_exists()?
+            || self.pending_record(id)?.is_some()
+            || !made_earlier(&prefix, architecture)?
+        {
+            return self.create_locked(&path, id, architecture, None);
+        }
+        safe_absolute(&self.prefixes)?;
+        private_dir(&self.prefixes)?;
+        let profile = self.record_new(id, prefix, architecture, None)?;
+        mygs_library::log::line(
+            "environment",
+            &format!("setup made earlier is used again environment={id}"),
+        );
+        Ok(profile)
+    }
+    /// Whether the folder of environment `id` is a whole setup that MyGS made (`made_earlier`).
+    pub fn holds_own_setup(&self, id: &str, architecture: WindowsArch) -> Result<bool> {
+        self.path(id)?;
+        made_earlier(&self.prefixes.join(id), architecture)
+    }
     /// The shared environment `id` (`ext-...`), made for `owner` when missing. A record without
     /// an owner is given this one. The caller compares the returned owner with its own.
     pub fn ensure_shared(&self, id: &str, owner: &str) -> Result<EnvironmentRecord> {
@@ -466,6 +532,16 @@ impl EnvironmentStore {
         for folder in [&prefix, &self.prefixes] {
             fs::File::open(folder)?.sync_all()?;
         }
+        self.record_new(id, prefix, architecture, owner)
+    }
+    /// The first record of the setup in `prefix`.
+    fn record_new(
+        &self,
+        id: &str,
+        prefix: PathBuf,
+        architecture: WindowsArch,
+        owner: Option<&str>,
+    ) -> Result<EnvironmentProfile> {
         let profile = EnvironmentProfile {
             id: id.into(),
             name: None,
@@ -474,7 +550,7 @@ impl EnvironmentStore {
             components: Default::default(),
             state: EnvironmentState::Ready,
         };
-        // Only now is it sure that no setup with files of its own has this name.
+        // Only now is it sure that no recorded setup has this name.
         self.keep_earlier_copies(id)?;
         self.write(&EnvironmentRecord {
             profile: profile.clone(),
