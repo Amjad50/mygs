@@ -1689,6 +1689,7 @@
   "We found {n} games#one": "عثرنا على لعبة واحدة",
   "We found {n} games#two": "عثرنا على لعبتين",
   "Not sure": "غير مؤكد",
+  "Cloud saves could not be fetched": "تعذّر جلب الحفظ السحابي",
   "Signed in": "تم تسجيل الدخول",
   "{name} group": "مجموعة {name}",
   "1 device": "جهاز واحد",

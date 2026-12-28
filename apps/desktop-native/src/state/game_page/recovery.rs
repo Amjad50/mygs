@@ -129,7 +129,7 @@ fn side(v: &Value, field: &str) -> String {
     if let Some(t) = v[field].as_u64().filter(|t| *t <= 253_402_300_799) {
         format!(
             "{} · {size}",
-            crate::state::game_panel::source::backup_date(&json!({"created":t}))
+            crate::state::local_date::backup_date(&json!({"created":t}))
         )
     } else {
         size

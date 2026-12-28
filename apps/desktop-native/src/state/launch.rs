@@ -131,6 +131,8 @@ pub struct LaunchState {
     pub note: Option<Note>,
     /// The game plays offline (Epic).
     pub offline: bool,
+    /// The cloud has saves that could not be fetched: the game starts without them.
+    pub saves_missing: bool,
     /// "Update and play": the update runs first; `progress` is 0 to 1 when known.
     pub updating: bool,
     pub progress: Option<f64>,
@@ -147,6 +149,7 @@ pub fn start_launch(game: &str, generation: Option<u64>) -> LaunchState {
         choice: None,
         note: None,
         offline: false,
+        saves_missing: false,
         updating: false,
         progress: None,
     }
@@ -206,6 +209,8 @@ pub fn advance(state: &LaunchState, update: &Value) -> LaunchState {
         stages,
         note,
         offline: state.offline || update["offline"] == true,
+        saves_missing: stage != "playing"
+            && (state.saves_missing || update["saves"] == "not_fetched"),
         ..state.clone()
     }
 }
@@ -254,11 +259,15 @@ pub fn status_line(state: &LaunchState) -> (String, Option<String>) {
     }
     let label = stage_label(state.shown);
     // The host's note is about its own step.
-    let text = match state.note.filter(|_| !state.behind()) {
+    let mut text = match state.note.filter(|_| !state.behind()) {
         Some(Note::Slow) => format!("{label} · {}", tr("Slow to answer")),
         Some(Note::Repeat) => again(state.stage).to_owned(),
         None => label.to_owned(),
     };
+    // Beside the step: the room under Play has no second line for it.
+    if state.saves_missing {
+        text = format!("{text} · {}", tr("Cloud saves could not be fetched"));
+    }
     (text, state.offline.then(|| tr("Offline").to_owned()))
 }
 
@@ -636,6 +645,24 @@ mod tests {
             None
         );
         assert_eq!(advance(&state, &json!({"phase": "starting"})).note, None);
+    }
+
+    #[test]
+    fn saves_that_were_not_fetched_are_told_until_the_game_plays() {
+        let line = |state: &LaunchState| status_line(&state.caught_up()).0;
+        let start = start_launch("g", None);
+        let stages = ["checking", "syncing_saves", "starting_game", "playing"];
+        let quiet = json!({"stage": "syncing_saves", "stages": stages, "saves": null});
+        let quiet = advance(&start, &quiet);
+        assert_eq!(line(&quiet), "Syncing saves");
+        let told = json!({"stage": "syncing_saves", "saves": "not_fetched"});
+        let state = advance(&quiet, &told);
+        let words = "Cloud saves could not be fetched";
+        assert_eq!(line(&state), format!("Syncing saves \u{b7} {words}"));
+        let state = advance(&state, &json!({"stage": "starting_game"}));
+        assert_eq!(line(&state), format!("Starting game \u{b7} {words}"));
+        let state = advance(&state, &json!({"stage": "playing", "saves": "not_fetched"}));
+        assert_eq!(line(&state), "Playing");
     }
 
     #[test]
