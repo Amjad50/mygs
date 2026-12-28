@@ -459,7 +459,7 @@ impl EnvironmentStore {
     /// lost the record of (its settings are gone, its data stayed) is recorded again with
     /// everything in it, the player's saves too; nothing in it is touched. Only for an `id` that
     /// MyGS itself derives from the game: the name is what tells whose setup it is. Where a reset
-    /// of it stopped, the saves it had moved aside come back, and the setup asks for a reset.
+    /// of it stopped, the setup asks for a reset, which brings back the saves moved aside.
     pub fn create_or_reconnect(
         &self,
         id: &str,
@@ -482,9 +482,7 @@ impl EnvironmentStore {
         safe_absolute(&self.prefixes)?;
         private_dir(&self.prefixes)?;
         let state = if stopped_reset {
-            // The saves first: without a record this is done again.
             fs::create_dir_all(&prefix)?;
-            self.put_back_reset_saves(id)?;
             EnvironmentState::RecoveryRequired
         } else {
             EnvironmentState::Ready
@@ -495,13 +493,6 @@ impl EnvironmentStore {
             &format!("setup made earlier is used again environment={id}"),
         );
         Ok(profile)
-    }
-    /// Whether the folder of environment `id` is a whole setup that MyGS made (`made_earlier`).
-    pub fn holds_own_setup(&self, id: &str, architecture: WindowsArch) -> Result<bool> {
-        match self.own_prefix(id)? {
-            Some(prefix) => made_earlier(&prefix, architecture),
-            None => Ok(false),
-        }
     }
     /// The shared environment `id` (`ext-...`), made for `owner` when missing. A record without
     /// an owner is given this one. The caller compares the returned owner with its own.

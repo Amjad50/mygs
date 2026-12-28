@@ -90,6 +90,9 @@ pub fn prepare_managed_install(
     // A previous interrupted completion can leave the empty registered environment.
     // Never reset it or replace existing files. The name binds account and AppID.
     match environments.record(&automatic) {
+        // One recorded again may wait for a reset. It is bound and selected all the same, or the
+        // player could not reset it.
+        Ok(record) if record.reconnected => {}
         Ok(record) => record.profile.ensure_ready()?,
         Err(error)
             if error
@@ -110,7 +113,8 @@ pub fn prepare_managed_install(
         }
         Err(error) => return Err(error),
     }
-    let profile = environments.load(&automatic)?;
+    let record = environments.record(&automatic)?;
+    let profile = record.profile;
     if crate::environment_account::validate_environment(
         source_root,
         &automatic,
@@ -122,7 +126,7 @@ pub fn prepare_managed_install(
     {
         // Lost with the settings: a setup MyGS made under this name is this account's.
         ensure!(
-            environments.holds_own_setup(&automatic, profile.architecture)?
+            record.reconnected
                 || std::fs::read_dir(&profile.prefix)?.all(|entry| entry.is_ok_and(|entry| entry
                     .file_name()
                     == "pfx"
@@ -163,6 +167,7 @@ pub fn prepare_managed_install(
             },
             mygs_library::progress::Established::Install,
         )?;
+        environments.load(environment_id)?.ensure_ready()?;
     }
     Ok(selected)
 }
@@ -287,6 +292,50 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some(ACCOUNT)
+        );
+    }
+    #[test]
+    fn a_lost_setup_whose_reset_stopped_can_be_reset_and_then_starts() {
+        let (temp, source, store, game) = fixture();
+        let config = source.parent().unwrap();
+        let env = format!("steam-account-{ACCOUNT}-123");
+        let prefixes = temp.path().join("data/environments");
+        let aside = prefixes.join(format!(".reset-{env}/steamuser/AppData"));
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join("slot.sav"), "progress").unwrap();
+        // Selected, so that the player can reset it, and refused until then.
+        for _ in 0..2 {
+            assert!(prepare_managed_install(&source, &store, config, &game, ACCOUNT).is_err());
+            let id = mygs_library::sha256_hex("steam:123");
+            let selected = game_settings(config, &id).unwrap().environment_id;
+            assert_eq!(selected.as_deref(), Some(env.as_str()));
+        }
+        store.reset(&env).unwrap();
+        assert_eq!(
+            prepare_managed_install(&source, &store, config, &game, ACCOUNT).unwrap(),
+            Some(env.clone())
+        );
+        let save = prefixes
+            .join(&env)
+            .join("drive_c/users/steamuser/AppData/slot.sav");
+        assert_eq!(fs::read_to_string(save).unwrap(), "progress");
+        let account = crate::environment_account::bound_account(&source, &env).unwrap();
+        assert_eq!(account.as_deref(), Some(ACCOUNT));
+    }
+    /// The host stopped after the record and before the account's binding.
+    #[test]
+    fn a_lost_setup_recorded_but_not_yet_bound_is_finished() {
+        let (temp, source, store, game) = fixture();
+        let config = source.parent().unwrap();
+        let env = format!("steam-account-{ACCOUNT}-123");
+        let prefix = temp.path().join("data/environments").join(&env);
+        fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::os::unix::fs::symlink(".", prefix.join("pfx")).unwrap();
+        fs::write(prefix.join("system.reg"), "#arch=win64\n").unwrap();
+        store.create_or_reconnect(&env, WindowsArch::Win64).unwrap();
+        assert_eq!(
+            prepare_managed_install(&source, &store, config, &game, ACCOUNT).unwrap(),
+            Some(env)
         );
     }
     #[test]

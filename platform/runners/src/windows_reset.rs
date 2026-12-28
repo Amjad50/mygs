@@ -41,12 +41,6 @@ impl EnvironmentStore {
         self.prefixes.join(format!(".reset-{id}"))
     }
 
-    /// The saves a stopped reset of `id` moved aside go back into its prefix. The caller holds the
-    /// registry's lock and knows that nothing uses the setup.
-    pub(crate) fn put_back_reset_saves(&self, id: &str) -> Result<()> {
-        put_back(&self.prefixes.join(id), &self.reset_folder(id))
-    }
-
     /// Whether a stopped reset still holds saves of `id`.
     pub(crate) fn holds_reset_saves(&self, id: &str) -> Result<bool> {
         for user in real_dirs(&self.reset_folder(id))? {
@@ -144,6 +138,8 @@ impl EnvironmentStore {
             record.profile.state = EnvironmentState::Ready;
             record.runner_binding = None;
             record.runner_layout = None;
+            // A new setup now: no earlier tool made it.
+            record.reconnected = false;
         } else {
             record.profile.state = EnvironmentState::RecoveryRequired;
         }

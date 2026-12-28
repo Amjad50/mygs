@@ -457,10 +457,10 @@ fn a_whole_setup_without_its_record_is_used_again_and_nothing_else_is() {
     assert!(prefixes.join("game-new/pfx").exists());
 }
 
-/// The settings were lost while a reset had the saves aside: they come back, and the setup is
-/// never started without them.
+/// The settings were lost while a reset had the saves aside: the setup is never started
+/// without them.
 #[test]
-fn a_setup_whose_reset_stopped_gets_its_saves_back_and_asks_for_a_reset() {
+fn a_setup_whose_reset_stopped_asks_for_a_reset_that_brings_its_saves_back() {
     for whole in [true, false] {
         let temp = tempfile::tempdir().unwrap();
         let store = EnvironmentStore::new(temp.path().join("config"), temp.path().join("data"));
@@ -478,12 +478,12 @@ fn a_setup_whose_reset_stopped_gets_its_saves_back_and_asks_for_a_reset() {
             .create_or_reconnect("game-r", WindowsArch::Win64)
             .unwrap();
         assert!(again.ensure_ready().is_err());
-        let save = prefix.join("drive_c/users/steamuser/AppData/slot.sav");
-        assert_eq!(fs::read_to_string(&save).unwrap(), "progress");
-        assert!(!prefixes.join(".reset-game-r").exists());
-        // The reset the player is asked for keeps them and makes the setup usable.
+        assert!(aside.join("slot.sav").exists());
         store.reset("game-r").unwrap();
         store.load("game-r").unwrap().ensure_ready().unwrap();
+        assert!(!store.record("game-r").unwrap().reconnected);
+        assert!(!prefixes.join(".reset-game-r").exists());
+        let save = prefix.join("drive_c/users/steamuser/AppData/slot.sav");
         assert_eq!(fs::read_to_string(&save).unwrap(), "progress");
     }
 }
