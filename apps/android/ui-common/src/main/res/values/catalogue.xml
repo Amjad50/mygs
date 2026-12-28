@@ -893,6 +893,13 @@
   <item>@string/s_1_hour</item>
   <item>@string/s_2_hours</item>
   <item>@string/s_4_hours</item>
+  <item>@string/s_start_after</item>
+  <item>@string/s_the_screensaver_starts_after_this_long_without_a_button_press</item>
+  <item>@string/s_2_minutes</item>
+  <item>@string/s_5_minutes</item>
+  <item>@string/s_10_minutes</item>
+  <item>@string/s_15_minutes</item>
+  <item>@string/s_30_minutes</item>
   <item>@string/s_remove_s_from_the_s_group</item>
   <item>@string/s_remove_from_group</item>
   <item>@string/s_removed_from_the_group</item>

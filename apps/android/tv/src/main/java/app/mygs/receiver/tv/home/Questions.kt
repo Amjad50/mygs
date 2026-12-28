@@ -237,7 +237,7 @@ internal fun QuestionToast(app:TvApp,modifier:Modifier){
  val id=when(toast){is AskToast.Question->toast.ask.key;is AskToast.Join->toast.ask.request;null->null}
  val onPage=toast is AskToast.Join&&joinIsOnPage(nav.top)
  LaunchedEffect(onPage,id){if(onPage)asks.toastLeft()}
- val seen=toast!=null&&!onPage&&bannerRoom(nav)&&asks.window==null&&!asks.numbers
+ val seen=toast!=null&&!onPage&&bannerRoom(nav)&&app.saver.since==null&&asks.window==null&&!asks.numbers
  val time=remember{ToastTime()}
  val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
  // Behind another app or in standby its time stands still.

@@ -81,7 +81,7 @@ fun homePage(app:TvApp,context:android.content.Context,names:Map<String,String>,
    // Read now: opening Settings may just have given an unused right back.
    Standby.active(context)->launcher.changeTurnOffAfter(v)
    else->askAdmin(v)
-  }})
+  }},ownScreensaver=app.saver.used)
 }
 
 /** The categories the host describes on the TV, by page id (host-described UI stage 1). */
