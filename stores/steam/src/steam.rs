@@ -1284,6 +1284,7 @@ pub(crate) fn kept_games(library: &Path) -> Vec<mygs_store_contract::KeptGame> {
             folder: game.directory,
             game: Some(game.app_id),
             title: Some(game.name),
+            real: None,
         })
         .collect()
 }

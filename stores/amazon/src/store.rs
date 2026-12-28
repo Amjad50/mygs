@@ -626,9 +626,9 @@ impl Store for AmazonStore {
 
     fn name_kept(&self, mut kept: Vec<KeptGame>) -> Vec<KeptGame> {
         let data = &self.inner.data;
-        let mut own = kept::noted_folders(&data.partial_dir());
-        own.extend(kept::noted_folders(&data.0.join("kept")));
-        kept.retain(|found| !own.contains(&found.folder));
+        let mut own = kept::unfinished_folders(&data.partial_dir());
+        own.extend(kept::uninstalled_folders(&data.0.join("kept")));
+        kept.retain(|found| !own.iter().any(|own| found.is_in(own)));
         let owned = self.inner.owned();
         let names: Vec<_> = owned
             .iter()

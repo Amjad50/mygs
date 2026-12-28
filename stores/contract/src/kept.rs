@@ -10,6 +10,24 @@ pub struct KeptGame {
     /// Its id in the store, once that can be told (`Store::name_kept`).
     pub game: Option<String>,
     pub title: Option<String>,
+    /// Where `folder` really is, when a link leads there (the host fills it in). A store's
+    /// records can have either.
+    pub real: Option<PathBuf>,
+}
+
+impl KeptGame {
+    pub fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            game: None,
+            title: None,
+            real: None,
+        }
+    }
+
+    pub fn is_in(&self, folder: &Path) -> bool {
+        self.folder == folder || self.real.as_deref() == Some(folder)
+    }
 }
 
 /// How far below its folder a game's program may lie, and how many entries are looked at.
@@ -60,31 +78,43 @@ pub fn unnamed_games(folder: &Path) -> Vec<KeptGame> {
     let folders = game_folders(folder).into_iter();
     folders
         .filter(|folder| holds_program(folder))
-        .map(|folder| KeptGame {
-            folder,
-            game: None,
-            title: None,
-        })
+        .map(KeptGame::new)
         .collect()
 }
 
-/// The folders in a store's own notes, one JSON file per game in `notes`: a download that has not
-/// ended, or files that an uninstall kept. They are no game of an earlier MyGS.
-pub fn noted_folders(notes: &Path) -> Vec<PathBuf> {
+/// The entries in a store's own notes, one JSON file per game in `notes`.
+fn entries(notes: &Path) -> Vec<serde_json::Value> {
     let files = std::fs::read_dir(notes).into_iter().flatten().flatten();
     let notes = files.filter_map(|file| {
         serde_json::from_slice::<serde_json::Value>(&std::fs::read(file.path()).ok()?).ok()
     });
     let mut out = Vec::new();
     for note in notes {
-        let lists = ["folders", "left_alone", "paths"].iter();
-        let entries = lists.flat_map(|key| note[key].as_array().into_iter().flatten());
-        let paths = entries
-            .chain([&note])
-            .filter_map(|entry| entry.as_str().or_else(|| entry["path"].as_str()));
-        out.extend(paths.map(PathBuf::from));
+        for list in ["folders", "left_alone"] {
+            out.extend(note[list].as_array().cloned().unwrap_or_default());
+        }
+        out.push(note);
     }
     out
+}
+
+fn path(entry: &serde_json::Value) -> Option<PathBuf> {
+    entry["path"].as_str().map(PathBuf::from)
+}
+
+/// The folders of downloads that have not ended: `notes` holds one marker per game.
+pub fn unfinished_folders(notes: &Path) -> Vec<PathBuf> {
+    entries(notes).iter().filter_map(path).collect()
+}
+
+/// The folders in which an uninstall kept files of the player: those are no game any more.
+/// A folder noted for another reason, such as a take-over that failed, still holds one.
+pub fn uninstalled_folders(notes: &Path) -> Vec<PathBuf> {
+    let entries = entries(notes).into_iter();
+    entries
+        .filter(|entry| entry["uninstalled"] == true)
+        .filter_map(|entry| path(&entry))
+        .collect()
 }
 
 /// Names each folder after the one game of `names` (game id, folder name) that downloads into a
@@ -127,29 +157,42 @@ mod tests {
     }
 
     #[test]
-    fn the_folders_in_every_kind_of_note_are_read() {
+    fn a_failed_take_over_stays_a_game_and_an_uninstall_leaves_none() {
         let dir = tempfile::tempdir().unwrap();
         put(dir.path().join("damaged.json"));
         for (name, note) in [
             ("a", r#"{"path": "/a"}"#),
-            ("b", r#"{"folders": [{"path": "/b"}]}"#),
-            ("c", r#"{"left_alone": [{"path": "/c"}], "paths": ["/d"]}"#),
+            (
+                "b",
+                r#"{"folders": [{"path": "/b", "uninstalled": true}, {"path": "/c"}]}"#,
+            ),
+            (
+                "d",
+                r#"{"left_alone": [{"path": "/d", "uninstalled": true}], "paths": ["/e"]}"#,
+            ),
         ] {
             std::fs::write(dir.path().join(name), note).unwrap();
         }
-        let mut found = noted_folders(dir.path());
+        let mut found = uninstalled_folders(dir.path());
         found.sort();
-        assert_eq!(found, ["/a", "/b", "/c", "/d"].map(PathBuf::from));
-        assert!(noted_folders(&dir.path().join("missing")).is_empty());
+        assert_eq!(found, ["/b", "/d"].map(PathBuf::from));
+        assert!(unfinished_folders(dir.path()).contains(&"/a".into()));
+        assert!(uninstalled_folders(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn a_folder_is_the_same_by_its_own_path_and_by_the_real_one() {
+        let mut game = KeptGame::new("/home/me/Game".into());
+        assert!(!game.is_in(Path::new("/var/home/me/Game")));
+        game.real = Some("/var/home/me/Game".into());
+        assert!(
+            game.is_in(Path::new("/var/home/me/Game")) && game.is_in(Path::new("/home/me/Game"))
+        );
     }
 
     #[test]
     fn a_folder_name_two_games_share_names_neither() {
-        let game = |name: &str| KeptGame {
-            folder: Path::new("/MyGS/Store").join(name),
-            game: None,
-            title: None,
-        };
+        let game = |name: &str| KeptGame::new(Path::new("/MyGS/Store").join(name));
         let mut kept = [game("Alone"), game("Shared"), game("Unknown")];
         let names = [("a", "Alone"), ("b", "Shared"), ("c", "Shared")]
             .map(|(id, folder)| (id.to_owned(), folder.to_owned()));

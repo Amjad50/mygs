@@ -197,6 +197,7 @@ fn kept_game(folder: PathBuf) -> Option<KeptGame> {
         folder,
         game: Some(id.to_owned()),
         title: info["name"].as_str().map(str::to_owned),
+        real: None,
     })
 }
 

@@ -107,7 +107,7 @@ impl KeptGames {
                         || game
                             .installations
                             .iter()
-                            .any(|copy| copy.path == found.folder))
+                            .any(|copy| found.is_in(&copy.path)))
             })
         };
         let mut all = lock(&self.found);
@@ -124,7 +124,9 @@ impl KeptGames {
                 now = store.name_kept(now);
                 now.retain(|found| !installed(found));
             }
-            now.retain(|found| seen.insert(found.folder.clone()));
+            now.retain(|found| {
+                seen.insert(found.real.clone().unwrap_or_else(|| found.folder.clone()))
+            });
             for found in &now {
                 if let Some(game) = &found.game {
                     named
@@ -165,11 +167,10 @@ fn search(shared: &Arc<Shared>, changed: bool) {
     let search = Running::new(&stores);
     let weak = Arc::downgrade(shared);
     let runtime = tokio::runtime::Handle::current();
+    // Waits for the reload: never call it on one of the runtime's own threads.
     let reload = Arc::new(move || {
         if let Some(shared) = weak.upgrade() {
-            runtime.spawn(async move {
-                super::stores::reload_library(&shared, "kept-games").await;
-            });
+            runtime.block_on(super::stores::reload_library(&shared, "kept-games"));
         }
     });
     std::thread::spawn(move || {
@@ -180,10 +181,10 @@ fn search(shared: &Arc<Shared>, changed: bool) {
         std::thread::spawn(move || {
             let _ = tx.send(places(&inputs, &registry));
         });
-        if let Ok(places) = rx.recv_timeout(LIMIT) {
-            look(&stores, places, LIMIT, reload.clone());
-        }
-        if changed {
+        let places = rx.recv_timeout(LIMIT).ok();
+        let any = places.is_some_and(|places| look(&stores, places, LIMIT, reload.clone()));
+        // Before the search counts as ended: the library then holds what was found.
+        if any || changed {
             reload();
         }
         drop(search);
@@ -205,13 +206,14 @@ impl Drop for Running {
     }
 }
 
-/// Asks every store about its places, each on a thread of its own, for at most `limit`.
+/// Asks every store about its places, each on a thread of its own, for at most `limit`, and answers
+/// whether any holds games. `late` is called for one that finds some after that.
 fn look(
     stores: &Arc<StoreRegistry>,
     places: Vec<Place>,
     limit: Duration,
-    reload: Arc<dyn Fn() + Send + Sync>,
-) {
+    late: Arc<dyn Fn() + Send + Sync>,
+) -> bool {
     {
         let mut found = lock(&stores.kept().found);
         let mut before = std::mem::take(&mut *found);
@@ -226,7 +228,7 @@ fn look(
     let (tx, rx) = mpsc::channel();
     let asked = places.len();
     for place in places {
-        let (stores, tx, reload) = (stores.clone(), tx.clone(), reload.clone());
+        let (stores, tx, late) = (stores.clone(), tx.clone(), late.clone());
         std::thread::spawn(move || {
             let (id, folder) = (&place.store, &place.folder);
             let mut games = if folder.is_dir() {
@@ -235,11 +237,9 @@ fn look(
             } else {
                 Vec::new()
             };
-            // As the stores' own records have it, where a link leads to the games folder.
             for game in &mut games {
-                if let Ok(real) = game.folder.canonicalize() {
-                    game.folder = real;
-                }
+                let real = game.folder.canonicalize().ok();
+                game.real = real.filter(|real| *real != game.folder);
             }
             let some = !games.is_empty();
             if some {
@@ -250,7 +250,7 @@ fn look(
             }
             stores.kept().set(&place, games);
             if tx.send(some).is_err() && some {
-                reload();
+                late();
             }
         });
     }
@@ -265,9 +265,7 @@ fn look(
             }
         }
     }
-    if any {
-        reload();
-    }
+    any
 }
 
 /// Where the built-in stores' games of an earlier MyGS can be: in every game location, in the
@@ -286,6 +284,8 @@ fn places(inputs: &LibraryInputs, registry: &StoreRegistry) -> Vec<Place> {
         .collect();
     roots.extend(locations.entries.iter().map(|entry| entry.path.clone()));
     roots.push(default);
+    // A drive the owner has listed is theirs down to its last folder.
+    let owned = |root: &Path| roots.iter().any(|listed| root.starts_with(listed));
     let mut places: Vec<Place> = Vec::new();
     for (store, folder) in builtin_games_folders() {
         let own = locations.sources.get(store).cloned();
@@ -294,7 +294,9 @@ fn places(inputs: &LibraryInputs, registry: &StoreRegistry) -> Vec<Place> {
             .chain(roots.iter().map(|root| root.join(folder)));
         let drives = drives(&mounts).map(|drive| drive.join("Games/MyGS"));
         let all = listed.map(|path| (path, None));
-        for (path, unlisted) in all.chain(drives.map(|root| (root.join(folder), Some(root)))) {
+        for (path, unlisted) in all
+            .chain(drives.map(|root| (root.join(folder), Some(root).filter(|root| !owned(root)))))
+        {
             if !places
                 .iter()
                 .any(|place| place.store == store && place.folder == path)
@@ -326,7 +328,6 @@ mod tests {
     use super::*;
     use crate::host_daemon::store_registry::HostPolicy;
     use mygs_store_contract::testing::TestStore;
-    use std::sync::atomic::AtomicBool;
 
     fn stores() -> (Arc<StoreRegistry>, TestStore) {
         let store = TestStore::new();
@@ -359,16 +360,13 @@ mod tests {
         put(&second.join("unknown"));
         let (stores, store) = stores();
         store.set_install("alpha", InstallState::NotInstalled);
-        let reloaded = Arc::new(AtomicBool::new(false));
-        let flag = reloaded.clone();
         let places = vec![place(&first, None), place(&second, None)];
-        look(
+        assert!(look(
             &stores,
             places,
             Duration::from_secs(20),
-            Arc::new(move || flag.store(true, Ordering::SeqCst)),
-        );
-        assert!(reloaded.load(Ordering::SeqCst));
+            Arc::new(|| {})
+        ));
         assert_eq!(stores.kept().folders().len(), 2);
         let listed = stores.catalogue().remove(0).kept;
         let games: Vec<_> = listed.iter().map(|found| found.game.as_deref()).collect();

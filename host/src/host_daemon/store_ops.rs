@@ -2435,6 +2435,7 @@ pub(super) mod tests {
             folder: place.join("alpha"),
             game: Some("alpha".into()),
             title: None,
+            real: None,
         };
         stores.kept().hold("test", &place, vec![kept]);
         stores.catalogue();

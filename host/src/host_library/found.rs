@@ -168,6 +168,7 @@ mod tests {
             folder: "/games/MyGS/Store/Game".into(),
             game: game.map(str::to_owned),
             title: title.map(str::to_owned),
+            real: None,
         }
     }
 

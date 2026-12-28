@@ -456,7 +456,9 @@ impl EpicService {
             .unwrap_or_default();
         folders.retain(|entry| entry["path"] != json!(folder));
         let identity = own_files::folder_identity(folder);
-        folders.push(json!({"path": folder, "identity": identity, "begun": begun}));
+        folders.push(
+            json!({"path": folder, "identity": identity, "begun": begun, "uninstalled": !begun}),
+        );
         write_json(
             &self.kept_note(app),
             &json!({"version": 1, "folders": folders}),

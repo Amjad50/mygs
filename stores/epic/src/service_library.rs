@@ -10,7 +10,7 @@ impl EpicService {
     ) -> Vec<mygs_store_contract::KeptGame> {
         let root = &self.0.root;
         let read = |file: PathBuf| read_json::<Value>(&file).ok().flatten();
-        let mut own = mygs_store_contract::kept::noted_folders(&root.join("kept"));
+        let mut own = mygs_store_contract::kept::uninstalled_folders(&root.join("kept"));
         for entry in std::fs::read_dir(root.join("transfers"))
             .into_iter()
             .flatten()
@@ -19,7 +19,7 @@ impl EpicService {
             let marker = read(entry.path().join("partial-install.json")).unwrap_or_default();
             own.extend(marker["path"].as_str().map(PathBuf::from));
         }
-        kept.retain(|found| !own.contains(&found.folder));
+        kept.retain(|found| !own.iter().any(|own| found.is_in(own)));
         if kept.is_empty() {
             return kept;
         }
@@ -246,10 +246,8 @@ fn a_kept_folder_is_named_after_the_accounts_game_that_downloads_into_it() {
     };
     let folder =
         |name: &str| json!({"metadata": {"customAttributes": {"FolderName": {"value": name}}}});
-    let kept = |name: &str| mygs_store_contract::KeptGame {
-        folder: dir.path().join("MyGS/Epic Games").join(name),
-        game: None,
-        title: None,
+    let kept = |name: &str| {
+        mygs_store_contract::KeptGame::new(dir.path().join("MyGS/Epic Games").join(name))
     };
     let service = EpicService::new(root.clone(), root.join("unused"));
     let all = || {
