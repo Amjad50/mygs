@@ -609,15 +609,15 @@ Install one file:
   `sudo pacman -Sy`, then `sudo pacman -U ./{arch}`.
 - Ubuntu 26.10 or newer (not Debian 13 or Ubuntu 26.04, their glibc is older): `sudo dpkg --add-architecture i386 && sudo apt update`,
   then `sudo apt install ./{deb}`.
-- Any other Linux: `chmod +x MyGS-{version}-x86_64.AppImage` and run it. It has the parts for Steam, Epic, GOG and
-  Amazon in it; the other downloads fetch them when you sign in. The first run copies MyGS to `~/.local/opt/mygs-appimage/`, because the host keeps running after the window closes.
-- As a Flatpak: `flatpak install --user ./MyGS-{version}-x86_64.flatpak`. Flatpak fetches the runtime from Flathub. Hosting players on
-  other devices needs the rule `packaging/udev/70-mygs-controllers.rules` in `/etc/udev/rules.d/`.
-- Without a package or an AppImage: `tar xf mygs-{version}-linux-x86_64.tar.zst`, then
+- Other Linux, without root: `tar xf mygs-{version}-linux-x86_64.tar.zst`, then
   `./mygs-{version}/install.sh`. It installs for your user only, into `~/.local/opt/mygs-desktop/`.
   Do the same with a newer download to update, or press Update in MyGS. `install.sh --uninstall` removes it.
+- AppImage, any Linux: `chmod +x MyGS-{version}-x86_64.AppImage` and run it. It has the parts for Steam, Epic, GOG and
+  Amazon in it; the other downloads fetch them when you sign in. The first run copies MyGS to `~/.local/opt/mygs-appimage/`, because the host keeps running after the window closes.
 - Android phone: `mygs-phone-{version}.apk`. Android TV: `mygs-tv-{version}.apk`,
   or `mygs-tv-launcher-{version}.apk` to make MyGS the TV's home screen.
+- As a Flatpak: `flatpak install --user ./MyGS-{version}-x86_64.flatpak`. Flatpak fetches the runtime from Flathub. Hosting players on
+  other devices needs the rule `packaging/udev/70-mygs-controllers.rules` in `/etc/udev/rules.d/`.
 
 MyGS tells you about a new version and installs it when you say so; the system asks for your password for a package.
 Quit MyGS from the tray before installing an update by hand. The desktop uses the system's Vulkan and
