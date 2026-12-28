@@ -739,3 +739,48 @@ fn a_grid_that_starts_anew_forgets_how_far_it_was_scrolled() {
     let back = Message::Navigate(InputMode::Controller, "back");
     assert_eq!(scrolled(back), Some((0., 5_000.)));
 }
+
+/// The first lists still sort themselves; once all is read a game moves only when the Library is
+/// opened again, from a game's page or from another section, or after a refresh.
+#[test]
+fn a_game_moves_after_the_library_was_left_and_not_before() {
+    use crate::app::Section;
+    use crate::state::downloads::Then;
+    let mut app = app_with_games();
+    let read = |app: &mut App, last: &str| {
+        let game = |id: &str| json!({"id": id, "title": id, "installed": id != last});
+        let games = ["alpha", "beta", "gamma"].map(game);
+        let reply = Ok(json!({"online": true, "games": games}));
+        let _ = app.update(Message::Library(Msg::Read("local".into(), reply)));
+    };
+    let first = |app: &App| app.library.games[shelf(app)[0].first].id.clone();
+    let last = |app: &App| app.library.games[shelf(app)[2].first].id.clone();
+    read(&mut app, "alpha");
+    assert_eq!(last(&app), "alpha", "the jobs were not read yet");
+    read(&mut app, "beta");
+    assert_eq!(last(&app), "beta");
+    let none = Ok(json!({"jobs": [], "summary": {}}));
+    let listed = crate::views::downloads::Msg::Reply(Then::Listed("local".into()), none);
+    let _ = app.update(Message::Downloads(listed));
+    assert!(app.library.rests);
+    read(&mut app, "alpha");
+    assert_eq!((first(&app), last(&app)), ("alpha".into(), "beta".into()));
+    // Another section, and back.
+    let _ = app.update(Message::Open(Section::Downloads));
+    read(&mut app, "alpha");
+    let _ = app.update(Message::Open(Section::Library));
+    assert_eq!(last(&app), "alpha");
+    // A game's page, and back.
+    read(&mut app, "beta");
+    assert_eq!(last(&app), "alpha");
+    let _ = app.update(Message::Library(Msg::Open("local:gamma".into())));
+    assert!(app.route.selected.is_some());
+    let _ = app.update(Message::Navigate(InputMode::Keyboard, "back"));
+    assert!(app.route.on_shelf());
+    assert_eq!(last(&app), "beta");
+    // A refresh that was asked for.
+    app.refreshing = true;
+    let _ = app.update(Message::Heartbeat);
+    read(&mut app, "alpha");
+    assert_eq!(last(&app), "alpha");
+}

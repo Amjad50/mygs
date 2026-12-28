@@ -2,6 +2,7 @@
 //! a `Tracked` value takes a new number, so a list built from other numbers is old. Which
 //! values count is said in one place: `Library::inputs`.
 use super::titles::Title;
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -100,8 +101,47 @@ impl IntoIterator for Titles {
     }
 }
 
+/// The order a list stands in while somebody looks at it.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Order {
+    /// What the person chose by hand: another choice sorts anew.
+    chosen: [u64; 3],
+    keys: Vec<String>,
+}
+
+impl Order {
+    /// `sorted` as it stood before. A title that is new comes after the one it is sorted behind.
+    pub(super) fn keep(&mut self, chosen: [u64; 3], anew: bool, sorted: Vec<Title>) -> Vec<Title> {
+        let before = std::mem::take(&mut self.keys);
+        let before: HashMap<String, usize> = if anew || self.chosen != chosen {
+            HashMap::new()
+        } else {
+            before
+                .into_iter()
+                .enumerate()
+                .map(|(at, key)| (key, at))
+                .collect()
+        };
+        // Its place, then the new ones behind it. Those before all of the others come first.
+        let mut last = None;
+        let mut placed: Vec<_> = sorted
+            .into_iter()
+            .map(|title| {
+                let known = before.get(&title.key).copied();
+                last = known.or(last);
+                ((last, known.is_none()), title)
+            })
+            .collect();
+        placed.sort_by_key(|(place, _)| *place);
+        let titles: Vec<_> = placed.into_iter().map(|(_, title)| title).collect();
+        self.chosen = chosen;
+        self.keys = titles.iter().map(|title| title.key.clone()).collect();
+        titles
+    }
+}
+
 /// How many values `Library::inputs` lists.
-pub(super) const INPUTS: usize = 9;
+pub(super) const INPUTS: usize = 10;
 
 /// One kept list and the numbers it was built from.
 #[derive(Clone, Debug, Default)]

@@ -47,9 +47,9 @@ fn offset(bytes: &[u8], seconds: i64) -> Option<i64> {
 pub(crate) fn backup_date(b: &Value) -> String {
     let secs = b["created"].as_i64().unwrap_or_default();
     let Some(shift) = offset(&ZONE, secs) else {
-        return super::game_panel::source::backup_date(b);
+        return crate::state::game_panel::source::backup_date(b);
     };
-    super::game_panel::source::backup_date(
+    crate::state::game_panel::source::backup_date(
         &serde_json::json!({"created":secs.saturating_add(shift)}),
     )
     .trim_end_matches(" UTC")

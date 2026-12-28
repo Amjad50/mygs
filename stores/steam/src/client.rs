@@ -846,6 +846,20 @@ fn official_progress_question(steam_running: bool) -> anyhow::Error {
     })
 }
 
+/// Whether a sync that refused with `error` keeps the Steam app from starting: the player still
+/// chooses between two saves, or their answer (`action`) could not be carried out, and Steam's
+/// own sync could settle it for them. The same reason without an answer is a failure of the
+/// core like any other.
+fn waits_for_the_player(
+    error: &anyhow::Error,
+    action: crate::standalone::cloud::CloudAction,
+) -> bool {
+    use crate::standalone::cloud::{ANSWER_NOT_KEPT, CloudAction, FIRST_SYNC, action_reason};
+    let answered = matches!(action, CloudAction::UseLocal | CloudAction::UseRemote);
+    action_reason(error)
+        .is_some_and(|reason| reason == FIRST_SYNC || answered && reason == ANSWER_NOT_KEPT)
+}
+
 /// A Steam-app copy never goes standalone again, so MyGS's unfinished progress for it
 /// is answered before the Steam app starts, without a question. With the Steam app
 /// closed the core alone syncs it; otherwise, or when that fails, its Cloud save roots are
@@ -896,6 +910,7 @@ async fn official_progress_answer(
                 crate::standalone::cloud::play_on_interrupted_download(root, app)?;
                 core_alive = true;
             }
+            Err(error) if waits_for_the_player(&error, action) => return Err(error),
             Err(error) => mygs_library::log::line(
                 "steam",
                 &format!(
@@ -1436,6 +1451,36 @@ mod tests {
         answer(hybrid.path(), &counting).await.unwrap();
         assert!(!journal(hybrid.path()).blocks_official_client(620).unwrap());
     }
+    #[test]
+    fn the_steam_app_starts_only_after_the_players_choice() {
+        use crate::standalone::cloud::CloudAction;
+        let refused = |code: &str| {
+            anyhow::anyhow!(
+                "cloud-action-required:{}",
+                serde_json::json!({"code": code, "state": "conflict"})
+            )
+        };
+        let (retry, answer) = (CloudAction::Retry, CloudAction::UseRemote);
+        for action in [retry, answer] {
+            assert!(waits_for_the_player(
+                &refused("first_sync_conflict"),
+                action
+            ));
+            assert!(!waits_for_the_player(
+                &refused("cloud_setup_unavailable"),
+                action
+            ));
+            assert!(!waits_for_the_player(
+                &anyhow::anyhow!("core start failed"),
+                action
+            ));
+        }
+        // Without an answer it is the core that failed, and the game plays as before.
+        let not_kept = refused("conflict_preservation_failed");
+        assert!(waits_for_the_player(&not_kept, answer));
+        assert!(!waits_for_the_player(&not_kept, retry));
+    }
+
     #[tokio::test]
     async fn an_interrupted_mygs_download_on_the_steam_app_route_is_restored_and_plays() {
         use crate::standalone::cloud::CloudAction;

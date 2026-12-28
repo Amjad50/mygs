@@ -49,6 +49,37 @@ pub const SCENES: &[Scene] = &[
         at(r, "games");
         left(r, false, json!({"epic": 2}));
     }),
+    Scene("onboarding/2-games-drive", "*", |r| {
+        drives(r, &["Game Drive"])
+    }),
+    Scene("onboarding/2-games-drives", "*m", |r| {
+        drives(r, &["Game Drive", "Old Laptop"])
+    }),
+    Scene("onboarding/2-games-drives-many", "sz", |r| {
+        drives(r, &["Game Drive", "Old Laptop", "Attic", "Den", "Travel"])
+    }),
+    Scene("onboarding/2-games-drive-added", "", |r| {
+        kept(r);
+        at(r, "games");
+        left(r, false, json!({"epic": 6}));
+    }),
+    Scene("onboarding/2-games-drive-adding", "", |r| {
+        drives(r, &["Game Drive"]);
+        press(r, "setup:drive:0");
+    }),
+    Scene("onboarding/2-games-drive-refused", "s", |r| {
+        drives(r, &["Game Drive"]);
+        press(r, "setup:drive:0");
+        let serial = r.app.onboarding.serial;
+        let refused = Ok(json!({"ok": false}));
+        r.send(Message::Onboarding(Msg::DriveAdded(serial, refused)));
+    }),
+    Scene("onboarding/2-games-drive-only", "as", |r| {
+        r.boot_with(json!({"onboarding": "games"}));
+        r.read("local", true, vec![]);
+        steps(r, image());
+        on_drives(r, &["Game Drive"], 0);
+    }),
     Scene("onboarding/2-games-left-unnamed", "", |r| {
         r.boot_with(json!({"onboarding": "games"}));
         r.read("local", true, vec![]);
@@ -160,6 +191,24 @@ fn left(r: &mut Room, searching: bool, waiting: Value) {
         json!({"id": "g02", "store": "gog", "title": "Left", "folder": "/g", "sign_in": true});
     let games = if searching { json!([]) } else { json!([game]) };
     let reply = json!({"searching": searching, "games": games, "waiting": waiting, "drives": []});
+    let serial = r.app.onboarding.serial;
+    r.send(Message::Onboarding(Msg::Found(serial, Ok(reply))));
+    r.land();
+}
+
+/// Games here, and more on these drives.
+fn drives(r: &mut Room, names: &[&str]) {
+    kept(r);
+    at(r, "games");
+    on_drives(r, names, 2);
+}
+
+fn on_drives(r: &mut Room, names: &[&str], epic: usize) {
+    let drive =
+        |name: &&str| json!({"path": format!("/media/player/{name}/Games/MyGS"), "games": 4});
+    let drives = names.iter().map(drive).collect::<Vec<_>>();
+    let reply =
+        json!({"searching": false, "games": [], "waiting": {"epic": epic}, "drives": drives});
     let serial = r.app.onboarding.serial;
     r.send(Message::Onboarding(Msg::Found(serial, Ok(reply))));
     r.land();

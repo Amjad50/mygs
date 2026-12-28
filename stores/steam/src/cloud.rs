@@ -1,7 +1,8 @@
 //! Account-bound cloud decisions. This journal contains no account credentials or save bytes.
 use anyhow::{Context, Result, ensure};
 use mygs_library::cloud_record::{
-    ConflictFacts, Decision, Direction, Exit, RecordStore, Sides, SyncRecord, decide, newest,
+    ConflictFacts, Decision, Direction, Exit, RecordStore, Sides, SyncRecord, contains, decide,
+    newest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -764,6 +765,8 @@ pub struct CloudSession {
     copy: SaveCopy<'static>,
     /// This launch confirmed a sync: a game that never starts leaves that result.
     confirmed: std::cell::Cell<bool>,
+    /// The game plays without a transfer, and none was ever confirmed here.
+    never_synced: bool,
 }
 
 pub(crate) const RECORD_STORE: &str = "steam";
@@ -807,15 +810,48 @@ pub fn conflict_choice(facts: &ConflictFacts, other_account: bool) -> anyhow::Er
 }
 /// An answer whose replaced side could not be kept: nothing moved, and it is asked again.
 fn not_kept(decision: &Decision) -> anyhow::Error {
-    const CODE: &str = "conflict_preservation_failed";
     match decision {
-        Decision::Conflict(facts) => conflict_question(CODE, facts, false),
-        Decision::OtherAccount(facts) => conflict_question(CODE, facts, true),
+        Decision::Conflict(facts) => conflict_question(ANSWER_NOT_KEPT, facts, false),
+        Decision::OtherAccount(facts) => conflict_question(ANSWER_NOT_KEPT, facts, true),
         _ => action_required(&CloudStatus {
             state: CloudState::Conflict,
-            reason: Some(CODE.into()),
+            reason: Some(ANSWER_NOT_KEPT.into()),
         }),
     }
+}
+/// The reason of an answer whose replaced side could not be kept ([`not_kept`]).
+pub(crate) const ANSWER_NOT_KEPT: &str = "conflict_preservation_failed";
+/// The one conflict that time does not settle ([`first_sync`]).
+pub const FIRST_SYNC: &str = "first_sync_conflict";
+
+/// The facts of a conflict in which this host's saves would replace Cloud's although this account
+/// never synced the game here and it was started without Cloud's saves (out of reach, or a fetch
+/// that could not be made): the newer ones here can be those of a new game. The player chooses then;
+/// every other conflict keeps the newest save.
+fn first_sync<'a>(
+    journal: &SaveJournal,
+    binding: &CloudBinding,
+    decision: &'a Decision,
+    record: Option<&SyncRecord>,
+    sides: &Sides,
+) -> Result<Option<&'a ConflictFacts>> {
+    let Decision::Conflict(facts) = decision else {
+        return Ok(None);
+    };
+    if record.is_some_and(|record| record.account == binding.steam_id)
+        || sides.remote.is_empty()
+        || choice_for(decision, sides) != CloudChoice::Local
+    {
+        return Ok(None);
+    }
+    // By MyGS or through the Steam app: either start counts.
+    let entries = journal
+        .inventory(Some(binding.app_id))
+        .map_err(|e| journal_unavailable_from(&e))?;
+    Ok(entries
+        .iter()
+        .any(|entry| entry.binding.steam_id == binding.steam_id && entry.offline_since.is_some())
+        .then_some(facts))
 }
 fn conflict_question(code: &str, facts: &ConflictFacts, other_account: bool) -> anyhow::Error {
     let account = other_account
@@ -1675,6 +1711,14 @@ struct Settling {
     /// The journal held nothing before this launch.
     fresh: bool,
 }
+impl Settling {
+    /// Cloud holds saves that are not here, and they were to be fetched. Where this host's are
+    /// the newer ones, only the copy of Cloud's side was missing: the newest still wins later.
+    fn wants_cloud(&self) -> bool {
+        choice_for(&self.decision, &self.sides) == CloudChoice::Remote
+            && !contains(&self.sides.local, &self.sides.remote)
+    }
+}
 enum Transferred {
     Done,
     /// Cloud moved since the comparison; nothing was transferred.
@@ -1799,6 +1843,7 @@ impl CloudSession {
                 before: None,
                 copy,
                 confirmed: Default::default(),
+                never_synced: false,
             });
         }
         let mut session = Self {
@@ -1814,6 +1859,7 @@ impl CloudSession {
             before,
             copy,
             confirmed: Default::default(),
+            never_synced: false,
         };
         if action == CloudAction::Local {
             if previous_phase == Some(TransferPhase::Download) {
@@ -1857,16 +1903,7 @@ impl CloudSession {
             // online launch uploads by itself when Cloud has not moved.
             session.journal.mark_pending(&session.binding)?;
             session.journal.note_offline(&session.binding)?;
-            if let Err(error) = session.records.mark_local_newer(
-                RECORD_STORE,
-                &session.binding.steam_id,
-                &record_game_id(session.binding.app_id),
-            ) {
-                mygs_library::log::line(
-                    "steam",
-                    &format!("Cloud record not marked for offline play: {error:#}"),
-                );
-            }
+            session.play_unsynced();
             return Ok(session);
         }
         if previous.is_none() {
@@ -1977,10 +2014,25 @@ impl CloudSession {
     /// game plays this host's saves and uploads later.
     async fn settle(mut self, runtime: &mut super::Runtime, mut now: Settling) -> Result<Self> {
         for attempt in 0..2 {
+            // The next start asks again. A transfer that Cloud's change refused has marked the
+            // entry: it is a waiting upload again, never an interrupted download.
+            if now.explicit.is_none()
+                && !now.restoring
+                && let Some(facts) = first_sync(
+                    &self.journal,
+                    &self.binding,
+                    &now.decision,
+                    now.record.as_ref(),
+                    &now.sides,
+                )?
+            {
+                self.journal.mark_pending(&self.binding)?;
+                return Err(conflict_question(FIRST_SYNC, facts, false));
+            }
             match self.transfer(runtime, &now).await? {
                 Transferred::Done => return Ok(self),
                 Transferred::KeepLocal => {
-                    return self.keep_local("conflict_preservation_unavailable");
+                    return self.keep_local("conflict_preservation_unavailable", now.wants_cloud());
                 }
                 Transferred::Interrupted => break,
                 Transferred::Moved if attempt == 0 => {
@@ -2023,11 +2075,41 @@ impl CloudSession {
                 reason: Some("download_interrupted".into()),
             }));
         }
-        self.keep_local("conflict_changed")
+        self.keep_local("conflict_changed", now.wants_cloud())
+    }
+
+    /// The game plays without a transfer: a record of an earlier sync learns that this host's
+    /// saves are newer, and without one the cloud's saves were never here.
+    fn play_unsynced(&mut self) {
+        match self.records.mark_local_newer(
+            RECORD_STORE,
+            &self.binding.steam_id,
+            &record_game_id(self.binding.app_id),
+        ) {
+            // Through the Steam app, Steam's own sync still brings them.
+            Ok(synced_before) => {
+                self.never_synced =
+                    !synced_before && self.binding.backend == CloudBackend::Standalone;
+            }
+            Err(error) => mygs_library::log::line(
+                "steam",
+                &format!("Cloud record not marked for local play: {error:#}"),
+            ),
+        }
+    }
+
+    /// The game starts without the saves this account may have in Cloud: it has some by Steam's
+    /// own list, and none were ever synced on this host.
+    pub fn saves_not_fetched(&self) -> bool {
+        self.never_synced
+            && crate::session_coordinator::has_cloud_rules(
+                self.binding.app_id,
+                &self.binding.steam_id,
+            )
     }
 
     /// No transfer this launch: the game plays this host's saves, which stay pending.
-    fn keep_local(mut self, reason: &str) -> Result<Self> {
+    fn keep_local(mut self, reason: &str, wanted_cloud: bool) -> Result<Self> {
         mygs_library::log::line(
             "steam",
             &format!(
@@ -2036,15 +2118,12 @@ impl CloudSession {
             ),
         );
         self.journal.mark_pending(&self.binding)?;
-        if let Err(error) = self.records.mark_local_newer(
-            RECORD_STORE,
-            &self.binding.steam_id,
-            &record_game_id(self.binding.app_id),
-        ) {
-            mygs_library::log::line(
-                "steam",
-                &format!("Cloud record not marked for local play: {error:#}"),
-            );
+        self.play_unsynced();
+        // Cloud answered: its saves are missing only where this start wanted them.
+        self.never_synced &= wanted_cloud;
+        if self.never_synced {
+            // The game starts without Cloud's saves, as if Cloud had been out of reach.
+            self.journal.note_offline(&self.binding)?;
         }
         self.upload = false;
         self.status = CloudStatus {
@@ -3659,6 +3738,11 @@ async fn recover_round(
         confirm(&sides, Direction::InSync);
         journal.clear(binding)?;
         return Ok(Some(CloudState::UpToDate));
+    }
+    // Nobody is there to ask: the next start does.
+    if first_sync(journal, binding, &decision, record.as_ref(), &sides)?.is_some() {
+        wait_for_launch(journal, binding);
+        return Ok(Some(CloudState::PendingUpload));
     }
     // The same gate as a launch; when nothing may move, the entry waits quietly.
     let (choice, backup) = match gate(
@@ -6976,6 +7060,7 @@ for line in sys.stdin:
             );
             if expected == kept_local {
                 assert_eq!(session.status.state, CloudState::PendingUpload, "{case}");
+                assert!(session.never_synced, "Cloud's save did not come: {case}");
                 drop(session);
                 runtime.stop().await;
                 continue;
@@ -6994,6 +7079,327 @@ for line in sys.stdin:
             assert!(journal().load(&binding).unwrap().is_none(), "{case}");
             runtime.stop().await;
         }
+    }
+    /// A game never synced here that was started without Cloud and saved: `local` and `remote`
+    /// are the two sides' times.
+    fn played_without_cloud(root: &Path, local: Option<u64>, remote: Option<u64>) -> CloudBinding {
+        let binding = binding(root);
+        let journal = SaveJournal::new(root.join("journal"));
+        journal.mark_pending(&binding).unwrap();
+        journal.note_offline(&binding).unwrap();
+        journal.note_played(&binding).unwrap();
+        let mut compare = serde_json::json!({"remoteVersion":"7",
+            "local":[save("slot", 'a')],"remote":[save("slot", 'b')]});
+        compare["localSaved"] = local.into();
+        compare["remoteSaved"] = remote.into();
+        fs::write(root.join("compare.json"), compare.to_string()).unwrap();
+        archive_fixture(root, &[("slot", "mine")], &[("slot", "mine")]);
+        binding
+    }
+    async fn started(root: &Path, action: CloudAction) -> Result<CloudSession> {
+        let mut runtime = core(root, "up_to_date", "up_to_date").await;
+        let journal = SaveJournal::new(root.join("journal"));
+        let session =
+            CloudSession::prepare(&mut runtime, binding(root), journal, records(root), action)
+                .await;
+        runtime.stop().await;
+        session
+    }
+    /// What the core was asked, without its end.
+    fn asked(root: &Path) -> String {
+        calls(root).replace("quit:\n", "")
+    }
+    const COMPARED: &str = "login:\ncloud.status:\ncloud.compare:\n";
+
+    #[tokio::test]
+    async fn saves_of_a_game_never_synced_here_replace_clouds_only_after_a_question() {
+        for (local, remote) in [
+            (Some(5_000), Some(1_000)),
+            (Some(1_000), Some(1_060)),
+            (Some(1_000), None),
+            (None, Some(5_000)),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let binding = played_without_cloud(temp.path(), local, remote);
+            let entry = || {
+                SaveJournal::new(temp.path().join("journal"))
+                    .load(&binding)
+                    .unwrap()
+            };
+            // Asked at every start until it is answered, and nothing moves.
+            for start in 1..=2 {
+                let error = started(temp.path(), CloudAction::Sync).await.err().unwrap();
+                let facts = error.to_string();
+                let facts = facts.strip_prefix("cloud-action-required:").unwrap();
+                let facts: serde_json::Value = facts.parse().unwrap();
+                assert_eq!(facts["code"], FIRST_SYNC, "{local:?} {remote:?}");
+                assert_eq!(facts["state"], "conflict");
+                assert_eq!(facts["local"]["saved"], serde_json::json!(local));
+                assert_eq!(facts["remote"]["saved"], serde_json::json!(remote));
+                assert_eq!(asked(temp.path()), COMPARED.repeat(start));
+                assert_eq!(entry().unwrap().state, CloudState::PendingUpload);
+            }
+        }
+    }
+    #[tokio::test]
+    async fn an_answer_settles_a_first_sync_for_good() {
+        for (action, sync) in [
+            (CloudAction::UseLocal, "upload"),
+            (CloudAction::UseRemote, "download"),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let binding = played_without_cloud(temp.path(), Some(5_000), Some(1_000));
+            drop(started(temp.path(), action).await.unwrap());
+            // The other side is kept first.
+            let expected = format!("{COMPARED}cloud.archive:\ncloud.sync:{sync}\n");
+            assert_eq!(asked(temp.path()), expected);
+            assert!(
+                records(temp.path())
+                    .get("steam", &binding.steam_id, &record_game_id(123))
+                    .unwrap()
+                    .is_some()
+            );
+            // The next difference is an ordinary one.
+            assert!(started(temp.path(), CloudAction::Sync).await.is_ok());
+        }
+    }
+    #[tokio::test]
+    async fn an_answer_whose_other_side_cannot_be_kept_moves_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        played_without_cloud(temp.path(), Some(5_000), Some(1_000));
+        archive_fixture(temp.path(), &[("slot", "mine")], &[("slot", "older")]);
+        let error = started(temp.path(), CloudAction::UseRemote)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("conflict_preservation_failed"));
+        assert!(!asked(temp.path()).contains("cloud.sync"));
+    }
+    /// Cloud changes while the answer is carried out: what was asked is no longer what is there.
+    #[tokio::test]
+    async fn an_answer_that_cloud_overtakes_is_asked_again_from_a_clean_entry() {
+        for (action, native) in [
+            (CloudAction::UseRemote, false),
+            (CloudAction::UseLocal, false),
+            (CloudAction::UseLocal, true),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path();
+            let binding = played_without_cloud(root, Some(5_000), Some(1_000));
+            let changed = serde_json::json!({"remoteVersion":"8","localSaved":5_000,
+                "remoteSaved":2_000,"local":[save("slot", 'a')],"remote":[save("slot", 'c')]});
+            if native {
+                fs::write(root.join("cloud-status"), "conflict").unwrap();
+                fs::write(root.join("cloud-resolution"), "conflict").unwrap();
+                fs::write(root.join("compare.json"), changed.to_string()).unwrap();
+            }
+            fs::write(
+                root.join("compare-after-transfer.json"),
+                changed.to_string(),
+            )
+            .unwrap();
+            let mut runtime = core(root, "conflict", "conflict").await;
+            let journal = || SaveJournal::new(root.join("journal"));
+            let error = CloudSession::prepare(
+                &mut runtime,
+                binding.clone(),
+                journal(),
+                records(root),
+                action,
+            )
+            .await
+            .err()
+            .unwrap();
+            runtime.stop().await;
+            let case = format!("{action:?} native={native}: {error:#}");
+            assert_eq!(action_reason(&error).as_deref(), Some(FIRST_SYNC), "{case}");
+            let entry = journal().load_record(&binding).unwrap().unwrap();
+            assert_eq!(entry.status.state, CloudState::PendingUpload, "{case}");
+            assert_eq!(entry.phase, Some(TransferPhase::Upload), "{case}");
+            // The next answer is carried out.
+            fs::remove_file(root.join("compare-after-transfer.json")).unwrap();
+            let _ = fs::remove_file(root.join("cloud-status"));
+            let _ = fs::remove_file(root.join("cloud-resolution"));
+            fs::remove_file(root.join("calls")).unwrap();
+            assert!(started(root, CloudAction::UseLocal).await.is_ok(), "{case}");
+            assert!(asked(root).ends_with("cloud.sync:upload\n"), "{case}");
+        }
+    }
+    #[tokio::test]
+    async fn a_start_without_cloud_leads_to_the_question_at_the_next_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // Written by the starts themselves, not by hand.
+        let mut runtime = core(root, "up_to_date", "up_to_date").await;
+        let mut session = CloudSession::prepare(
+            &mut runtime,
+            binding(root),
+            SaveJournal::new(root.join("journal")),
+            records(root),
+            CloudAction::Local,
+        )
+        .await
+        .unwrap();
+        assert!(session.never_synced);
+        session.finish(&mut runtime).await.unwrap();
+        runtime.stop().await;
+        drop(session);
+        assert!(!asked(root).contains("cloud.sync"));
+        sides(root, &[save("slot", 'a')], &[save("slot", 'b')]);
+        let error = started(root, CloudAction::Sync).await.err().unwrap();
+        assert_eq!(action_reason(&error).as_deref(), Some(FIRST_SYNC));
+        assert!(!asked(root).contains("cloud.sync"));
+    }
+    #[tokio::test]
+    async fn saves_that_could_not_be_fetched_are_not_replaced_without_a_question() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // Cloud answers and is newer, but nothing keeps this host's side: no download.
+        let binding = played_without_cloud(root, Some(1_000), Some(5_000));
+        let journal = || SaveJournal::new(root.join("journal"));
+        journal().clear(&binding).unwrap();
+        archive_fixture(root, &[("slot", "mine")], &[("slot", "older")]);
+        let mut runtime = core(root, "up_to_date", "up_to_date").await;
+        let mut session = CloudSession::prepare(
+            &mut runtime,
+            binding.clone(),
+            journal(),
+            records(root),
+            CloudAction::Sync,
+        )
+        .await
+        .unwrap();
+        assert_eq!(session.status.state, CloudState::PendingUpload);
+        session.finish(&mut runtime).await.unwrap();
+        drop(session);
+        runtime.stop().await;
+        // The game saved; by time alone these saves would win now, and backups work again.
+        let mut compare = serde_json::json!({"remoteVersion":"7",
+            "local":[save("slot", 'c')],"remote":[save("slot", 'b')]});
+        compare["localSaved"] = 9_000.into();
+        compare["remoteSaved"] = 5_000.into();
+        fs::write(root.join("compare.json"), compare.to_string()).unwrap();
+        archive_fixture(root, &[("slot", "mine")], &[("slot", "mine")]);
+        let mut runtime = core(root, "up_to_date", "up_to_date").await;
+        let summary = recover_pending_with_core(
+            &mut runtime,
+            &journal(),
+            &records(root),
+            &binding,
+            CloudAction::Retry,
+            &keep_nothing,
+        )
+        .await
+        .unwrap();
+        runtime.stop().await;
+        assert_eq!(summary.state, CloudState::PendingUpload);
+        let error = started(root, CloudAction::Sync).await.err().unwrap();
+        assert_eq!(action_reason(&error).as_deref(), Some(FIRST_SYNC));
+        assert!(!asked(root).contains("cloud.sync"));
+    }
+    #[tokio::test]
+    async fn saves_are_missing_only_when_the_start_wanted_clouds() {
+        // Neither side can be kept, so nothing moves: (this host's time, Cloud's, missing).
+        for (local, remote, missing) in [(1_000, 5_000, true), (5_000, 1_000, false)] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path();
+            let binding = played_without_cloud(root, Some(local), Some(remote));
+            let journal = SaveJournal::new(root.join("journal"));
+            journal.clear(&binding).unwrap();
+            archive_fixture(root, &[("slot", "mine")], &[("slot", "older")]);
+            fs::write(root.join("archive-without-cloud"), "").unwrap();
+            let session = started(root, CloudAction::Sync).await.unwrap();
+            assert_eq!(session.status.state, CloudState::PendingUpload);
+            assert!(!asked(root).contains("cloud.sync"));
+            assert_eq!(session.never_synced, missing, "{local} {remote}");
+            let entry = journal.load_record(&binding).unwrap().unwrap();
+            assert_eq!(entry.offline_since.is_some(), missing, "{local} {remote}");
+        }
+    }
+    #[tokio::test]
+    async fn a_record_of_another_account_does_not_count_as_a_sync_of_this_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let binding = played_without_cloud(temp.path(), Some(5_000), Some(1_000));
+        let other = CloudBinding {
+            steam_id: "76561198000000001".into(),
+            ..binding
+        };
+        confirm_record(temp.path(), &other, &[save("slot", 'c')]);
+        let store = records(temp.path());
+        let game = record_game_id(123);
+        let mut record = store.get("steam", &other.steam_id, &game).unwrap().unwrap();
+        // Before this account played here.
+        record.confirmed = 1;
+        store.confirm(&game, &record).unwrap();
+        let error = started(temp.path(), CloudAction::Sync).await.err().unwrap();
+        assert_eq!(action_reason(&error).as_deref(), Some(FIRST_SYNC));
+        assert!(!asked(temp.path()).contains("cloud.sync"));
+    }
+    #[tokio::test]
+    async fn every_other_first_sync_still_keeps_the_newest_save_without_asking() {
+        let newer_here = (Some(5_000), Some(1_000));
+        // Cloud's saves are newer: they win, as nothing here can take their place.
+        let temp = tempfile::tempdir().unwrap();
+        played_without_cloud(temp.path(), Some(1_000), Some(5_000));
+        assert!(started(temp.path(), CloudAction::Sync).await.is_ok());
+        assert!(asked(temp.path()).ends_with("cloud.sync:download\n"));
+        // Synced here before.
+        let temp = tempfile::tempdir().unwrap();
+        let binding = played_without_cloud(temp.path(), newer_here.0, newer_here.1);
+        confirm_record(temp.path(), &binding, &[save("slot", 'c')]);
+        assert!(started(temp.path(), CloudAction::Sync).await.is_ok());
+        assert!(asked(temp.path()).ends_with("cloud.sync:upload\n"));
+        // Cloud was reached: nothing was started without it.
+        let temp = tempfile::tempdir().unwrap();
+        let binding = played_without_cloud(temp.path(), newer_here.0, newer_here.1);
+        let journal = SaveJournal::new(temp.path().join("journal"));
+        journal.clear(&binding).unwrap();
+        journal.mark_pending(&binding).unwrap();
+        assert!(started(temp.path(), CloudAction::Sync).await.is_ok());
+        assert!(asked(temp.path()).ends_with("cloud.sync:upload\n"));
+        // One side holds nothing, so nothing is lost.
+        for (local, remote, sync) in [
+            (vec![], vec![save("slot", 'b')], "download"),
+            (vec![save("slot", 'a')], vec![], "upload"),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            played_without_cloud(temp.path(), newer_here.0, newer_here.1);
+            sides(temp.path(), &local, &remote);
+            assert!(started(temp.path(), CloudAction::Sync).await.is_ok());
+            let calls = asked(temp.path());
+            assert!(calls.ends_with(&format!("cloud.sync:{sync}\n")), "{calls}");
+        }
+    }
+    #[tokio::test]
+    async fn a_background_retry_leaves_a_first_sync_to_the_next_start() {
+        let temp = tempfile::tempdir().unwrap();
+        let binding = played_without_cloud(temp.path(), Some(5_000), Some(1_000));
+        let journal = SaveJournal::new(temp.path().join("journal"));
+        let mut runtime = core(temp.path(), "up_to_date", "up_to_date").await;
+        let summary = recover_pending_with_core(
+            &mut runtime,
+            &journal,
+            &records(temp.path()),
+            &binding,
+            CloudAction::Retry,
+            &keep_nothing,
+        )
+        .await
+        .unwrap();
+        runtime.stop().await;
+        assert_eq!(summary.state, CloudState::PendingUpload);
+        let calls = calls(temp.path());
+        assert!(
+            !calls.contains("cloud.sync") && !calls.contains("cloud.archive"),
+            "{calls}"
+        );
+        assert!(
+            journal
+                .load_record(&binding)
+                .unwrap()
+                .unwrap()
+                .waits_for_launch
+        );
     }
     #[tokio::test]
     async fn every_download_over_this_hosts_saves_is_archived_and_restored_exactly() {

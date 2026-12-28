@@ -553,7 +553,7 @@ pub(super) fn receiver_snapshot() -> Result<Value> {
     let error = error.or_else(|| typed.as_ref().map(|t| t.message.clone()));
     note_receiver_running(running || report.phase == "stopping");
     Ok(
-        json!({"running":running||report.phase=="stopping","phase":if report.phase.is_empty(){"idle"}else{&report.phase},"stage":report.step("stage"),"stages":report.step("stages"),"note":report.step("note"),"progress":report.step("progress"),"error":error,"errorCode":typed.as_ref().map(|t|&t.code),"errorCategory":typed.as_ref().map(|t|&t.category),"errorChoice":typed.as_ref().and_then(|t|t.choice.as_ref()),"errorTakeOver":typed.as_ref().and_then(|t|t.take_over.as_ref()),"continuedNotice":report.continued_notice(),"endReason":report.end_reason,"exitCode":report.exit_code,"serviceNotice":report.service_notice,"picture":report.picture,"codec":report.codec,"role":report.role,"resolution":report.resolution,"summary":report.summary,"statsOverlay":state.store.settings["receiver"]["statsOverlay"],"statsOverlayEvent":state.stats_overlay_events}),
+        json!({"running":running||report.phase=="stopping","phase":if report.phase.is_empty(){"idle"}else{&report.phase},"stage":report.step("stage"),"stages":report.step("stages"),"note":report.step("note"),"progress":report.step("progress"),"saves":report.step("saves"),"error":error,"errorCode":typed.as_ref().map(|t|&t.code),"errorCategory":typed.as_ref().map(|t|&t.category),"errorChoice":typed.as_ref().and_then(|t|t.choice.as_ref()),"errorTakeOver":typed.as_ref().and_then(|t|t.take_over.as_ref()),"continuedNotice":report.continued_notice(),"endReason":report.end_reason,"exitCode":report.exit_code,"serviceNotice":report.service_notice,"picture":report.picture,"codec":report.codec,"role":report.role,"resolution":report.resolution,"summary":report.summary,"statsOverlay":state.store.settings["receiver"]["statsOverlay"],"statsOverlayEvent":state.stats_overlay_events}),
     )
 }
 pub fn receiver_active() -> bool {
@@ -596,7 +596,8 @@ pub(super) async fn read_startup<R: tokio::io::AsyncRead + Unpin>(reader: &mut R
 }
 /// Only the owned receiver's versioned progress frames are accepted here: v1 with its two
 /// keys, or v2/v3 with its five (stage names and the note are checked), and a preparing frame
-/// with a store update's `progress` (0 to 1) as a sixth (launch-update-progress-v1).
+/// with a store update's `progress` (0 to 1) as one more (launch-update-progress-v1). Either can
+/// say `saves` as well (launch-saves-notice-v1).
 pub(super) fn startup_progress(value: &Value) -> Result<Option<&str>> {
     if value.get("mygs_launch_progress").is_none() {
         return Ok(None);
@@ -613,7 +614,9 @@ pub(super) fn startup_progress(value: &Value) -> Result<Option<&str>> {
     let with_progress = value["phase"] == "preparing"
         && progress.is_some_and(|progress| (0.0..=1.0).contains(&progress));
     let staged = (value["mygs_launch_progress"] == 2 || ready_wait)
-        && (keys == 5 || (keys == 6 && with_progress))
+        && keys
+            == 5 + usize::from(with_progress)
+                + usize::from(value.get("saves").is_some_and(Value::is_string))
         && stage(&value["stage"])
         && value["stages"]
             .as_array()

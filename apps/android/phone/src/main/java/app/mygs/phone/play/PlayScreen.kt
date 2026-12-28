@@ -10,12 +10,17 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.res.painterResource
+import app.mygs.ui.R
 import app.mygs.ui.saysStep
 import app.mygs.ui.BasicText
 import androidx.compose.runtime.Composable
@@ -28,6 +33,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
@@ -77,6 +83,7 @@ import app.mygs.ui.PlayingDisplayProbe
 import app.mygs.ui.LeftToRight
 import app.mygs.ui.ConnectionChip
 import app.mygs.ui.ReconnectingPill
+import app.mygs.core.stream.SAVES_NOT_FETCHED
 import app.mygs.core.stream.titleAndGame
 import app.mygs.ui.streamSurfaceEffects
 import app.mygs.ui.StreamCover
@@ -157,8 +164,16 @@ fun PlayScreen(app:PhoneApp){
      (phase as? Phase.Starting)?.let{starting->
       val steps=starting.steps?.let{rememberShownSteps(it,app.settings.reducedMotion)}
       steps?.segments?.takeIf{it.isNotEmpty()}?.let{AppDirection{LaunchStepBar(it,app.settings.reducedMotion)}}
-      Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-       Spinner(18.dp);BasicText(steps?.text?:starting.stage,Modifier.saysStep(starting.steps),style=Phone.Row.copy(color=MygsColors.Muted))
+      Column(horizontalAlignment=Alignment.CenterHorizontally){
+       Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Spinner(18.dp);BasicText(steps?.text?:starting.stage,Modifier.saysStep(starting.steps),style=Phone.Row.copy(color=MygsColors.Muted))
+       }
+       // It takes no height, so nothing above it moves when it comes.
+       if(starting.savesNotFetched)Row(Modifier.layout{m,c->val line=m.measure(c);layout(line.width,0){line.place(0,10.dp.roundToPx())}},
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Image(painterResource(R.drawable.ic_shield_alert),null,Modifier.size(16.dp),colorFilter=ColorFilter.tint(MygsColors.Warn))
+        BasicText(SAVES_NOT_FETCHED,style=Phone.Caption.copy(color=MygsColors.Warn))
+       }
       }
      }
     }

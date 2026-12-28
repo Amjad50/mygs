@@ -264,8 +264,10 @@ fn reason(record: &EnvironmentRecord, target: &RunnerBinding) -> Result<Option<S
         }
     } else if populated(&record.profile)?
         // A MyGS-created Proton prefix can be populated by first-launch setup before
-        // its binding was saved. Only accept the original MyGS layout for this recovery.
+        // its binding was saved. Only accept the original MyGS layout for this recovery. One
+        // recorded again can come from any tool: its preparation makes a copy first.
         && !(record.adoption.is_none()
+            && !record.reconnected
             && target.kind == RunnerKind::Proton
             && fs::read_link(record.profile.prefix.join("pfx"))
                 .is_ok_and(|link| link == Path::new(".")))

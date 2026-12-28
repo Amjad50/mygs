@@ -245,7 +245,7 @@ pub(super) fn act(app: &mut App, key: &str) -> Task<Message> {
         return Task::none();
     }
     match action {
-        "download" => run(app.game.download(&g, &app.library.host_name(&g.host_id))),
+        "download" => shelf::fetch(app, &g),
         "select" => {
             let changed = app.route.selected.as_deref() != Some(id);
             close_layer(app);
@@ -421,7 +421,7 @@ fn card<'a>(app: &App, g: &Game, selected: bool, p: Palette) -> Element<'a, Mess
             "resume" => "play",
             "retry" => "rotate-cw",
             "cancel" => "x",
-            _ => "download",
+            _ => fetch_words(g).1,
         };
         let target = crate::accessibility::button(
             container(ui::icon(name, tokens::SWATCH, p.fg)).center(tokens::TEXT_ACTION_HEIGHT),
@@ -432,7 +432,7 @@ fn card<'a>(app: &App, g: &Game, selected: bool, p: Palette) -> Element<'a, Mess
                 "resume" => tr("Resume download"),
                 "retry" => tr("Retry download"),
                 "cancel" => tr("Cancel download"),
-                _ => tr("Download"),
+                _ => fetch_words(g).0,
             }
             .into()
         })

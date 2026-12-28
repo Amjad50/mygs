@@ -11,6 +11,7 @@ moves in [design](design.md).
   step with nothing to do is not shown, and every step can be skipped.
 - The games it found show up to three covers, of games whose cover is there. Games that an earlier MyGS left on this device count
   too, also those of a store that is signed out, and nobody waits for that search. The stores page says how many are waiting for a store's sign-in.
+  A connected drive with such games that is no game location has a row of its own: Add makes it one, and only then its games count.
 - The covers page tells how to get a free IGDB key and connects it. It is left out when IGDB is connected already, and
   skipping it asks first.
 - The RecompGS list is added only when its switch is turned on. The last step connects the other devices, or asks to
@@ -28,6 +29,7 @@ moves in [design](design.md).
   An edition or a remaster is a game of its own and stands beside the original.
 - Sorts: For you (the default), title, last played, play time and rating. For you puts the game played last first, then
   scores what you played recently and most. Playable first, on by default, keeps ready games ahead of the rest.
+  While you look at the Library no game changes its place: it moves when you come back to it, sort or filter, or refresh.
 - Filters by source, device, status and play status, with favorites, hidden games, and demos and test versions.
 - Covers, backgrounds and logos come from the stores and, if you add a key, from SteamGridDB and IGDB. You can pick others.
 - The host keeps a play record for each game: play time, last played, your status and rating.
@@ -84,7 +86,13 @@ moves in [design](design.md).
 
 - Progress is never silently replaced. MyGS keeps a backup before it changes a side.
 - Steam and Epic cloud saves sync before play and after it. A failed upload is kept and tried again.
+- When a Steam game's cloud and host saves differ, the newest is kept with a backup of the other. MyGS asks only when the
+  host never synced the game and it was started there without the cloud's saves, because the cloud was out of reach or its
+  saves could not be fetched: then nothing replaces the cloud's saves before you chose. Such a start says at its steps that the
+  cloud saves could not be fetched.
 - When two sides changed, the newest is kept with a backup of the other, or you are asked, as the store's rules allow.
+- When a host has lost its settings but kept its data, a store game's own Windows setup is used again with the saves in it.
+  A Steam game takes only the setup of the signed-in account.
 - For a recompiled game, saves of another install can be brought over.
 
 ## Streaming

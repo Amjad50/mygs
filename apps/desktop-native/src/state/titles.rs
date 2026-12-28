@@ -79,6 +79,10 @@ impl Game {
         let state = self.raw["install_state"].as_str();
         !self.installed() && matches!(state, Some("needs_input" | "not_built"))
     }
+    /// Its files are here from an earlier MyGS, and its store's sign-in comes before the download.
+    pub fn signs_in_first(&self) -> bool {
+        self.host_id == "local" && !self.installed() && self.raw["found"]["sign_in"] == true
+    }
     pub fn running(&self) -> bool {
         self.raw["running"] == Value::Bool(true)
     }

@@ -82,6 +82,7 @@
  <string name="s_starting_steam">جارٍ تشغيل Steam</string>
  <string name="s_installing_requirements">جارٍ تثبيت المتطلبات</string>
  <string name="s_syncing_saves">جارٍ مزامنة الحفظ</string>
+ <string name="s_cloud_saves_not_fetched">تعذّر جلب الحفظ من السحابة</string>
  <string name="s_starting_game">جارٍ بدء اللعبة</string>
  <string name="s_slow_to_answer">الرد بطيء</string>
  <string name="s_checking_again">جارٍ التحقق مرة أخرى</string>

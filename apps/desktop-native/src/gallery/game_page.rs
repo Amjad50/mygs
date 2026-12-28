@@ -60,6 +60,7 @@ pub const SCENES: &[Scene] = &[
         r.pad("confirm");
     }),
     Scene("game/not-installed", "as", |r| page(r, title(3))),
+    Scene("game/not-installed-sign-in", "*", |r| page(r, left(2))),
     Scene("game/not-installed-no-art", "", |r| {
         let mut game = title(3);
         game["art"] = json!(false);
@@ -284,6 +285,15 @@ pub const SCENES: &[Scene] = &[
     Scene("game/launch-offline", "", |r| {
         launch(r, "syncing_saves", json!({"local_game_offline": true}));
     }),
+    Scene("game/launch-no-saves", "*", |r| {
+        launch(
+            r,
+            "starting_game",
+            json!({"local_game_saves": "not_fetched"}),
+        );
+        (0..6).for_each(|_| r.game(Msg::Walk));
+        r.land();
+    }),
     Scene("game/launch-playing", "", |r| {
         launch(r, "playing", json!({}))
     }),
@@ -445,6 +455,14 @@ fn alone(r: &mut Room, game: Value) {
 }
 
 /// The page of `game`, all its replies read.
+/// A game that an earlier MyGS left, of a store that is signed out.
+pub fn left(i: usize) -> Value {
+    let mut game = title(i);
+    game["installed"] = json!(false);
+    game["found"] = json!({"sign_in": true});
+    game
+}
+
 pub fn page(r: &mut Room, game: Value) {
     let key = format!("local:{}", game["id"].as_str().unwrap());
     alone(r, game);

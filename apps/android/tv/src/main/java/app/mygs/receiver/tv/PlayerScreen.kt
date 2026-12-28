@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,7 +30,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -38,6 +42,7 @@ import app.mygs.ui.*
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import app.mygs.receiver.InputCapture
+import app.mygs.ui.R
 import app.mygs.ui.StreamStatsOverlay
 import app.mygs.ui.TextEntry
 
@@ -84,6 +89,12 @@ fun PlayerScreen(app:TvApp){
        Spinner(18.dp);Txt(steps?.text?:(phase as? Phase.Starting)?.stage?:"",Tv.Row.copy(color=Tv.Muted),Modifier.saysStep(host))
       }
      }
+    }
+    // In the free space under the steps, so nothing above it moves when it comes.
+    if((phase as? Phase.Starting)?.savesNotFetched==true)Row(Modifier.align(Alignment.BottomStart).padding(horizontal=Tv.SafeX).padding(bottom=Tv.SafeY-4.dp),
+     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Image(painterResource(R.drawable.ic_shield_alert),null,Modifier.size(18.dp),colorFilter=ColorFilter.tint(Tv.Warn))
+     Txt(SAVES_NOT_FETCHED,Tv.Row.copy(color=Tv.Warn))
     }
    }
   }

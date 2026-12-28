@@ -633,3 +633,34 @@ fn a_missing_prepared_copy_never_blocks_the_next_tool_change() {
     assert!(current.unwrap().starts_with("launch-"));
     assert_eq!(fs::read(f.prefix.join("save.dat")).unwrap(), b"progress");
 }
+
+/// Which tool made a setup is lost with its record: the first start copies it before any tool
+/// may change it, and later starts with the same tool do not.
+#[test]
+fn a_setup_recorded_again_is_copied_once_before_its_first_start() {
+    let f = Fixture::new();
+    fs::create_dir(f.prefix.join("drive_c")).unwrap();
+    fs::write(f.prefix.join("system.reg"), "#arch=win64\n").unwrap();
+    fs::write(f.prefix.join("drive_c/slot.sav"), b"progress").unwrap();
+    f.store.remove_record("fixture").unwrap();
+    f.store
+        .create_or_reconnect("fixture", WindowsArch::Win64)
+        .unwrap();
+    assert!(f.store.check_runner("fixture", &f.proton).is_err());
+    f.store.launchable("fixture", &f.proton).unwrap();
+    for _ in 0..2 {
+        f.store
+            .prepare_for_launch("fixture", &f.proton, &f.config, &|| false)
+            .unwrap();
+        f.store.bind_for_launch("fixture", &f.proton).unwrap();
+        let copies = f._temp.path().join("data/environment-snapshots/fixture");
+        let copies: Vec<_> = fs::read_dir(copies).unwrap().flatten().collect();
+        assert_eq!(copies.len(), 1);
+        let save = copies[0].path().join("prefix/drive_c/slot.sav");
+        assert_eq!(fs::read(save).unwrap(), b"progress");
+    }
+    assert_eq!(
+        fs::read(f.prefix.join("drive_c/slot.sav")).unwrap(),
+        b"progress"
+    );
+}

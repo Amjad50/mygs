@@ -472,6 +472,50 @@ fn variant_menu_marks_the_title_and_restores_its_copy() {
     );
 }
 
+/// When each side was saved is told in the time of this device, as in the list of its backups.
+#[test]
+fn a_question_about_progress_tells_the_local_time_of_both_sides() {
+    let facts = json!({"choice":"cloud_conflict","state":"conflict","code":"first_sync_conflict",
+        "actions":["cloud-use-remote","cloud-use-local"],
+        "backup":["cloud-use-remote","cloud-use-local"],
+        "local":{"bytes":1_048_576,"saved":1_700_000_000},
+        "remote":{"bytes":2_097_152,"saved":1_700_090_000}});
+    let mut app = app_with(json!([{"id":"g","title":"G","source":"steam"}]));
+    open(&mut app, "local:g");
+    let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
+    let refused = Err(json!(format!("cloud-action-required:{facts}")));
+    let _ = app.update(Message::Game(Msg::Reply(
+        Then::Launched("local:g".into()),
+        refused,
+    )));
+    let words = crate::test_support::texts(app.view());
+    let date = |at: u64| crate::state::local_date::backup_date(&json!({"created": at}));
+    let (cloud, here) = (date(1_700_090_000), date(1_700_000_000));
+    let line = format!("Cloud: {cloud} · 2.0 MB · This host: {here} · 1.0 MB");
+    assert!(words.contains(&line), "{words:?}");
+    let buttons = ["Use Cloud", "Use this host", "Cancel"];
+    assert!(buttons.iter().all(|b| words.iter().any(|w| w == b)));
+}
+
+/// The host's word reaches the start's line, for a game that starts here and one from elsewhere.
+#[test]
+fn a_start_without_its_cloud_saves_says_so_beside_its_step() {
+    let mut app = app_with(json!([{"id":"g","title":"G","source":"steam"}]));
+    open(&mut app, "local:g");
+    let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
+    let started = json!({"ok": true, "phase": "preparing", "generation": 5});
+    let reply = |then, value| Message::Game(Msg::Reply(then, Ok(value)));
+    let _ = app.update(reply(Then::Launched("local:g".into()), started));
+    let status = json!({"local_game_id": "g", "local_game_generation": 5,
+        "local_game_running": true, "local_game_stage": "checking",
+        "local_game_stages": ["checking", "starting_game", "playing"],
+        "local_game_saves": "not_fetched"});
+    let _ = app.update(reply(Then::HostStatus, status));
+    let words = crate::test_support::texts(app.view());
+    let line = "Checking · Cloud saves could not be fetched";
+    assert!(words.iter().any(|w| w == line), "{words:?}");
+}
+
 #[test]
 fn a_question_about_progress_opens_on_its_way_out_and_no_first_press_answers_it() {
     let conflict = json!({"choice":"cloud_conflict","state":"conflict","code":"conflict",
@@ -1522,4 +1566,52 @@ fn a_pressed_download_shows_that_it_is_on_its_way_and_keeps_its_place() {
     let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
     assert!(!says(&app));
     assert_eq!(app.focus.focused.as_deref(), Some("game:download"));
+}
+
+/// Its files are here, but its store is signed out: every way to its download signs in.
+#[test]
+fn a_game_that_was_left_here_signs_in_to_its_store_before_it_downloads() {
+    let game = |found: Value, installed: bool| {
+        json!([{"id": "a", "title": "Lantern Bay", "source": "gog", "source_id": "7", "store": "gog",
+            "installed": installed, "found": found}])
+    };
+    let mut app = app_with(game(json!({"sign_in": true}), false));
+    let store = json!({"source": "gog", "identity": {"id": "gog", "name": "GOG"},
+        "capabilities": {"supported": ["account", "download"]}});
+    let stores = json!({"stores": [store]});
+    let _ = app.update(Message::Game(Msg::Reply(Then::Stores, Ok(stores.clone()))));
+    let accounts = |app: &mut App, then, value| {
+        let reply = crate::views::settings::accounts::Msg::Reply(then, Ok(value));
+        let _ = app.update(Message::Accounts(reply));
+    };
+    use crate::state::stores::Then as Account;
+    accounts(&mut app, Account::List, stores);
+    let out = json!({"state": "signed_out"});
+    accounts(&mut app, Account::Account("gog".into()), out);
+    let word = |app: &App| main_action(app, &app.library.games[0]).map(|(word, _)| word);
+    assert_eq!(word(&app), Some("Sign in"));
+    GAME_CALLS.with_borrow_mut(Vec::clear);
+    let asked = |calls: &[(&str, Value)]| calls.iter().any(|(op, _)| *op == "store.install");
+    // From its cover.
+    let _ = act(&mut app, "local:a");
+    assert!(!app.route.modal.is_empty(), "the sign-in is open");
+    app.route.close_modal();
+    // From its page.
+    open(&mut app, "local:a");
+    assert!(
+        crate::test_support::texts(app.view())
+            .iter()
+            .any(|w| w == "Sign in")
+    );
+    let _ = press(&mut app, "game:download");
+    assert!(!app.route.modal.is_empty());
+    assert!(!GAME_CALLS.with_borrow(|calls| asked(calls)));
+    app.route.close_modal();
+    // Signed in, the same button downloads.
+    let games = json!({"online": true, "games": game(json!({"sign_in": false}), false)});
+    let read = crate::views::library::Msg::Read("local".into(), Ok(games));
+    let _ = app.update(Message::Library(read));
+    assert_eq!(word(&app), Some("Download"));
+    let _ = press(&mut app, "game:download");
+    assert!(GAME_CALLS.with_borrow(|calls| asked(calls)));
 }

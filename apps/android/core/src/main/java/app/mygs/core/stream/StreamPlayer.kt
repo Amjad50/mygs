@@ -422,7 +422,7 @@ open class StreamPlayer(
    val starting=phase as? Phase.Starting?:return
    val steps=(starting.steps?:LaunchSteps()).next(r.optString("phase"),r.optString("stage"),r.optJSONArray("stages")?.let{a->List(a.length()){a.optString(it)}},r.optString("note"),
     r.optDouble("progress").takeIf{r.has("progress")&&it.isFinite()})
-   phase=starting.copy(stage=steps.text,steps=steps)
+   phase=starting.copy(stage=steps.text,steps=steps,savesNotFetched=starting.savesNotFetched||r.optString("saves")=="not_fetched")
    return
   }
   when(r.optString("media_state")){
