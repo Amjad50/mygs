@@ -367,6 +367,9 @@ async fn login_tray_and_shortcuts_start_the_appimage_not_a_builds_copy() {
     put(&login, entry(&copy.to_string_lossy(), "--tray").as_bytes());
     put(&old, entry(&copy.to_string_lossy(), link).as_bytes());
     put(&gone, entry("/nowhere/MyGS-0.1.AppImage", link).as_bytes());
+    let odd_gone = applications.join("mygs-play-odd-gone.desktop");
+    let nowhere = crate::bridge::quote("/nowhere/50% $x \"a\" \\b/MyGS.AppImage");
+    put(&odd_gone, format!("Exec={nowhere} {link}\n").as_bytes());
     put(&other, entry("/usr/bin/mygs", link).as_bytes());
     put(&foreign, entry(&copy.to_string_lossy(), link).as_bytes());
     let untouched = (read(&other), read(&foreign));
@@ -375,6 +378,7 @@ async fn login_tray_and_shortcuts_start_the_appimage_not_a_builds_copy() {
     assert_eq!(read(&login), entry(&new, "--tray"));
     assert_eq!(read(&old), entry(&new, link));
     assert_eq!(read(&gone), entry(&new, link));
+    assert_eq!(read(&odd_gone), format!("Exec=\"{new}\" {link}\n"));
     assert_eq!((read(&other), read(&foreign)), untouched);
     assert_eq!(read(&escaped), odd, "that AppImage is still there");
 }
@@ -433,6 +437,104 @@ async fn an_appimage_installs_itself() {
             .await
             .is_err()
     );
+}
+
+/// Whether the set-up lists the app menu as done.
+async fn menu() -> Value {
+    let needs = dispatch("setup.needs".into(), json!({})).await.unwrap();
+    assert_eq!(needs["items"][0]["id"], "menu", "{needs}");
+    needs["items"][0]["state"].clone()
+}
+/// The installed tree beside the program, and an AppImage at `image` that this process runs from.
+fn installable(place: &Path, image: &Path) {
+    let tree = place.join("home/.local/opt/mygs-appimage/old");
+    put(
+        &tree.join("share/app.mygs.desktop.desktop"),
+        b"[Desktop Entry]\nExec=mygs\n",
+    );
+    put(&tree.join("share/streamscope.desktop"), b"games");
+    put(&tree.join("icon.png"), b"icon");
+    put(image, b"image");
+    // SAFETY: the only test of this process.
+    unsafe { std::env::set_var("APPIMAGE", image) };
+}
+
+#[tokio::test]
+async fn an_entry_the_person_made_counts_as_the_app_menu() {
+    let Some(place) = alone("an_entry_the_person_made_counts_as_the_app_menu") else {
+        return;
+    };
+    let image = place.join("Tools/MyGS-1.0-x86_64.AppImage");
+    installable(&place, &image);
+    let applications = place.join("data/applications");
+    let exec = format!("Exec={} %U\n", image.display());
+    put(&applications.join("mygs-play-a.desktop"), exec.as_bytes());
+    put(&applications.join("other.desktop"), b"Exec=/usr/bin/true\n");
+    assert_eq!(
+        menu().await,
+        "needed",
+        "a game's shortcut is no entry of the app"
+    );
+    let mine = applications.join("my-games.desktop");
+    put(&mine, format!("{exec}NoDisplay=true\n").as_bytes());
+    assert_eq!(menu().await, "needed", "the menu does not show it");
+    put(&mine, exec.as_bytes());
+    assert_eq!(menu().await, "done");
+    let link = place.join("MyGS");
+    std::os::unix::fs::symlink(&image, &link).unwrap();
+    put(&mine, format!("Exec=\"{}\"\n", link.display()).as_bytes());
+    assert_eq!(menu().await, "done", "through a link");
+}
+
+/// Its folder takes no change, so the file stays and the copy at its place is the installed one.
+#[tokio::test]
+async fn a_file_that_cannot_be_deleted_is_left_for_the_installed_one() {
+    let name = "a_file_that_cannot_be_deleted_is_left_for_the_installed_one";
+    let Some(place) = alone(name) else {
+        return;
+    };
+    let old = place.join("closed/MyGS-1.0-x86_64.AppImage");
+    installable(&place, &old);
+    let login = mygs_library::layout::autostart(&place.join("config"));
+    put(
+        &login,
+        format!("Exec=\"{}\" --tray\n", old.display()).as_bytes(),
+    );
+    let mode = |mode| {
+        let folder = old.parent().unwrap();
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o555);
+    let done = dispatch("setup.apply".into(), json!({"items": ["menu"]})).await;
+    mode(0o755);
+    assert_eq!(done.unwrap()["ok"], true);
+    let image = place.join("home/Applications/MyGS.AppImage");
+    assert!(old.exists() && image.exists());
+    assert_eq!(menu().await, "done");
+    assert_eq!(crate::app::launcher_exec().unwrap(), image);
+    let now = format!("Exec=\"{}\" --tray\n", image.display());
+    assert_eq!(std::fs::read_to_string(&login).unwrap(), now);
+    // Another build started from there is not the installed one.
+    std::fs::write(&old, b"newer image").unwrap();
+    assert_eq!(crate::app::launcher_exec().unwrap(), old);
+    assert_eq!(menu().await, "needed");
+}
+
+#[tokio::test]
+async fn an_applications_folder_that_is_a_link_holds_the_installed_file() {
+    let name = "an_applications_folder_that_is_a_link_holds_the_installed_file";
+    let Some(place) = alone(name) else {
+        return;
+    };
+    let disk = place.join("disk");
+    std::fs::create_dir(&disk).unwrap();
+    std::os::unix::fs::symlink(&disk, place.join("home/Applications")).unwrap();
+    installable(&place, &place.join("MyGS-1.0-x86_64.AppImage"));
+    let done = dispatch("setup.apply".into(), json!({"items": ["menu"]})).await;
+    assert_eq!(done.unwrap()["ok"], true);
+    // The next start names the file by its real path.
+    unsafe { std::env::set_var("APPIMAGE", disk.join("MyGS.AppImage")) };
+    assert_eq!(menu().await, "done");
 }
 
 /// A step that fails after the move leaves nothing that starts the file at its old place.

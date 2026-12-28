@@ -41,7 +41,7 @@ pub use host_ops::*;
 pub(crate) use management::*;
 pub use processes::*;
 pub use shortcut::repoint_entries;
-pub(crate) use shortcut::{applications, quote, write_entry};
+pub(crate) use shortcut::{applications, exec_program, quote, write_entry};
 mod wake;
 use remote::*;
 pub use stores::*;
