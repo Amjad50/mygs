@@ -17,7 +17,7 @@ def refuse_home_paths(files, home=None):
     named = []
     for path in files:
         data = path.read_bytes()
-        if path.suffix == '.apk':
+        if path.suffix in ('.apk', '.aab'):
             with zipfile.ZipFile(path) as apk:
                 data = b''.join(apk.read(name) for name in apk.namelist())
         if home in data:

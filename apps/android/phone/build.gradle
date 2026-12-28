@@ -4,7 +4,9 @@ android {
  namespace 'app.mygs.phone'
  compileSdk 37
  defaultConfig { applicationId 'app.mygamestation.phone'; minSdk 26; targetSdk 36; versionCode rootProject.ext.mygsVersionCode; versionName rootProject.ext.mygsVersionName; buildConfigField 'boolean', 'TEST_HOOKS', "${rootProject.ext.mygsTestHooks}"; ndk { abiFilters.addAll((project.findProperty('mygsTestAbi') ?: 'arm64-v8a,armeabi-v7a').split(',').toList()) } }
- rootProject.ext.updater(project)
+ rootProject.ext.updater(project, ['KILL_BACKGROUND_PROCESSES'])
+ // The language is chosen in the app too: a bundle must not leave out the ones the phone itself does not use.
+ bundle { language { enableSplit = false } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
  buildFeatures { compose true; buildConfig true }
@@ -20,6 +22,8 @@ android {
  }
  sourceSets { test { kotlin.srcDir rootProject.file('core/src/sharedTest/java'); kotlin.srcDir rootProject.file('core/src/appTest/java'); if (rootProject.ext.mygsTestHooks) kotlin.srcDir 'src/testHooks/java' } }
 }
+// Game mode's permission, the apps it looks up and the profiler's access are not in a store's build.
+if (rootProject.ext.mygsUpdates) androidComponents.onVariants(androidComponents.selector().all()) { it.sources.manifests.addStaticManifestFile(file('src/direct/AndroidManifest.xml').path) }
 dependencies {
  implementation project(':core')
  implementation project(':ui-common')

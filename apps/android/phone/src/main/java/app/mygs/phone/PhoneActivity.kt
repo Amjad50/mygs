@@ -274,12 +274,12 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
    app.player.start(host,title,game,display,StreamSetup.launchOptions(launchAction),LatencyProfile.parse(g.latency),matrixDiagnostics=forced!=null)
    // A start that failed at once stays on the game page, where its words show ([ended] brings it there from the Library).
    if(!app.player.active)return@launch
-   // Game mode is always on.
+   // Game mode is always on; a store's build does not stop other apps.
    gameModeActive=true
    multicast.groupBackground()
    app.model.pause()
    app.art.pause(title.copies.firstOrNull{it.hasLogo}?:game)
-   GameMode.enter(this@PhoneActivity)
+   if(BuildConfig.UPDATES)GameMode.enter(this@PhoneActivity)
    app.go(Route.Playing)
    wifiLock?.close();wifiLock=StreamWifiLock(this@PhoneActivity)
    keepScreenOn(true)
