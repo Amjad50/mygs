@@ -162,6 +162,10 @@ impl HostLibrary {
                 if let Some(ext) = e.extension() {
                     self.version_fields(ext, &e.game.source_id, &e.game_id, &mut v);
                 }
+                // An earlier MyGS left its files here: Download checks them and gets the rest.
+                if let Some(sign_in) = self.found.sign_in(&e.game_id) {
+                    v["found"] = json!({"sign_in": sign_in});
+                }
                 // A store update the host applies before the game starts. Apart from
                 // an extension's `update_available` version, which older apps read alone.
                 if self

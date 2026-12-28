@@ -620,6 +620,28 @@ impl Store for AmazonStore {
         Ok(games)
     }
 
+    fn kept_games(&self, folder: &Path) -> Vec<KeptGame> {
+        kept::unnamed_games(folder)
+    }
+
+    fn name_kept(&self, mut kept: Vec<KeptGame>) -> Vec<KeptGame> {
+        let data = &self.inner.data;
+        let mut own = kept::noted_folders(&data.partial_dir());
+        own.extend(kept::noted_folders(&data.0.join("kept")));
+        kept.retain(|found| !own.contains(&found.folder));
+        let owned = self.inner.owned();
+        let names: Vec<_> = owned
+            .iter()
+            .filter_map(|e| {
+                let id = product_id(e)?;
+                let title = e["product"]["title"].as_str().unwrap_or("");
+                Some((id.to_owned(), nile::folder_name(title, id)))
+            })
+            .collect();
+        kept::name_by_folder(&mut kept, &names);
+        kept
+    }
+
     fn sync(&self) -> StoreResult<()> {
         self.inner.sync()
     }

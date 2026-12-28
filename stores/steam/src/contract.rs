@@ -1801,6 +1801,10 @@ impl Store for SteamStore {
             .collect())
     }
 
+    fn kept_games(&self, folder: &std::path::Path) -> Vec<mygs_store_contract::KeptGame> {
+        crate::steam::kept_games(folder)
+    }
+
     fn sync(&self) -> StoreResult<()> {
         self.request("sync", json!({})).map(|_| ())
     }

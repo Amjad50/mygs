@@ -26,10 +26,10 @@ use mygs_store_contract::{
     Account, AccountState, Artwork, Blocker, Capabilities, Capability, CloudCapability,
     CloudChoice as Choice, CloudRequest, CloudSide, CloudState, CodeKind, ErrorCategory,
     EvidenceRecord, InstallOwner, InstallPlan, InstallRequest, InstallState, Installation,
-    JobAction, JobInput, JobOutcome, JobWorker, LaunchArguments, LaunchRecipe, LaunchRequest, Link,
-    LocationNeed, Platform, PrepareStep, ProgressSink, QrPayload, Readiness, ReadinessCheck, Route,
-    RouteEvidence, RouteFacts, SignInInput, SignInMethod, SignInStep, StopSignal, Store,
-    StoreError, StoreGame, StoreId, StoreIdentity, StoreResult, WebNavigation,
+    JobAction, JobInput, JobOutcome, JobWorker, KeptGame, LaunchArguments, LaunchRecipe,
+    LaunchRequest, Link, LocationNeed, Platform, PrepareStep, ProgressSink, QrPayload, Readiness,
+    ReadinessCheck, Route, RouteEvidence, RouteFacts, SignInInput, SignInMethod, SignInStep,
+    StopSignal, Store, StoreError, StoreGame, StoreId, StoreIdentity, StoreResult, WebNavigation,
 };
 use serde_json::{Value, json};
 use std::{
@@ -1221,6 +1221,14 @@ impl Store for EpicStore {
                 ..store_game(game)
             })
             .collect())
+    }
+
+    fn kept_games(&self, folder: &Path) -> Vec<KeptGame> {
+        mygs_store_contract::kept::unnamed_games(folder)
+    }
+
+    fn name_kept(&self, kept: Vec<KeptGame>) -> Vec<KeptGame> {
+        self.service.name_kept(kept)
     }
 
     fn sync(&self) -> StoreResult<()> {

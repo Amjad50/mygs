@@ -204,6 +204,25 @@ pub async fn handle(shared: &Arc<Shared>, request: Value) -> Value {
             reply["ok"] = json!(true);
             reply
         }
+        // The games an earlier MyGS left on this host. Their folders go to this host's own apps only.
+        "library.found" => {
+            let stores = shared.stores.store_registry().ok();
+            // Before the games: once it has ended, the answer holds all of them.
+            let searching = stores
+                .as_ref()
+                .is_some_and(|stores| stores.kept().searching());
+            let mut reply = shared.library.0.lock().await.found_games();
+            reply["searching"] = json!(searching);
+            let drives = stores
+                .map(|stores| stores.kept().unlisted())
+                .unwrap_or_default();
+            let drives = drives
+                .iter()
+                .map(|(path, games)| json!({"path": path, "games": games}));
+            reply["drives"] = drives.collect();
+            reply["ok"] = json!(true);
+            reply
+        }
         kind if kind.starts_with("ask.") => {
             super::ask_control::handle(shared, kind, &request).await
         }

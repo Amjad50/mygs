@@ -179,6 +179,49 @@ fn known_route(route: &str) -> StoreResult<()> {
     }
 }
 
+/// The game in `folder`, from the `goggame-<id>.info` GOG puts beside it. An extra has one of its
+/// own there that names its game as the root.
+fn kept_game(folder: PathBuf) -> Option<KeptGame> {
+    let entries = std::fs::read_dir(&folder).ok()?.flatten();
+    let info = entries
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str().unwrap_or("");
+            name.starts_with("goggame-") && name.ends_with(".info")
+        })
+        .filter_map(|entry| files::read::<Value>(&entry.path()).ok().flatten())
+        .find(|info| info["gameId"].is_string() && info["gameId"] == info["rootGameId"])?;
+    let id = info["gameId"].as_str()?;
+    let valid = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    valid.then(|| KeptGame {
+        folder,
+        game: Some(id.to_owned()),
+        title: info["name"].as_str().map(str::to_owned),
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn a_kept_game_is_told_by_the_info_file_of_the_game_and_not_of_its_extras() {
+    let dir = tempfile::tempdir().unwrap();
+    let put = |id: &str, root: &str| {
+        let info = json!({"gameId": id, "rootGameId": root, "name": format!("Game {id}")});
+        std::fs::write(
+            dir.path().join(format!("goggame-{id}.info")),
+            info.to_string(),
+        )
+        .unwrap();
+    };
+    put("8", "9");
+    assert_eq!(kept_game(dir.path().into()), None);
+    put("9", "9");
+    let found = kept_game(dir.path().into()).unwrap();
+    assert_eq!(
+        (found.game.as_deref(), found.title.as_deref()),
+        (Some("9"), Some("Game 9"))
+    );
+}
+
 /// The game's primary task from its `goggame-<id>.info`: program, arguments and folder.
 fn primary_task(dir: &Path, game: &str) -> Option<(PathBuf, Vec<String>, PathBuf)> {
     let info: Value = files::read(&dir.join(format!("goggame-{game}.info")))
@@ -261,6 +304,19 @@ impl Store for GogStore {
 
     fn library(&self) -> StoreResult<Vec<StoreGame>> {
         self.0.library()
+    }
+
+    fn kept_games(&self, folder: &Path) -> Vec<KeptGame> {
+        let folders = kept::game_folders(folder).into_iter();
+        folders.filter_map(kept_game).collect()
+    }
+
+    fn name_kept(&self, mut kept: Vec<KeptGame>) -> Vec<KeptGame> {
+        kept.retain(|found| {
+            let game = found.game.as_deref().unwrap_or_default();
+            !self.0.partial(game).exists()
+        });
+        kept
     }
 
     fn sync(&self) -> StoreResult<()> {

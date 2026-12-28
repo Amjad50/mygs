@@ -27,6 +27,7 @@ pub mod desktop;
 mod extension;
 pub(crate) mod extension_environments;
 pub(crate) mod files;
+mod found;
 pub(crate) mod game_builds;
 pub(crate) mod game_inputs;
 pub(crate) mod game_profiles;
@@ -110,6 +111,10 @@ pub struct StoreLibrary {
     /// The library `source` of the store's games.
     pub source: String,
     pub games: Result<Vec<StoreGame>, String>,
+    /// The games an earlier MyGS left on this host that the store has not installed.
+    pub kept: Vec<mygs_store_contract::KeptGame>,
+    /// Those games wait for the store's sign-in, or for the first list after it.
+    pub kept_wait: bool,
     /// The host lists this store's games from its own older catalogue: only their pending
     /// updates are read from here.
     pub legacy: bool,
@@ -784,6 +789,8 @@ pub struct HostLibrary {
     page_jobs: Option<Arc<crate::operations::transfers::Registry>>,
     /// The other stores' last good games, by library `source`.
     store_games: BTreeMap<String, Vec<StoreGame>>,
+    /// The games an earlier MyGS left on this host.
+    found: found::Found,
     /// Contract metadata for stores still displayed by the older catalogue.
     legacy_controllers: BTreeMap<String, BTreeMap<String, mygs_store_contract::Controllers>>,
     /// Every store's games with an update pending (`InstallState::UpdateAvailable`), by
@@ -1671,6 +1678,7 @@ impl HostLibrary {
             store_registry: None,
             page_jobs: None,
             store_games: BTreeMap::new(),
+            found: Default::default(),
             legacy_controllers: BTreeMap::new(),
             store_updates: BTreeSet::new(),
             entries: Vec::new(),
@@ -2075,6 +2083,9 @@ impl HostLibrary {
         } else {
             self.store_updates.clear();
         }
+        if let Some(stores) = &scan.stores {
+            self.found.read(stores);
+        }
         for library in scan.stores.into_iter().flatten() {
             if let Ok(games) = &library.games {
                 self.store_updates.extend(
@@ -2130,7 +2141,7 @@ impl HostLibrary {
         let snapshot = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            format!("{:?}", self.entries).hash(&mut hasher);
+            format!("{:?} {:?}", self.entries, self.found).hash(&mut hasher);
             // An input or the badge can change while the entry itself stays the same.
             for (id, ext) in &self.extensions {
                 let badge = &ext.meta.badge;
@@ -2338,6 +2349,8 @@ impl HostLibrary {
                 });
             }
         }
+        let art = self.inputs.config_root().join("store-art");
+        self.found.list(&mut entries, &art);
         self.disabled_games.clear();
         self.extension_states();
         for ext in self.extensions.values() {

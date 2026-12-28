@@ -892,6 +892,13 @@ async fn plan(
     {
         request.location = Some(folder);
     } else if request.location.is_none()
+        && action == JobAction::Download
+        && !refused_folder(&jobs.list(), &key)
+        && let Some(folder) = found_place(&stores, store, &request.game).await
+    {
+        // The game is there already: its files are checked, and only the rest is downloaded.
+        request.location = Some(folder);
+    } else if request.location.is_none()
         && let Some(folder) = &policy.games_folder
     {
         request.location = folder();
@@ -902,6 +909,24 @@ async fn plan(
         "The store planned another job than the one asked"
     );
     jobs.submit_store_plan(store, job_game(store, &plan.game), plan, resolves_verify)
+}
+
+async fn found_place(
+    stores: &Arc<StoreRegistry>,
+    store: &str,
+    game: &str,
+) -> Option<std::path::PathBuf> {
+    let (stores, store, game) = (stores.clone(), store.to_owned(), game.to_owned());
+    super::blocking(move || stores.kept().place(&store, &game)).await
+}
+
+/// Whether the game's last job ended because of what lies in its folder: the next one goes where
+/// new games go.
+fn refused_folder(jobs: &[JobRecord], game: &str) -> bool {
+    let of_game = jobs.iter().filter(|r| r.game_id.as_deref() == Some(game));
+    of_game
+        .max_by_key(|record| record.created)
+        .is_some_and(|record| record.last_error_code.as_deref() == Some(codes::FOLDER_TAKEN))
 }
 
 /// Runs a store's install jobs through `Store::job_worker` (stores without their own worker),
@@ -2390,6 +2415,56 @@ pub(super) mod tests {
         let asked = calls.imports.lock().unwrap();
         assert_eq!(asked[0].location, Some("/taken".into()));
         assert_eq!(asked.last().unwrap().location, Some("/chosen/now".into()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_download_of_a_found_game_goes_to_its_folder_unless_that_was_refused() {
+        let calls = Arc::new(PageCalls::default());
+        let policy = HostPolicy {
+            games_folder: Some(Arc::new(|| Some("/new/games".into()))),
+            ..HostPolicy::default()
+        };
+        let store = Box::new(PageStore(TestStore::new(), calls.clone()));
+        let host = registered_host(store, policy, false, false);
+        sign_in(&host).await;
+        let stores = host.stores().unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let place = drive.path().join("MyGS/Test");
+        std::fs::create_dir_all(place.join("alpha")).unwrap();
+        let kept = mygs_store_contract::KeptGame {
+            folder: place.join("alpha"),
+            game: Some("alpha".into()),
+            title: None,
+        };
+        stores.kept().hold("test", &place, vec![kept]);
+        stores.catalogue();
+        let last = || {
+            calls
+                .imports
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .location
+                .clone()
+        };
+        let picked = std::path::Path::new("/picked");
+        for (asked, expected) in [(None, place.as_path()), (Some(picked), picked)] {
+            let mut install = json!({"store":"test","game":"alpha"});
+            if let Some(asked) = asked {
+                install["location"] = json!(asked);
+            }
+            call(&host, "store.install", install).await.unwrap();
+            assert_eq!(last(), Some(expected.into()));
+            let id = host.jobs().list().remove(0).id;
+            host.jobs().cancel(&id, true).await.unwrap();
+        }
+        let mut jobs = host.jobs().list();
+        jobs.truncate(1);
+        assert!(!refused_folder(&jobs, "test:alpha"));
+        jobs[0].last_error_code = Some(codes::FOLDER_TAKEN.into());
+        assert!(refused_folder(&jobs, "test:alpha"));
+        assert!(!refused_folder(&jobs, "test:beta"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

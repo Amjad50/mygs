@@ -74,13 +74,22 @@ pub async fn handle(shared: &Arc<Shared>, kind: &str, request: &Map<String, Valu
     let extensions = shared.options.library.extensions.clone();
     let kind = kind.to_owned();
     let request = request.clone();
+    let changes = matches!(
+        kind.as_str(),
+        "locations.add" | "locations.remove" | "locations.set-source"
+    );
     let _serial = mutations().lock().await;
     match blocking(move || {
         Env::from_home(sources(&extensions, stores)).and_then(|env| dispatch(&env, &kind, &request))
     })
     .await
     {
-        Ok(reply) => reply,
+        Ok(reply) => {
+            if changes {
+                super::kept_games::locations_changed(shared);
+            }
+            reply
+        }
         Err(error) => json!({"ok": false, "error": format!("{error:#}")}),
     }
 }
@@ -179,6 +188,21 @@ pub fn dispatch(env: &Env, kind: &str, request: &Map<String, Value>) -> Result<V
 /// True when `path` is `base` or inside it, comparing real paths where they exist.
 fn under(path: &Path, base: &Path) -> bool {
     path.starts_with(base) || resolve(path).starts_with(resolve(base))
+}
+
+/// The listed locations as they are now and the default location's path, for looking only: nothing
+/// is written. `None` for a host on other data than the home's (tests).
+pub(super) fn known_locations(
+    inputs: &LibraryInputs,
+    registry: &StoreRegistry,
+) -> Option<(Locations, PathBuf)> {
+    let file = mygs_library::layout::data(&inputs.data_home).join("locations.json");
+    let env = Env::from_home(sources(&inputs.extensions, named_stores(registry))).ok()?;
+    if env.locations_file != file {
+        return None;
+    }
+    let locations = Locations::load(&file).ok().flatten().unwrap_or_default();
+    Some((locations, env.default_location))
 }
 
 /// The shared list, with the default location in it when it holds none.

@@ -184,6 +184,7 @@ pub const ACTIONS: &[&str] = &[
     "play.screenshot",
     "notifications.pending",
     "library.changes",
+    "library.found",
     "notifications.presented",
     "notifications.resolve",
     "notifications.dismiss",

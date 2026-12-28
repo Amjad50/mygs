@@ -470,6 +470,7 @@ pub async fn start(shared: &Arc<Shared>) -> tokio::task::JoinHandle<()> {
                 .await;
             shared.library.set_store_registry(registry.clone()).await;
             let _ = stores.stores.set(registry);
+            super::kept_games::start(shared);
             super::store_content::announce_waiting(shared);
             if shared.options.network {
                 super::store_content::keep(shared);

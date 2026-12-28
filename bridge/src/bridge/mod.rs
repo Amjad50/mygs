@@ -1015,6 +1015,10 @@ async fn dispatch_inner(op: &str, p: Value) -> Result<Value> {
             local_only(&p, "Read library changes on their host")?;
             control(p, op).await
         }
+        "library.found" => {
+            local_only(&p, "Read found games on their host")?;
+            control(p, op).await
+        }
         // Game information sources and their keys live on this device's own host only.
         "metadata.status"
         | "metadata.set_key"
