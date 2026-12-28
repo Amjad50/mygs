@@ -9,7 +9,7 @@ use super::{
     GroupState, MAX_HELD, Member, Payload, derive, device_id_of, digest, merge, missing,
 };
 use crate::ServerIdentity;
-use crate::reach_hints::{ReachHints, Reported, joined, usable};
+use crate::reach_hints::{MAX_TOLD, ReachHints, Reported, joined, usable};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -602,7 +602,7 @@ impl GroupOwner {
             if id == me || !self.is_member(&id) {
                 continue;
             }
-            let addresses = usable(addresses.iter().map(String::as_str));
+            let mut addresses = usable(addresses.iter().map(String::as_str));
             if addresses.is_empty() {
                 continue;
             }
@@ -611,12 +611,13 @@ impl GroupOwner {
             if id == *peer {
                 new.reported = addresses;
             } else {
-                let known = old.every_address();
+                addresses.truncate(MAX_TOLD);
+                let known = joined([&old.addresses, &old.reported, &old.told]);
                 if addresses.iter().all(|a| known.contains(a)) {
                     continue;
                 }
                 new.told = joined([&addresses, &old.told]);
-                new.told.truncate(8);
+                new.told.truncate(MAX_TOLD);
                 found.push(id.clone());
             }
             changed |= new != old;
