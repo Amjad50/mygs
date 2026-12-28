@@ -10715,8 +10715,17 @@ async fn a_missing_staging_folder_at_recovery_leaves_the_recomp_listed() {
     let crash = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = crash.clone();
     let mut config = fixture_installer_config(gh);
+    let ext = f.inputs.extensions.join("sample-recomp");
+    let staged = ext.clone();
+    // The folder goes at the crash itself: a scan of the host's own would finish the update from it.
     config.crash_after_recomp_swap = Some(std::sync::Arc::new(move || {
-        flag.load(std::sync::atomic::Ordering::SeqCst)
+        let crash = flag.load(std::sync::atomic::Ordering::SeqCst);
+        for entry in fs::read_dir(&staged).unwrap().flatten() {
+            if crash && entry.file_name().to_string_lossy().starts_with(".staging-") {
+                fs::remove_dir_all(entry.path()).unwrap();
+            }
+        }
+        crash
     }));
     let mut host = sockets_up(start_full(f, false, None, None, timing(), config)).await;
     let (_, installed) =
@@ -10750,13 +10759,6 @@ async fn a_missing_staging_folder_at_recovery_leaves_the_recomp_listed() {
     let job = finished_job(&host, started["job_id"].as_str().unwrap()).await;
     assert_eq!(job["phase"]["state"], "failed", "{job}");
     crash.store(false, std::sync::atomic::Ordering::SeqCst);
-    let ext = host.f.inputs.extensions.join("sample-recomp");
-    for entry in fs::read_dir(&ext).unwrap().flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with(".staging-") {
-            fs::remove_dir_all(entry.path()).unwrap();
-        }
-    }
     assert_eq!(
         host.op(json!({"type": "reload-library", "wait": true}))
             .await,
