@@ -69,6 +69,7 @@ async fn serve(cli: Cli, rx: UnboundedReceiver<Command>) -> anyhow::Result<()> {
         sender,
         language,
         status: None,
+        light_panel: false,
     };
     let mut registration = tokio::task::JoinSet::new();
     let icon = async {
@@ -110,9 +111,16 @@ async fn serve(cli: Cli, rx: UnboundedReceiver<Command>) -> anyhow::Result<()> {
             }
         },
         |icon| async move {
-            let status = tray_service::tick(&EXITING).await;
+            let (status, light_panel) = tokio::join!(
+                tray_service::tick(&EXITING),
+                mygs_bridge::tray_panel::light()
+            );
             if let Some(icon) = icon {
-                icon.update(|tray| tray.status = status).await;
+                icon.update(|tray| {
+                    tray.status = status;
+                    tray.light_panel = light_panel;
+                })
+                .await;
             }
         },
         hosting,
