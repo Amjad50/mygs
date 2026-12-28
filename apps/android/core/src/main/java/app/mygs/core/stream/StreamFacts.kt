@@ -17,7 +17,7 @@ fun hostWords(text:String,host:String="The host",error:org.json.JSONObject?=null
   "host-restart-required"->return "Restart $there to finish its system update, then play again."
   "update-required"->return "Update this game on the host first."
   "update-still-running"->return "Still updating. Play again when it finishes."
-  "signin-required"->return "Sign in to this game's store on the host first."
+  SIGNIN_REQUIRED->return SIGNIN_REQUIRED_TEXT
   "connection-required","reconnecting","rate-limited"->return "The store could not be reached. Try again soon."
   "keyring-locked"->return "Unlock the keyring on the host first."
   "environment-required"->return "This game's setup needs attention on the host."

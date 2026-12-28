@@ -61,6 +61,8 @@ class GamePageTest {
   assertEquals("Downloading on Box",installNote(true,"Box"))
   assertEquals("The host could not start the download",installNote(false,null))
   assertEquals(FOLDER_TAKEN_TEXT,installNote(false,"Box",code="folder-taken"))
+  assertEquals("Sign in to this game's store on the host first.",installNote(false,"Box",code="signin-required"))
+  assertEquals("Box could not start the download",installNote(false,"Box",code="a-code-of-a-newer-host"))
   assertEquals("Installing from other devices is off on Box.",installNote(false,"Box",code="remote-install-off"))
   assertEquals("Installing from other devices is off on this device.",installNote(false,null,code="remote-install-off"))
  }
