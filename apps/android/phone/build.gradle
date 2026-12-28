@@ -24,8 +24,13 @@ android {
  }
  sourceSets { test { kotlin.srcDir rootProject.file('core/src/sharedTest/java'); kotlin.srcDir rootProject.file('core/src/appTest/java'); if (rootProject.ext.mygsTestHooks) kotlin.srcDir 'src/testHooks/java' } }
 }
-// Game mode's permission, the apps it looks up and the profiler's access are not in a store's build.
-if (rootProject.ext.mygsUpdates) androidComponents.onVariants(androidComponents.selector().all()) { it.sources.manifests.addStaticManifestFile(file('src/direct/AndroidManifest.xml').path) }
+// Game mode's permission, the apps it looks up and the profiler's access are not in a store's build; that one has a rule of its own.
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+ variant.sources.manifests.addStaticManifestFile(file("src/${rootProject.ext.mygsUpdates ? 'direct' : 'store'}/AndroidManifest.xml").path)
+ // ManifestReadinessTest reads what the app really ships with.
+ def merged = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
+ tasks.withType(Test).configureEach { if (name == "test${variant.name.capitalize()}UnitTest") { inputs.file(merged); doFirst { systemProperty 'mergedManifest', merged.get().asFile.path } } }
+}
 dependencies {
  implementation project(':core')
  implementation project(':ui-common')

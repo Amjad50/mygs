@@ -223,7 +223,8 @@ def build_play(root, version, dist, android_rustup=None):
     android_notices(root)
     with tempfile.TemporaryDirectory(prefix='.signing-') as folder:
         env.update(signing_env(folder))
-        run(['./gradlew', '--no-daemon', '-PmygsUpdates=false', ':phone:bundleRelease'], root / 'apps/android', env)
+        run(['./gradlew', '--no-daemon', '-PmygsUpdates=false', ':phone:testDebugUnitTest', '--tests', '*ManifestReadinessTest',
+             ':phone:bundleRelease'], root / 'apps/android', env)
     built = root / 'apps/android/phone/build/outputs/bundle/release/phone-release.aab'
     refuse_home_paths([built])
     dist.mkdir(parents=True)

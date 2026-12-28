@@ -1,0 +1,5 @@
+<!-- Only in a store's build (-PmygsUpdates=false). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <!-- Keeps the phone app away from TVs, which have an app of their own: a TV has neither a touchscreen nor a mouse. Every touchscreen has this feature too. -->
+ <uses-feature android:name="android.hardware.faketouch" android:required="true"/>
+</manifest>
