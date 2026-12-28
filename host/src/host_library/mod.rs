@@ -1496,7 +1496,7 @@ fn cover_pass_each(
                 found = matches!(cache.get(&key), cover_source::Lookup::Hit(_));
                 return found;
             }
-            match by_name(&name, own.steam_app_id()) {
+            match by_name(&name, own.coverless_app()) {
                 Outcome::Failed => covers = !failed(&mut failures),
                 Outcome::Halt => covers = false,
                 Outcome::Stopped => stopped = true,

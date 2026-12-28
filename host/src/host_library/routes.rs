@@ -1325,11 +1325,17 @@ impl ArtSource {
         }
     }
 
-    /// The Steam app id of a Steam game's art.
-    pub(super) fn steam_app_id(&self) -> Option<u32> {
+    /// The Steam app whose cover the search by name must not take: that of a game whose record was
+    /// read and names no capsule. Without a record, as for a game that is listed before the
+    /// sign-in, nothing speaks against its own cover.
+    pub(super) fn coverless_app(&self) -> Option<u32> {
         match self {
-            Self::Steam { app, .. } => app.parse().ok(),
-            Self::Cover { own, .. } => own.steam_app_id(),
+            Self::Steam {
+                app,
+                assets: Some(_),
+                ..
+            } => app.parse().ok(),
+            Self::Cover { own, .. } => own.coverless_app(),
             _ => None,
         }
     }
@@ -1746,6 +1752,20 @@ mod identity_tests {
         library.request_pass();
         assert!(game(&library).get("identity_key").is_none());
         assert!(library.identity.get("local:tlou").is_some());
+    }
+
+    #[test]
+    fn a_steam_game_without_a_record_may_take_its_own_cover_by_name() {
+        let art = |assets| super::ArtSource::Steam {
+            roots: vec![],
+            app: "504230".into(),
+            assets,
+            background: false,
+            cache: None,
+        };
+        assert_eq!(art(None).coverless_app(), None);
+        let record = Some(mygs_store_steam::LibraryAssets::default());
+        assert_eq!(art(record).coverless_app(), Some(504230));
     }
 
     #[test]
