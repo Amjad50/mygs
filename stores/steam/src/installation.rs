@@ -385,6 +385,7 @@ pub fn installation_references(
     }
     let mut results: Vec<_> = paths
         .into_iter()
+        .filter(|path| !crate::steam::left_by_earlier(root, app, path))
         .filter_map(|path| inspect_installation(root, app, &path).ok())
         .collect();
     results.sort_by_key(|item| (item.manager != Manager::Mygs, item.install_dir.clone()));
