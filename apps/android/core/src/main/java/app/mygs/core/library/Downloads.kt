@@ -136,7 +136,7 @@ fun jobRows(hosts: List<Pair<String, List<GameJob>>>): List<JobRow> =
                 val status = job.status.takeUnless { JOB_PATH.containsMatchIn(it) }.orEmpty()
                 val stage = job.stage?.takeUnless { JOB_PATH.containsMatchIn(it.word) }
                 val word = coverStatus(job.copy(status = status, stage = stage)).label.ifEmpty { "Waiting" }
-                val detail = uninstallFailure(job) ?: if (job.state == "failed") {
+                val detail = jobFailure(job) ?: if (job.state == "failed") {
                     status.takeIf { job.lastErrorCode != "update-required" && it.isNotBlank() && it != word }
                 } else job.progressDetail()
                 val title = job.displayTitle?.let { friendlyJobTitle(job.kind, it) } ?: "Job"

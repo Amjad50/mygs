@@ -961,4 +961,5 @@
  <string name="s_download_your_version_now">Download your version now</string>
  <string name="s_available_for_pc_and_phone">Available for PC and phone</string>
  <string name="s_skip">Skip</string>
+ <string name="s_folder_taken">The game\'s folder has files that MyGS did not put there. Choose another location in Settings on the host</string>
 </resources>
