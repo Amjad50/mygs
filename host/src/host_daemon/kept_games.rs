@@ -61,6 +61,11 @@ impl KeptGames {
         out
     }
 
+    /// Whether `game` of `store` was found.
+    pub(super) fn holds(&self, store: &str, game: &str) -> bool {
+        lock(&self.named).contains_key(&(store.to_owned(), game.to_owned()))
+    }
+
     /// The games folder `store` finds `game` in, while the game is still there. Reads the drive.
     pub(super) fn place(&self, store: &str, game: &str) -> Option<PathBuf> {
         let named = lock(&self.named);

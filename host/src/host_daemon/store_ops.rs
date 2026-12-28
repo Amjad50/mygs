@@ -869,6 +869,15 @@ async fn plan(
             busy(&rules.full)
         );
     }
+    // A found game is listed before the store's sign-in; each store would say something else.
+    if action == JobAction::Download && waits_for_sign_in(&stores, store, &request.game).await {
+        return Err(StoreError::new(
+            ErrorCategory::Account,
+            codes::SIGNIN_REQUIRED,
+            format!("Sign in to {} first", stores.declared(store)?.0.name),
+        )
+        .into());
+    }
     let places = matches!(
         action,
         JobAction::Download | JobAction::Move | JobAction::Import
@@ -909,6 +918,15 @@ async fn plan(
         "The store planned another job than the one asked"
     );
     jobs.submit_store_plan(store, job_game(store, &plan.game), plan, resolves_verify)
+}
+
+/// Whether the game is only listed because its files were found, with nobody signed in to `store`.
+async fn waits_for_sign_in(stores: &Arc<StoreRegistry>, store: &str, game: &str) -> bool {
+    if !stores.kept().holds(store, game) {
+        return false;
+    }
+    let account = with_store(stores.clone(), store.to_owned(), |s| Ok(signed_out(s))).await;
+    account.unwrap_or(false)
 }
 
 async fn found_place(
@@ -2460,6 +2478,18 @@ pub(super) mod tests {
             let id = host.jobs().list().remove(0).id;
             host.jobs().cancel(&id, true).await.unwrap();
         }
+        // Signed out, it says so instead of what the store makes of an unknown game.
+        call(&host, "store.sign-out", json!({"store":"test"}))
+            .await
+            .unwrap();
+        let install = json!({"store":"test","game":"alpha"});
+        let error = call(&host, "store.install", install).await.unwrap_err();
+        let error = error.downcast_ref::<StoreError>().unwrap();
+        assert_eq!(error.code, codes::SIGNIN_REQUIRED);
+        let name = stores.declared("test").unwrap().0.name;
+        assert_eq!(error.message, format!("Sign in to {name} first"));
+        codes::check(error).unwrap();
+
         let mut jobs = host.jobs().list();
         jobs.truncate(1);
         assert!(!refused_folder(&jobs, "test:alpha"));

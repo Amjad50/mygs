@@ -46,7 +46,7 @@ moves in [design](design.md).
 - MyGS finds these games by itself, at start and when a game location changes: in every game location and in its default
   one. In `Games/MyGS` on other connected drives it only counts them, until you add that folder as a game location. Finding only reads. A found game is in the library as not installed
   and marked as found, and Download goes to the folder it is in unless you choose another. Steam and GOG games are listed
-  before you sign in to the store; Epic and Amazon games are counted, and named after the sign-in. A game that the
+  before you sign in to the store; Epic and Amazon games are counted, and named after the sign-in. A download before it says that the sign-in comes first. A game that the
   signed-in account does not have is not listed.
 - MyGS does not carry what each store needs to work: it downloads this support when you sign in. Pressing the store starts
   the sign-in and the download together, and signing in waits only at the step that needs the support: Steam for its QR code
