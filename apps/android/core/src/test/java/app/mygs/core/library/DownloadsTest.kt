@@ -134,6 +134,12 @@ class DownloadsTest {
         val taken = jobRows(listOf("Den" to listOf(download.copy(state = "failed", status = "raw", lastErrorCode = "folder-taken", done = 0)))).single()
         assertEquals(FinishedParts(Outcome.FAILED, "Failed", FOLDER_TAKEN_TEXT), finishedParts(taken))
         assertNull(jobFailure(download.copy(lastErrorCode = "folder-taken")))
+        val signedOut = download.copy(state = "failed", status = "raw", lastErrorCode = "signin-required", done = 0)
+        assertEquals("Sign in to this game's store on the host first.", finishedParts(jobRows(listOf("Den" to listOf(signedOut))).single()).detail)
+        // One that waits for the sign-in shows the host's line, which names the store: not both.
+        val waits = signedOut.copy(state = "needs_owner", status = "Sign in to Steam first")
+        assertEquals("Sign in to Steam first", jobRows(listOf("Den" to listOf(waits))).single().word)
+        assertNull(jobFailure(waits))
         val withPath = failed.copy(status = "Cannot open /home/example/game")
         assertNull(jobRows(listOf("Den" to listOf(withPath))).single().detail)
     }

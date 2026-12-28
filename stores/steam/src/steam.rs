@@ -1273,6 +1273,50 @@ fn a_game_an_earlier_mygs_left_in_a_listed_library_is_not_installed() {
     assert_eq!(listed(&library), ["10", "11", "12"]);
 }
 
+/// The games an earlier MyGS put in `library`, complete by their manifest. Shared tools are left
+/// out.
+pub(crate) fn kept_games(library: &Path) -> Vec<mygs_store_contract::KeptGame> {
+    discover_candidates(&[library.to_owned()], &Map::new())
+        .into_iter()
+        .filter(|game| game.installed && game.directory.starts_with(library))
+        .filter(|game| !is_tool(&game.name) && written_by_mygs(&game.app_id, &game.directory))
+        .map(|game| mygs_store_contract::KeptGame {
+            folder: game.directory,
+            game: Some(game.app_id),
+            title: Some(game.name),
+            real: None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn games_mygs_left_in_a_library_are_found_and_the_steam_apps_are_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let apps = dir.path().join("steamapps");
+    let put = |id: &str, name: &str, flags: &str, more: &str| {
+        std::fs::create_dir_all(apps.join("common").join(name)).unwrap();
+        let text = format!(
+            r#""AppState" {{ "appid" "{id}" "Universe" "1" "name" "{name}" "StateFlags" "{flags}"
+            "installdir" "{name}" "buildid" "7" "SizeOnDisk" "1" "LastOwner" "0"
+            "AutoUpdateBehavior" "1" "InstalledDepots" {{ "9" {{ "manifest" "5" "size" "1" }} }} "UserConfig" {{ "language" "english" }}
+            {more} }}"#
+        );
+        std::fs::write(apps.join(format!("appmanifest_{id}.acf")), text).unwrap();
+    };
+    put("10", "10", "4", "");
+    put("11", "11", "1026", "");
+    put("12", "12", "4", r#""LauncherPath" "/usr/bin/steam""#);
+    put("13", "13", "4", r#""MyGSSharedApp" "1""#);
+    put("14", "14", "4", "");
+    std::fs::remove_dir(apps.join("common/14")).unwrap();
+    let found = kept_games(dir.path());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].game.as_deref(), Some("10"));
+    assert_eq!(found[0].folder, apps.join("common/10"));
+    assert!(kept_games(&dir.path().join("missing")).is_empty());
+}
+
 fn object_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value
         .as_object()?

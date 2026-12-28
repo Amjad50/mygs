@@ -206,7 +206,14 @@ mod tests {
         let games = json!({"online": true, "games": [{"id": "a", "title": "A"}]});
         let read = library_view::Msg::Read("local".into(), Ok(games));
         drop(app.update(Message::Library(read)));
+        // The host had stored art before: the app asks at once what that was.
+        changes(&mut app);
         app
+    }
+
+    fn changes(app: &mut App) {
+        let changes = json!({"seq": 7, "library": 1, "art": []});
+        drop(app.update(Message::Library(library_view::Msg::Changes(Ok(changes)))));
     }
 
     /// Every answer to one heartbeat of a host with nothing to tell.
@@ -214,8 +221,7 @@ mod tests {
         use crate::state::{downloads::Then as Job, notices::Then as Notice};
         use notifications_view::Msg;
         drop(app.update(Message::Heartbeat));
-        let changes = json!({"seq": 7, "library": 1, "art": []});
-        drop(app.update(Message::Library(library_view::Msg::Changes(Ok(changes)))));
+        changes(app);
         let jobs = downloads_view::Msg::Reply(Job::Listed("local".into()), Ok(json!({"jobs": []})));
         drop(app.update(Message::Downloads(jobs)));
         let status = json!({"local_game_running": false});

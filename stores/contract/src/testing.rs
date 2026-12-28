@@ -11,7 +11,7 @@
 //! Failure messages name the check and step kinds only, never step contents.
 use crate::*;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -1348,6 +1348,12 @@ impl Store for Coded {
     fn sync(&self) -> StoreResult<()> {
         coded("sync", self.0.sync())
     }
+    fn kept_games(&self, folder: &Path) -> Vec<KeptGame> {
+        self.0.kept_games(folder)
+    }
+    fn name_kept(&self, kept: Vec<KeptGame>) -> Vec<KeptGame> {
+        self.0.name_kept(kept)
+    }
     fn plan_install(&self, request: &InstallRequest) -> StoreResult<InstallPlan> {
         coded("plan_install", self.0.plan_install(request))
     }
@@ -1438,6 +1444,7 @@ impl Store for Coded {
 /// Sign-in: a notice (version `1`) until accepted, then a choice of QR or password. Password
 /// asks for a code (`000000`); QR is polled with `Continue`, then waits for a confirmation that
 /// is polled with `Continue` again.
+#[derive(Clone)]
 pub struct TestStore {
     state: Arc<Mutex<TestState>>,
 }
@@ -2054,6 +2061,17 @@ impl Store for TestStore {
             .collect())
     }
 
+    fn kept_games(&self, folder: &Path) -> Vec<KeptGame> {
+        kept::unnamed_games(folder)
+    }
+
+    fn name_kept(&self, mut kept: Vec<KeptGame>) -> Vec<KeptGame> {
+        let games = self.library().unwrap_or_default().into_iter();
+        let names: Vec<_> = games.map(|game| (game.id.clone(), game.id)).collect();
+        kept::name_by_folder(&mut kept, &names);
+        kept
+    }
+
     fn sync(&self) -> StoreResult<()> {
         lock(&self.state).syncs += 1;
         Ok(())
@@ -2375,6 +2393,14 @@ mod tests {
         fn sync(&self) -> StoreResult<()> {
             self.called("sync")
         }
+        fn kept_games(&self, _: &Path) -> Vec<KeptGame> {
+            self.0.lock().unwrap().push("kept_games");
+            vec![]
+        }
+        fn name_kept(&self, kept: Vec<KeptGame>) -> Vec<KeptGame> {
+            self.0.lock().unwrap().push("name_kept");
+            kept
+        }
         fn plan_install(&self, _: &InstallRequest) -> StoreResult<InstallPlan> {
             self.called("plan_install")
         }
@@ -2474,6 +2500,7 @@ mod tests {
         coded.shutdown();
         let _ = coded.library();
         let _ = coded.sync();
+        coded.name_kept(coded.kept_games(Path::new("/")));
         let _ = coded.plan_install(&InstallRequest {
             game: "g".into(),
             action: JobAction::Download,
@@ -2534,6 +2561,12 @@ mod tests {
         }
         fn sync(&self) -> StoreResult<()> {
             self.0.sync()
+        }
+        fn kept_games(&self, folder: &Path) -> Vec<KeptGame> {
+            self.0.kept_games(folder)
+        }
+        fn name_kept(&self, kept: Vec<KeptGame>) -> Vec<KeptGame> {
+            self.0.name_kept(kept)
         }
         fn plan_install(&self, request: &InstallRequest) -> StoreResult<InstallPlan> {
             self.0.plan_install(request)

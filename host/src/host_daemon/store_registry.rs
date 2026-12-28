@@ -116,11 +116,17 @@ pub struct StoreRegistry {
     /// The host's compatibility tools, for a launch that fetches the ones it needs. Unset where
     /// nothing may be downloaded.
     tools: std::sync::OnceLock<mygs_runners::RuntimeManager>,
+    /// The games an earlier MyGS left here.
+    kept: super::kept_games::KeptGames,
 }
 
 impl StoreRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn kept(&self) -> &super::kept_games::KeptGames {
+        &self.kept
     }
 
     pub(super) fn set_data_home(&self, data_home: &std::path::Path) {
@@ -312,22 +318,44 @@ impl StoreRegistry {
     pub fn catalogue(&self) -> Vec<crate::host_library::StoreLibrary> {
         self.entries()
             .iter()
-            .map(|entry| crate::host_library::StoreLibrary {
-                dormant: !self.is_added(entry.id.as_str()),
-                legacy: entry.policy.legacy_catalogue,
-                store: entry.id.to_string(),
-                source: entry
-                    .policy
-                    .library_source
-                    .clone()
-                    .unwrap_or_else(|| entry.id.to_string()),
-                games: if self.is_added(entry.id.as_str()) {
-                    self.get(entry.id.as_str())
-                        .and_then(|store| store.library().map_err(anyhow::Error::from))
-                        .map_err(|error| format!("{error:#}"))
-                } else {
-                    Ok(vec![])
-                },
+            .map(|entry| {
+                let (id, added) = (entry.id.as_str(), self.is_added(entry.id.as_str()));
+                let store = added.then(|| self.get(id));
+                let games = match &store {
+                    Some(Ok(store)) => store
+                        .library()
+                        .map_err(|error| format!("{:#}", anyhow::Error::from(error))),
+                    Some(Err(error)) => Err(format!("{error:#}")),
+                    None => Ok(vec![]),
+                };
+                let store = store.and_then(Result::ok);
+                let kept = match &games {
+                    Ok(games) => self.kept.of(id, store.as_deref(), games),
+                    Err(_) => vec![],
+                };
+                // The account is asked only where the list does not tell: it can take a helper.
+                let offered = |game: &mygs_store_contract::StoreGame| {
+                    game.install == mygs_store_contract::InstallState::NotInstalled
+                };
+                let kept_wait = !kept.is_empty()
+                    && games.as_ref().is_ok_and(|games| {
+                        games.is_empty()
+                            || !games.iter().any(offered)
+                                && store.as_deref().is_none_or(super::store_ops::signed_out)
+                    });
+                crate::host_library::StoreLibrary {
+                    kept,
+                    kept_wait,
+                    dormant: !added,
+                    legacy: entry.policy.legacy_catalogue,
+                    store: entry.id.to_string(),
+                    source: entry
+                        .policy
+                        .library_source
+                        .clone()
+                        .unwrap_or_else(|| entry.id.to_string()),
+                    games,
+                }
             })
             .collect()
     }

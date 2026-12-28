@@ -200,9 +200,14 @@ fun uninstallFailure(job:GameJob?):String?=
 /** The code of a download the host refused because the game's folder holds files of somebody else. */
 const val FOLDER_TAKEN="folder-taken"
 const val FOLDER_TAKEN_TEXT="The game's folder has files that MyGS did not put there. Choose another location in Settings on the host"
-/** Why a job failed, in the app's own words, for the codes that have some. */
+/** The code of a download or a start the host refused because nobody is signed in to the game's store there. */
+const val SIGNIN_REQUIRED="signin-required"
+const val SIGNIN_REQUIRED_TEXT="Sign in to this game's store on the host first."
+/** Why the host refused a download, for the codes the app has words for. */
+fun downloadRefusal(code:String?):String?=when(code){FOLDER_TAKEN->FOLDER_TAKEN_TEXT;SIGNIN_REQUIRED->SIGNIN_REQUIRED_TEXT;else->null}
+/** Why a job failed, in the app's own words, for the codes that have some. A job that waits for the owner shows the host's line. */
 fun jobFailure(job:GameJob?):String?=
- uninstallFailure(job)?:FOLDER_TAKEN_TEXT.takeIf{job?.state=="failed"&&job.lastErrorCode==FOLDER_TAKEN}
+ uninstallFailure(job)?:job?.takeIf{it.state=="failed"}?.let{downloadRefusal(it.lastErrorCode)}
 
 /** Controls the job's kind, category and current phase support, less what the host does not let this device do. */
 data class JobActions(val toggle:String?,val cancel:Boolean)

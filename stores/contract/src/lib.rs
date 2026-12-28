@@ -18,6 +18,7 @@ pub mod error;
 pub mod evidence;
 pub mod identity;
 pub mod install;
+pub mod kept;
 pub mod launch;
 pub mod library;
 pub mod own_files;
@@ -41,6 +42,7 @@ pub use install::{
     InstallPlan, InstallRequest, JobAction, JobInput, JobOutcome, JobProgress, JobWorker,
     LocationNeed, MoveTarget, PartialData, ProgressSink, StopSignal, measure_tree, move_target,
 };
+pub use kept::KeptGame;
 pub use launch::{
     Argument, Blocker, LaunchArguments, LaunchRecipe, LaunchRequest, PrepareStep, Readiness,
     ReadinessCheck, Route, RouteFacts,
@@ -435,6 +437,19 @@ pub trait Store: Send + Sync {
     fn library(&self) -> StoreResult<Vec<StoreGame>>;
     /// Refreshes the library from the store.
     fn sync(&self) -> StoreResult<()>;
+
+    /// The games an earlier MyGS left in `folder`, a games folder of the store. Only reads, needs
+    /// no account and starts no process; the store's own records are not asked. Stores that
+    /// cannot tell keep this default.
+    fn kept_games(&self, folder: &std::path::Path) -> Vec<KeptGame> {
+        let _ = folder;
+        Vec::new()
+    }
+    /// `kept` without the store's own unfinished downloads and what its uninstalls left, and with the game's id wherever the store can tell it now. Local reads of the store's own files only: `kept`
+    /// may lie on a slow drive.
+    fn name_kept(&self, kept: Vec<KeptGame>) -> Vec<KeptGame> {
+        kept
+    }
 
     fn plan_install(&self, request: &InstallRequest) -> StoreResult<InstallPlan>;
     fn job_worker(&self, action: JobAction) -> StoreResult<Arc<dyn JobWorker>>;

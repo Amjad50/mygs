@@ -315,7 +315,7 @@ impl Worker {
                         return Ok(JobOutcome::Stopped);
                     }
                     if removed.kept > 0 {
-                        data.keep_folder(game, &path)
+                        data.keep_uninstalled(game, &path)
                             .map_err(failed("The game could not be removed"))?;
                     }
                 }

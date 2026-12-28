@@ -81,7 +81,7 @@ fun variantStatus(c:Game,job:GameJob?,online:Boolean):String = when {
 fun installNote(ok:Boolean,hostName:String?,code:String?=null):String {
  // The owner turned remote installs off on that host: said by the code, never the host's message.
  if(!ok&&code=="remote-install-off")return GroupWords.refusal(code,hostName,null)
- if(!ok&&code==FOLDER_TAKEN)return FOLDER_TAKEN_TEXT
+ if(!ok)downloadRefusal(code)?.let{return it}
  return if(ok)"Downloading on ${hostName?:"the host"}" else "${hostName?:"The host"} could not start the download"
 }
 

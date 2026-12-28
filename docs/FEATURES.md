@@ -9,7 +9,8 @@ moves in [design](design.md).
 - On a PC, the first open of MyGS leads through what is left to set up: finish the install, the games it found and a folder
   with more, sign in to the stores, the key for covers, the extras (the RecompGS list and start at login), and connect the other devices. A
   step with nothing to do is not shown, and every step can be skipped.
-- The games it found show up to three covers, of games whose cover is there.
+- The games it found show up to three covers, of games whose cover is there. Games that an earlier MyGS left on this device count
+  too, also those of a store that is signed out, and nobody waits for that search. The stores page says how many are waiting for a store's sign-in.
 - The covers page tells how to get a free IGDB key and connects it. It is left out when IGDB is connected already, and
   skipping it asks first.
 - The RecompGS list is added only when its switch is turned on. The last step connects the other devices, or asks to
@@ -43,6 +44,11 @@ moves in [design](design.md).
   the game does not come with, such as saves and added mods, stay; a changed file that belongs to the game's build is
   replaced, as by a repair. Epic, GOG and Amazon games are recognised in a games folder named MyGS. A download never goes
   into a game folder with files that MyGS did not put there, and the message says so.
+- MyGS finds these games by itself, at start and when a game location changes: in every game location and in its default
+  one. In `Games/MyGS` on other connected drives it only counts them, until you add that folder as a game location. Finding only reads. A found game is in the library as not installed
+  and marked as found, and Download goes to the folder it is in unless you choose another. Steam and GOG games are listed
+  before you sign in to the store; Epic and Amazon games are counted, and named after the sign-in. A download before it says that the sign-in comes first. A game that the
+  signed-in account does not have is not listed.
 - MyGS does not carry what each store needs to work: it downloads this support when you sign in. Pressing the store starts
   the sign-in and the download together, and signing in waits only at the step that needs the support: Steam for its QR code
   and to send a password, Amazon Games to open its page, Epic Games to finish on its page. GOG never waits. The

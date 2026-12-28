@@ -456,7 +456,9 @@ impl EpicService {
             .unwrap_or_default();
         folders.retain(|entry| entry["path"] != json!(folder));
         let identity = own_files::folder_identity(folder);
-        folders.push(json!({"path": folder, "identity": identity, "begun": begun}));
+        folders.push(
+            json!({"path": folder, "identity": identity, "begun": begun, "uninstalled": !begun}),
+        );
         write_json(
             &self.kept_note(app),
             &json!({"version": 1, "folders": folders}),
@@ -1274,6 +1276,8 @@ mod tests {
         let f = Folders::new();
         assert_eq!(f.note("one", "a").unwrap(), None);
         f.put("theirs/game.exe");
+        // The two folders are told apart by when they were made, which some file systems keep in steps of a few milliseconds.
+        std::thread::sleep(Duration::from_millis(20));
         let folder = f.dir.path().join("a/Game");
         f.put("a/Game/part");
         f.stop("one", "a");

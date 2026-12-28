@@ -57,6 +57,8 @@ pub enum Msg {
     Needs(u64, Reply),
     Sources(u64, Reply),
     Metadata(u64, Reply),
+    /// The games that an earlier MyGS left here.
+    Found(u64, Reply),
     Late(u64),
     Typed(String, String),
     /// Enter in a box: the focus stays on it.
@@ -167,7 +169,9 @@ fn ask(app: &mut App) -> Task<Message> {
     } else {
         PATIENCE
     };
+    let found = app.onboarding.seeks.then(|| found(serial));
     Task::batch([
+        found.unwrap_or_else(Task::none),
         needs(serial),
         sources(serial),
         metadata(serial),
@@ -198,6 +202,10 @@ fn metadata(serial: u64) -> Task<Message> {
         answer.unwrap_or(Err(Value::Null))
     };
     Task::perform(ask, move |r| Message::Onboarding(Msg::Metadata(serial, r)))
+}
+
+fn found(serial: u64) -> Task<Message> {
+    call("library.found", json!({}), move |r| Msg::Found(serial, r))
 }
 
 fn needs(serial: u64) -> Task<Message> {
@@ -284,7 +292,7 @@ pub fn skip_covers(app: &mut App) -> Task<Message> {
     }
 }
 
-/// This device's games, each by its place in the library.
+/// This device's games, each by its place in the library: installed, or left by an earlier MyGS.
 fn here(app: &App) -> Vec<usize> {
     let library = &app.library;
     let titles = library.titles();
@@ -292,7 +300,7 @@ fn here(app: &App) -> Vec<usize> {
         let mut copies = title.variants.iter().copied();
         copies.find(|at| {
             let game = &library.games[*at];
-            game.host_id == "local" && game.installed()
+            game.host_id == "local" && (game.installed() || game.raw["found"].is_object())
         })
     });
     here.collect()
@@ -595,6 +603,20 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Metadata(serial, reply) if !late(serial) && app.onboarding.looking() => {
             app.onboarding.metadata(reply.unwrap_or_default());
+        }
+        Msg::Found(serial, Err(_)) if !late(serial) && app.onboarding.looking() => {
+            return again(found(serial));
+        }
+        Msg::Found(serial, reply) if !late(serial) => {
+            let answered = reply.is_ok();
+            app.onboarding.found(reply.ok());
+            if app.onboarding.seeks {
+                return again(found(serial));
+            }
+            // The library was read before the search ended.
+            if answered {
+                return library::read_hosts(app, false);
+            }
         }
         Msg::Typed(name, value) => {
             let key = format!("{KEY}{name}");

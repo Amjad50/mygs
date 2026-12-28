@@ -216,6 +216,10 @@ pub struct Onboarding {
     passed: BTreeSet<String>,
     /// The RecompGS list is here already.
     has_recompgs: Option<bool>,
+    /// `library.found`: the games that an earlier MyGS left on this device.
+    kept: Value,
+    /// The host still looks for them.
+    pub seeks: bool,
     /// The covers on the page of the games, the front one first.
     pub cards: Vec<String>,
     /// `metadata.status` while IGDB is not connected, else null.
@@ -274,6 +278,7 @@ impl Onboarding {
         let resume = Step::ALL.iter().position(|(_, name)| *name == from);
         *self = Self {
             open: true,
+            seeks: true,
             login: true,
             resume: resume.unwrap_or(0),
             serial: self.serial + 1,
@@ -286,6 +291,7 @@ impl Onboarding {
     pub fn open_install(&mut self) {
         self.open(Step::Install.name());
         self.alone = true;
+        self.seeks = false;
         self.has_recompgs = Some(true);
         self.metadata = Some(Value::Null);
     }
@@ -525,6 +531,23 @@ impl Onboarding {
     pub fn recompgs_added(&mut self) {
         self.has_recompgs = Some(true);
         self.recompgs = false;
+    }
+    /// `library.found` answered. Without an answer nothing more is found.
+    pub fn found(&mut self, reply: Option<Value>) {
+        self.seeks = reply.as_ref().is_some_and(|r| r["searching"] == true);
+        self.kept = reply.unwrap_or_else(|| self.kept.take());
+    }
+    /// The stores that name a game only after the sign-in, and how many each has here.
+    pub fn unnamed(&self) -> impl Iterator<Item = (&str, usize)> {
+        let stores = self.kept["waiting"].as_object().into_iter().flatten();
+        stores.filter_map(|(store, n)| Some((store.as_str(), n.as_u64()? as usize)))
+    }
+    /// How many games here wait for the sign-in of this store.
+    pub fn waits_for(&self, store: &str) -> usize {
+        let games = self.kept["games"].as_array().into_iter().flatten();
+        let named = games.filter(|game| game["store"] == store && game["sign_in"] == true);
+        let unnamed = self.unnamed().filter(|(of, _)| *of == store);
+        named.count() + unnamed.map(|(_, n)| n).sum::<usize>()
     }
     /// `covers` are the games whose picture is there. One that is shown stays where it is.
     pub fn deal(&mut self, covers: &[String]) {
