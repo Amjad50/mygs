@@ -33,7 +33,7 @@ class Google(BaseHTTPRequestHandler):
             reply = {'tracks': [{'track': 'internal'}, {'track': 'alpha'}, {'track': 'production'}]}
         elif self.path.startswith(f'{EDITS}/7/tracks/'):
             server.release = json.loads(data)['releases'][0]
-        elif self.path == f'{EDITS}/7:commit' and server.refusal and server.release['status'] != 'draft':
+        elif self.path.startswith(f'{EDITS}/7:commit') and server.refusal and server.release['status'] != 'draft':
             code, reply = 400, {'error': {'message': server.refusal}}
         self.send_response(code)
         self.end_headers()
@@ -66,13 +66,17 @@ class Upload(unittest.TestCase):
         return play_upload.publish(play_upload.Play(self.key, self.site), self.bundle, track, 'New.', **more)
 
     def commits(self):
-        return [path for _, path, _ in self.google.seen if path.endswith(':commit')]
+        return [path for _, path, _ in self.google.seen if ':commit' in path]
 
     def test_a_bundle_reaches_the_track_with_its_notes(self):
         self.assertEqual(self.publish(), (109, 'completed'))
         self.assertEqual(self.google.release, {'name': '109 (1.2.3)', 'versionCodes': ['109'], 'status': 'completed',
                                                'releaseNotes': [{'language': 'en-US', 'text': 'New.'}]})
-        self.assertEqual(len(self.commits()), 1)
+        self.assertEqual(self.commits(), [f'{EDITS}/7:commit?changesNotSentForReview=true'])
+
+    def test_only_a_wish_for_a_review_sends_what_waits(self):
+        self.publish(review=True)
+        self.assertEqual(self.commits(), [f'{EDITS}/7:commit'])
 
     def test_an_app_without_a_review_gets_a_draft(self):
         self.google.refusal = 'Only releases with status draft may be created on draft app.'

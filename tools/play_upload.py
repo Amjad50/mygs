@@ -93,14 +93,15 @@ class Play:
         self.call('PUT', f'/{self.edit}/tracks/{track}', {'track': track, 'releases': [{
             'name': name, 'versionCodes': [str(code)], 'status': status, 'releaseNotes': [{'language': 'en-US', 'text': notes}]}]})
 
-    def commit(self):
-        self.call('POST', f'/{self.edit}:commit')
+    def commit(self, review):
+        # Without this, Google Play may send everything that waits in Play Console for review, such as the store page.
+        self.call('POST', f'/{self.edit}:commit' + ('' if review else '?changesNotSentForReview=true'))
 
     def drop(self):
         self.call('DELETE', f'/{self.edit}')
 
 
-def publish(play, bundle, track, notes, check=False):
+def publish(play, bundle, track, notes, check=False, review=False):
     """Returns the version code and the status it got: `completed`, or `draft` while Google Play takes nothing else."""
     known = play.tracks()
     if track not in known:
@@ -114,14 +115,14 @@ def publish(play, bundle, track, notes, check=False):
         return code, 'checked only'
     try:
         play.release(track, code, name, notes, 'completed')
-        play.commit()
+        play.commit(review)
         return code, 'completed'
     except PlayError as error:
         # An app that Google has not reviewed yet takes only drafts: a person presses the button in Play Console.
         if 'draft' not in str(error).lower():
             raise
     play.release(track, code, name, notes, 'draft')
-    play.commit()
+    play.commit(review)
     return code, 'draft'
 
 
@@ -132,12 +133,13 @@ def main():
     parser.add_argument('--track', default='internal', help='internal (default), alpha for the closed test, or production')
     parser.add_argument('--key', type=Path, default=KEY, help=f'Default: {KEY}')
     parser.add_argument('--check', action='store_true', help='Do everything but the commit, then drop it')
+    parser.add_argument('--review', action='store_true', help='Also send what waits in Play Console for review')
     args = parser.parse_args()
     notes = args.notes.read_text().strip()
     if not 0 < len(notes) <= NOTES_LIMIT:
         parser.error(f'The notes have {len(notes)} characters; Google Play takes 1 to {NOTES_LIMIT}')
     try:
-        code, status = publish(Play(read_key(args.key)), args.bundle, args.track, notes, args.check)
+        code, status = publish(Play(read_key(args.key)), args.bundle, args.track, notes, args.check, args.review)
     except PlayError as error:
         raise SystemExit(f'play_upload: {error}') from None
     print(f'{args.bundle.name}: version code {code} on {args.track}, {status}')
