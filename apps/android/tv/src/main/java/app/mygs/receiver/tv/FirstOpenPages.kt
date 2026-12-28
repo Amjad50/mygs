@@ -208,7 +208,7 @@ private fun SettingsStep(app:TvApp){
  // Android's own screens change two of them: read again when the window has focus.
  val back=app.nav.windowFocus
  val opensMygs=remember(back){isHomeApp(activity)}
- val screensaver=remember{activity.packageManager.resolveActivity(Intent(android.provider.Settings.ACTION_DREAM_SETTINGS),0)!=null}
+ val screensaver=remember{androidPicksScreensaver(activity)}
  SettingMenuHost(Modifier.fillMaxSize()){
   SetupPage(opensMygs,setupRows(homePage(app,activity,emptyMap(),ask),screensaver)){app.firstOpen.next()}
  }

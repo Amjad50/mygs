@@ -470,6 +470,8 @@ class TvApp internal constructor(
  /** What the hosts whose game page is open run now: the page's Now playing. */
  val running=Rosters(model,ui.post)
  val rosters get()=running.all
+ /** MyGS Launcher's own screensaver, on a TV whose Android has no page to choose one. */
+ internal val saver=OwnScreensaver()
 
  /** The hosts' open questions, read through [call]: an answer's message goes under the bell, and Play again when the host says so. */
  internal fun askCenter(call:PageFeature,seen:Collection<String> = emptyList(),keepSeen:(List<String>)->Unit={})=
@@ -572,7 +574,7 @@ fun TvRoot(app:TvApp){
     LocalNotices provides notices,LocalStartEffects provides effects){
    Box(Modifier.fillMaxSize()){
    // Fully covered, it draws nothing. At alpha 0 its layers stay recorded, so the first frame of the close only shows them.
-   Box(Modifier.fillMaxSize().graphicsLayer{if(nav.layers.covered())alpha=0f}.then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
+   Box(Modifier.fillMaxSize().graphicsLayer{if(nav.layers.covered()||app.saver.since!=null)alpha=0f}.then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
    Box(Modifier.fillMaxSize().then(homeFrost.run{Modifier.backdropFrost()})){Backdrop(app)}
    if(first!=null)FirstOpenPages(app,first)
    else Column(Modifier.fillMaxSize().padding(start=Tv.SafeX,end=Tv.SafeX,top=Tv.SafeY)){
@@ -615,6 +617,7 @@ fun TvRoot(app:TvApp){
    nav.layer?.invoke()
    }
    if(nav.shortcutsOpen)ShortcutsOverlay(app)
+   OwnScreensaverLayer(app.saver,app.ui.settings.launcher)
    }
   }
  }
@@ -689,7 +692,7 @@ private fun KeptHome(app:TvApp,shown:Boolean,motion:()->PageMotion){
  val now=androidx.compose.runtime.rememberUpdatedState(shown)
  val placed=remember{androidx.compose.runtime.derivedStateOf{keptHomePlaced(now.value,fade.value)}}
  // Off screen, or fully under an open layer, its lights ask for no frames.
- val still by remember{androidx.compose.runtime.derivedStateOf{!placed.value||app.nav.layers.covered()}}
+ val still by remember{androidx.compose.runtime.derivedStateOf{!placed.value||app.nav.layers.covered()||app.saver.since!=null}}
  CompositionLocalProvider(LocalPageHidden provides remember{{!now.value}},LocalLightsStill provides still){
   Box(Modifier.fillMaxSize().layout{m,c->val p=m.measure(c);layout(p.width,p.height){
    // Hidden, it is placed far off screen, not left unplaced: Compose releases an unplaced node's layers, so showing it

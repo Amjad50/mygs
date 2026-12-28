@@ -552,7 +552,7 @@ fun NoticeBanner(app:TvApp,modifier:Modifier){
  val latest=androidx.compose.runtime.rememberUpdatedState(notices)
  var shown by remember{mutableStateOf<Notice?>(null)}
  // Out of sight, behind a question's toast or under something open, a banner keeps its place and its time.
- val waits=app.asks.toast!=null||!bannerRoom(app.nav)
+ val waits=app.asks.toast!=null||!bannerRoom(app.nav)||app.saver.since!=null
  LaunchedEffect(notices){
   val now=shown
   if(app.nav.noticesOpen)queue.read(notices)

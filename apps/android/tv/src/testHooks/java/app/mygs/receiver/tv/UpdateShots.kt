@@ -26,6 +26,7 @@ import app.mygs.core.library.parseJobs
 import app.mygs.core.settings.ClientSettings
 import app.mygs.core.settings.GameStreamSettings
 import app.mygs.core.settings.HostGameValues
+import app.mygs.core.settings.LauncherSettings
 import app.mygs.core.updates.ClientUpdates
 import app.mygs.receiver.BuildConfig
 import app.mygs.receiver.FeatureResponse
@@ -204,11 +205,39 @@ class UpdateShots {
   }
  }
 
+ /** MyGS Launcher's own screensaver: over the page after its time, then the same selection; its row in Settings, in both languages. */
+ private fun ownScreensaver(){
+  fun saver(name:String,act:TvApp.()->Unit)=shot("saver-$name"){
+   saver.used=true;saver.front=true
+   screenActivity!!.lifecycleScope.launch{saver.run({LauncherSettings.saverAfterMs(ui.settings.launcher.saverAfter)}){saverFree(this@shot)}}
+   settle();act()
+  }
+  fun wait(minutes:Long){shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(minutes));settle()}
+  saver("on-downloads"){
+   nav.home(Tab.DOWNLOADS);settle();press(KeyEvent.KEYCODE_DPAD_DOWN);val job="den:j1";assertEquals(job,nav.focus["downloads"])
+   ui.settings.launcher.changeSaverAfter("2m");settle();wait(3)
+   assertTrue("shows",saver.since!=null);assertFalse("the screen is not held",held())
+   assertTrue(saver.key(KeyEvent.KEYCODE_DPAD_CENTER,true,0));assertTrue(saver.key(KeyEvent.KEYCODE_DPAD_CENTER,false,0));settle()
+   assertTrue("ended",saver.since==null);assertEquals(job,nav.focus["downloads"]);assertFalse(nav.inTabs)
+   // The selection is still the live one, not only remembered.
+   press(KeyEvent.KEYCODE_DPAD_UP);assertEquals("update",nav.focus["downloads"])
+   ui.settings.launcher.changeSaverAfter("off");settle();wait(40);assertTrue("Off",saver.since==null)
+  }
+  saver("shown"){wait(6);assertTrue(saver.since!=null)}
+  // The first open never gets it.
+  saver("first-open"){firstOpen.put("step",FirstOpen.Step.SETTINGS);settle();wait(6);assertTrue(saver.since==null);firstOpen.put("step",null)}
+  // The first open of a TV without Android's page: no row for the screensaver.
+  if(HOME_APP)shot("saver-setup-page"){saver.used=true;firstOpen.put("step",FirstOpen.Step.SETTINGS)}
+  if(HOME_APP)for(language in listOf("en","ar"))shot("saver-settings${if(language=="en")"" else "-ar"}",language=language){saver.used=true;nav.home(Tab.SETTINGS);nav.settingsTarget="home" to "home:saver_after"}
+ }
+ private fun held()=roots(window).any{(it as View).keepScreenOn}
+
  // One test: Compose's main dispatcher outlives Robolectric's per-test looper, so a later test's effects never run.
  @Test fun shots(){
   val downloads:TvApp.()->Unit={nav.home(Tab.DOWNLOADS)}
   val about:TvApp.()->Unit={nav.home(Tab.SETTINGS);nav.settingsTarget="about" to ""}
   selectionStays()
+  ownScreensaver()
   start()
   shot("notice"){TvNotices.update("0.60.0")}
   shot("notice-list"){TvNotices.update("0.60.0");nav.noticesOpen=true}
