@@ -291,6 +291,7 @@ async fn deliver(connection: &quinn::Connection, outbox: &Outbox) -> Result<bool
     let hello = Message::Hello {
         group: Some(outbox.group.clone()),
         digest: String::new(),
+        reach: Default::default(),
     };
     write(&mut send, &hello).await?;
     let frame: Value = read(&mut recv).await?;

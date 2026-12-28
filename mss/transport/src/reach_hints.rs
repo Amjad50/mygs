@@ -12,6 +12,11 @@ use std::path::Path;
 const FILE: &str = "reach-hints.json";
 const VERSION: u32 = 1;
 const MAX_FILE: u64 = 1024 * 1024;
+/// The most saved addresses tried for a member: fewer than `reach`'s connects, so the LAN
+/// search and the names always get their turn.
+const MAX_TRIED: usize = 12;
+/// The most addresses kept of what other members tell of one.
+pub(crate) const MAX_TOLD: usize = 4;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Hints {
@@ -24,19 +29,43 @@ pub struct Hints {
     /// "ip:port" addresses the member reported in its status: every network it has.
     #[serde(default)]
     pub reported: Vec<String>,
+    /// "ip:port" addresses another member knows it at. Never passed on: only what a device
+    /// saw or was told by the member itself is, so an old address does not go round for ever.
+    #[serde(default)]
+    pub told: Vec<String>,
 }
 
 impl Hints {
-    /// Every address to try: where it answered last, then what it reported.
+    /// What this device knows itself: where the member answered last, then what it reported.
+    pub fn known(&self) -> Vec<String> {
+        joined([&self.addresses, &self.reported])
+    }
+    /// Every address to try: `known`, then what other members told, at most `MAX_TRIED`.
     pub fn every_address(&self) -> Vec<String> {
-        let mut all = self.addresses.clone();
-        for address in &self.reported {
-            if !all.contains(address) {
-                all.push(address.clone());
-            }
-        }
+        let mut all = joined([&self.addresses, &self.reported, &self.told]);
+        all.truncate(MAX_TRIED);
         all
     }
+}
+
+/// The lists one after the other, each address once.
+pub(crate) fn joined<const N: usize>(lists: [&Vec<String>; N]) -> Vec<String> {
+    let mut all = Vec::new();
+    for address in lists.into_iter().flatten() {
+        if !all.contains(address) {
+            all.push(address.clone());
+        }
+    }
+    all
+}
+
+/// The usable "ip:port" addresses among `list`, at most 8.
+pub(crate) fn usable<'a>(list: impl Iterator<Item = &'a str>) -> Vec<String> {
+    list.filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+        .filter(|a| a.port() != 0 && !a.ip().is_unspecified() && !a.ip().is_multicast())
+        .take(8)
+        .map(|a| a.to_string())
+        .collect()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,13 +131,7 @@ pub fn reported(status: &serde_json::Value) -> Reported {
         .take(16)
         .map(str::to_ascii_lowercase)
         .collect();
-    let addresses = list("reach")
-        .filter_map(serde_json::Value::as_str)
-        .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
-        .filter(|a| a.port() != 0 && !a.ip().is_unspecified() && !a.ip().is_multicast())
-        .take(8)
-        .map(|a| a.to_string())
-        .collect();
+    let addresses = usable(list("reach").filter_map(serde_json::Value::as_str));
     Reported {
         names,
         wake,
@@ -159,6 +182,21 @@ mod tests {
                 "[fd7a:115c:a1e0::1]:48200"
             ]
         );
+    }
+
+    /// Whatever members tell, room is left for the LAN search and the names, and what this
+    /// device knows itself comes first.
+    #[test]
+    fn told_addresses_never_use_up_the_tries() {
+        let some = |net: u8, count: u8| (0..count).map(|i| format!("10.0.{net}.{i}:1")).collect();
+        let hints = Hints {
+            addresses: some(1, 4),
+            reported: some(2, 8),
+            told: some(3, 8),
+            ..Hints::default()
+        };
+        assert_eq!(hints.every_address(), hints.known());
+        assert!(hints.every_address().len() < crate::reach::MAX_CONNECTS);
     }
 
     #[test]

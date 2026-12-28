@@ -89,6 +89,7 @@ moves in [design](design.md).
 - A device is alone or in one group. Devices in a group trust each other fully: they share the library, play, downloads and controllers.
 - Joining takes one approval and a two-digit check. Any device can leave, and any member can remove another.
 - A device is found on the home network, over a VPN such as Tailscale, or through another member that saw it last.
+  Members tell each other where they are, so a device that joined through one of them finds the others on any network they share.
 - On the home network, a host notices by itself when a device of the group comes on or shuts down. One that loses power shows as offline within 90 seconds.
 - A sleeping host can be woken. The owner of a host decides whether others may install or remove games on it.
 - The tray icon shows the state of this device: the MyGS cross, with a green dot while a game runs here (also one streamed to another device), or dimmed and struck through while it is offline by choice. It is light on a dark panel and dark on a light one in Plasma and GNOME, and light on every other desktop.

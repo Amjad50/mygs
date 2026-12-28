@@ -38,6 +38,19 @@ impl Default for Look {
     }
 }
 
+impl Look {
+    /// One of the covers that lie on each other on the first open, with a deeper shadow and no edge.
+    pub fn stacked(degrees: f32, light: f32) -> Self {
+        Self {
+            degrees,
+            light,
+            dim: false,
+            shadow: tokens::SETUP_COVER_SHADOW,
+            edge: Color::TRANSPARENT,
+        }
+    }
+}
+
 /// The cover `w` by `h` logical pixels, with `PAD` on every side. `source` is the art already
 /// cropped to the cover's shape.
 pub fn cover(source: &Handle, w: f32, h: f32, look: Look) -> Option<Handle> {

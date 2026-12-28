@@ -465,17 +465,12 @@ fn fan(app: &App) -> Element<'_, Message> {
             return None;
         };
         let size = full * scale;
-        let look = tilt::Look {
-            degrees: side * turn,
-            light: if at == 0 {
-                1.
-            } else {
-                tokens::SETUP_BEHIND_LIGHT
-            },
-            shadow: tokens::SETUP_COVER_SHADOW,
-            edge: Color::TRANSPARENT,
-            ..tilt::Look::default()
+        let light = if at == 0 {
+            1.
+        } else {
+            tokens::SETUP_BEHIND_LIGHT
         };
+        let look = tilt::Look::stacked(side * turn, light);
         let card = tilt::cover(art, size.width, size.height, look)?;
         let left = (room.width - size.width) / 2. + side * tokens::SETUP_BEHIND_OUT;
         let top = (full.height - size.height) / 2. + drop;

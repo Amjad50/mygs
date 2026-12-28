@@ -459,6 +459,17 @@ pub fn usable_addresses(interfaces: &[Interface], primary: Option<IpAddr>) -> Ve
     found
 }
 
+/// Every `ip:port` another device may reach this one at, LAN first and VPNs after, at most six.
+pub fn reach_addresses(port: u16) -> Vec<String> {
+    let interfaces = interfaces();
+    let lan = lan_address(&interfaces).map(IpAddr::V4);
+    usable_addresses(&interfaces, lan)
+        .into_iter()
+        .take(6)
+        .map(|ip| SocketAddr::new(ip, port).to_string())
+        .collect()
+}
+
 /// The addresses to answer a query from `source` with: those on the interface the query
 /// arrived on (the one whose subnet holds `source`) first, then the other usable ones.
 /// `None` when `source` is outside the subnet of every local interface: such a query is

@@ -99,10 +99,10 @@ impl Station {
         }
     }
 
-    /// A sync brought in these members.
-    pub fn meet(&self, added: &[DeviceId]) {
+    /// A sync brought in these members, or told where they are.
+    pub fn meet(&self, members: &[DeviceId]) {
         if let Some(station) = self.me.upgrade() {
-            for id in added {
+            for id in members {
                 station.check(id.clone(), false);
             }
         }

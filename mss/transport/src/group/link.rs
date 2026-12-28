@@ -6,8 +6,12 @@
 //! this device itself) gets the entries it lacks and `{"ok":true}`; a removed one
 //! `{"ok":false,"reason":"removed","entry":..}`; anyone else
 //! `{"ok":false,"reason":"not-member"}`. A stranger never sees a hash or an entry.
+//!
+//! Members of the same group also tell each other where they and the other members are
+//! (`reach` in the hello and in an ok verdict), so two that know each other only through a
+//! third find each other on a network without multicast.
 use super::codes;
-use super::owner::{Changed, GroupOwner, lock};
+use super::owner::{Changed, GroupOwner, Whereabouts, lock};
 use super::{DeviceId, Entry, EntryHash, GroupId, MAX_HELD, Payload};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -25,6 +29,8 @@ pub enum Message {
     Hello {
         group: Option<GroupId>,
         digest: String,
+        #[serde(default, skip_serializing_if = "Whereabouts::is_empty")]
+        reach: Whereabouts,
     },
     #[serde(rename = "group.hashes")]
     Hashes { hashes: Vec<EntryHash> },
@@ -42,6 +48,9 @@ pub struct Verdict {
     /// With `removed`: every entry in the removal's past, so a device behind can count it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<Entry>,
+    /// With `ok`, to a caller in the same group: where this device and the other members are.
+    #[serde(default, skip_serializing_if = "Whereabouts::is_empty")]
+    pub reach: Whereabouts,
 }
 
 async fn read<T: serde::de::DeserializeOwned>(recv: &mut quinn::RecvStream) -> Result<T> {
@@ -60,6 +69,7 @@ fn refusal(reason: &str, entry: Option<Entry>) -> Verdict {
         reason: Some(reason.into()),
         entry,
         past: Vec::new(),
+        reach: Whereabouts::new(),
     }
 }
 
@@ -116,6 +126,7 @@ async fn answer_within(
     let Message::Hello {
         group: theirs,
         digest,
+        reach,
     } = hello
     else {
         bail!("expected group.hello");
@@ -125,7 +136,7 @@ async fn answer_within(
         let _ = send.finish();
         return Ok(None);
     };
-    let (exchange, known_removal) = {
+    let (exchange, known_removal, same) = {
         let mut g = lock(group);
         g.settle();
         let removal = g
@@ -143,7 +154,7 @@ async fn answer_within(
                 Vec::new()
             }
         };
-        ((same && digest != g.digest()).then(hashes), removal)
+        ((same && digest != g.digest()).then(hashes), removal, same)
     };
     // A device this host already knows is removed pushes nothing more.
     if let Some(verdict) = known_removal {
@@ -171,14 +182,24 @@ async fn answer_within(
         theirs = Some(hashes);
     }
     let (verdict, lacking, device_id) = {
-        let g = lock(group);
+        let mut g = lock(group);
         if g.is_authorized(&peer) {
+            // This device itself (a client of its own host) is not told, nor does it tell.
+            let tells = same && g.is_member(&peer) && peer != g.me();
+            if tells {
+                changed.contact.extend(g.learn(&peer, reach));
+            }
             let lacking = theirs.map(|hashes| g.missing(&hashes));
             let verdict = Verdict {
                 ok: true,
                 reason: None,
                 entry: None,
                 past: Vec::new(),
+                reach: if tells {
+                    g.whereabouts_for(&peer)
+                } else {
+                    Whereabouts::new()
+                },
             };
             (verdict, lacking, Some(peer.clone()))
         } else {
@@ -229,11 +250,17 @@ async fn hello_within(
     changed: &mut Changed,
 ) -> Result<Verdict> {
     let (mut send, mut recv) = connection.open_bi().await?;
+    let peer = crate::peer_device_id(connection).unwrap_or_default();
     let hello = {
         let g = lock(group);
         Message::Hello {
             group: g.group_id().cloned(),
             digest: g.digest(),
+            reach: if g.is_member(&peer) && peer != g.me() {
+                g.whereabouts_for(&peer)
+            } else {
+                Whereabouts::new()
+            },
         }
     };
     write(&mut send, &hello).await?;
@@ -260,7 +287,14 @@ async fn hello_within(
         }
     }
     let _ = send.finish();
-    let verdict: Verdict = serde_json::from_value(frame)?;
+    let mut verdict: Verdict = serde_json::from_value(frame)?;
+    let told = std::mem::take(&mut verdict.reach);
+    if verdict.ok {
+        let mut g = lock(group);
+        if g.is_member(&peer) {
+            changed.contact.extend(g.learn(&peer, told));
+        }
+    }
     if verdict.reason.as_deref() == Some(codes::REMOVED)
         && let Some(entry) = verdict.entry.clone()
     {
@@ -284,6 +318,7 @@ pub async fn greet(connection: &quinn::Connection) -> Result<Verdict> {
         let hello = Message::Hello {
             group: None,
             digest: String::new(),
+            reach: Whereabouts::new(),
         };
         write(&mut send, &hello).await?;
         let _ = send.finish();
