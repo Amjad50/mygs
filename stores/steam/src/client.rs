@@ -846,6 +846,13 @@ fn official_progress_question(steam_running: bool) -> anyhow::Error {
     })
 }
 
+/// Whether a sync that refused with `error` keeps the Steam app from starting: the player still
+/// chooses between two saves, and Steam's own sync could settle it for them.
+fn waits_for_the_player(error: &anyhow::Error) -> bool {
+    use crate::standalone::cloud::{ANSWER_NOT_KEPT, FIRST_SYNC, action_reason};
+    action_reason(error).is_some_and(|reason| reason == FIRST_SYNC || reason == ANSWER_NOT_KEPT)
+}
+
 /// A Steam-app copy never goes standalone again, so MyGS's unfinished progress for it
 /// is answered before the Steam app starts, without a question. With the Steam app
 /// closed the core alone syncs it; otherwise, or when that fails, its Cloud save roots are
@@ -896,6 +903,7 @@ async fn official_progress_answer(
                 crate::standalone::cloud::play_on_interrupted_download(root, app)?;
                 core_alive = true;
             }
+            Err(error) if waits_for_the_player(&error) => return Err(error),
             Err(error) => mygs_library::log::line(
                 "steam",
                 &format!(
@@ -1436,6 +1444,22 @@ mod tests {
         answer(hybrid.path(), &counting).await.unwrap();
         assert!(!journal(hybrid.path()).blocks_official_client(620).unwrap());
     }
+    #[test]
+    fn the_steam_app_starts_only_after_the_players_choice() {
+        let refused = |code: &str| {
+            anyhow::anyhow!(
+                "cloud-action-required:{}",
+                serde_json::json!({"code": code, "state": "conflict"})
+            )
+        };
+        assert!(waits_for_the_player(&refused("first_sync_conflict")));
+        assert!(waits_for_the_player(&refused(
+            "conflict_preservation_failed"
+        )));
+        assert!(!waits_for_the_player(&refused("cloud_setup_unavailable")));
+        assert!(!waits_for_the_player(&anyhow::anyhow!("core start failed")));
+    }
+
     #[tokio::test]
     async fn an_interrupted_mygs_download_on_the_steam_app_route_is_restored_and_plays() {
         use crate::standalone::cloud::CloudAction;
