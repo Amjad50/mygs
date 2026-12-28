@@ -11,7 +11,10 @@ mkdir -p "$cache"/{cargo,target,home,t}
 
 case $group in
   parts) run='cargo test --locked --no-fail-fast --workspace --exclude mygs-host' ;;
-  host) run='cargo test --locked --no-fail-fast -p mygs-host' ;;
+  host)
+    run='cargo test --locked --no-fail-fast -p mygs-host'
+    # Two tests plan a stream for the graphics card of the machine, which GitHub's machines do not have.
+    [ -n "$(compgen -G '/sys/class/drm/card[0-9]*' || true)" ] || run+=' -- --skip empty_native_catalog_lists_owner_metadata_and_reports_launch_refusals --skip standard_launch_reconciles_applied_output_at_every_consumer' ;;
   desktop) run='cargo test --locked --no-fail-fast --manifest-path apps/desktop-native/Cargo.toml' ;;
   style) run='cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings' ;;
   tools) run="python3 -m unittest discover -s tools -p 'test_*.py' && python3 -m unittest discover -s apps/desktop/tools -p 'test_*.py'" ;;
@@ -20,8 +23,8 @@ case $group in
 esac
 
 # TMPDIR is short because the paths of sockets have a limit. The tests start sandboxes of their own (bubblewrap), which the usual filters of a container forbid.
-# --init: ended programs are cleared up as on a real system. The sound folder is one that MyGS hides from games.
-"$engine" run --rm --init --tmpfs /dev/snd --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+# --init: ended programs are cleared up as on a real system. The sound and graphics folders are ones that MyGS looks for.
+"$engine" run --rm --init --tmpfs /dev/snd --tmpfs /dev/dri --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   --security-opt systempaths=unconfined --ulimit nofile=65536:65536 -v "$PWD:/src" -v "$cache:/cache" -v "$cache/t:/t" -w /src \
   -e HOME=/cache/home -e TMPDIR=/t -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
   -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS="${JOBS:-default}" -e CARGO_TERM_COLOR=always \
