@@ -4,9 +4,13 @@ MyGS as one package for any distribution with Flatpak, for 64-bit Linux and a pr
 
 **Steam games do not start in the Flatpak yet.** Signing in, the library and downloads are there. To play Steam games on this device, use another package.
 
+MyGS comes from our own signed repository, not from Flathub. One command adds the repository and installs MyGS:
+
 ```sh
 flatpak install --user https://repo.mygamestation.app/flatpak/MyGS.flatpakref
 ```
+
+Or open [MyGS.flatpakref](https://repo.mygamestation.app/flatpak/MyGS.flatpakref) with your software center.
 
 Then open MyGS from the menu. If it is not there yet, sign out and in once.
 
