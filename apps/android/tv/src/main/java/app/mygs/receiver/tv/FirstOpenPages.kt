@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.mygs.core.group.Screen
 import app.mygs.core.group.refusalLine
+import app.mygs.core.settings.RowGroup
 import app.mygs.core.settings.RowSpec
 import app.mygs.receiver.R
 import app.mygs.ui.R as MygsR
@@ -61,7 +62,7 @@ import app.mygs.ui.group.pickLine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
-// A new install's first open ([FirstOpen]): connect, the number, and in MyGS Launcher three of its settings. The pages lie on
+// A new install's first open ([FirstOpen]): connect, the number, and in MyGS Launcher four of its settings. The pages lie on
 // Home's own ground in place of the bar and Home, and use the pairing and the settings the app has anyway.
 
 /** How long the first look around takes before the page says that nothing was found; it goes on looking. */
@@ -190,7 +191,16 @@ internal fun NumberPage(digits:Int,to:String,secondsLeft:Int,cancel:()->Unit){
  }
 }
 
-/** MyGS Launcher's three settings worth a choice on the first day: the rows of Settings › Home themselves ([homePage]). */
+/**
+ * MyGS Launcher's settings worth a choice on the first day, out of Settings › Home's own [groups] ([homePage]). The two after
+ * the screensaver work only with it. Without Android's page for it ([screensaver]) its row would open nothing of use.
+ */
+internal fun setupRows(groups:List<RowGroup>,screensaver:Boolean):List<RowSpec>{
+ val rows=groups.flatMap{it.rows}.associateBy{it.key}
+ return listOfNotNull(HOME_ROW,"home:screensaver".takeIf{screensaver},"home:oled_mode","home:turn_off").map(rows::getValue)
+}
+private const val HOME_ROW="home:default_home"
+
 @Composable
 private fun SettingsStep(app:TvApp){
  val activity=LocalContext.current as android.app.Activity
@@ -198,21 +208,25 @@ private fun SettingsStep(app:TvApp){
  // Android's own screens change two of them: read again when the window has focus.
  val back=app.nav.windowFocus
  val opensMygs=remember(back){isHomeApp(activity)}
- val rows=homePage(app,activity,emptyMap(),ask).flatMap{it.rows}.associateBy{it.key}
+ val screensaver=remember{activity.packageManager.resolveActivity(Intent(android.provider.Settings.ACTION_DREAM_SETTINGS),0)!=null}
  SettingMenuHost(Modifier.fillMaxSize()){
-  SetupPage(opensMygs,rows.getValue("home:default_home") as RowSpec.Link,rows.getValue("home:oled_mode") as RowSpec.Toggle,rows.getValue("home:turn_off") as RowSpec.Pick<*>){app.firstOpen.next()}
+  SetupPage(opensMygs,setupRows(homePage(app,activity,emptyMap(),ask),screensaver)){app.firstOpen.next()}
  }
 }
 
 @Composable
-internal fun SetupPage(opensMygs:Boolean,home:RowSpec.Link,oled:RowSpec.Toggle,off:RowSpec.Pick<*>,done:()->Unit){
+internal fun SetupPage(opensMygs:Boolean,rows:List<RowSpec>,done:()->Unit){
  val first=remember{FocusRequester()}
  WindowFocus(first)
  FirstPage("Set up this TV"){
   Column(Modifier.width(PAGE_WIDTH),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   LinkRow("Home button opens MyGS",if(opensMygs)"On" else "Choose",Modifier.focusRequester(first),{SetupIcon(MygsR.drawable.ic_tv)},onClick=home.open)
-   SettingRow(oled.info.title,onClick={oled.change(!oled.value)},leading={SetupIcon(MygsR.drawable.ic_clock)}){SwitchKnob(oled.value)}
-   OffRow(off)
+   rows.forEach{row->when(row){
+    is RowSpec.Link->if(row.key==HOME_ROW)LinkRow("Home button opens MyGS",if(opensMygs)"On" else "Choose",Modifier.focusRequester(first),{SetupIcon(MygsR.drawable.ic_tv)},onClick=row.open)
+     else LinkRow(row.info.title,row.value,leading={SetupIcon(MygsR.drawable.ic_timer)},onClick=row.open)
+    is RowSpec.Toggle->SettingRow(row.info.title,onClick={row.change(!row.value)},leading={SetupIcon(MygsR.drawable.ic_clock)}){SwitchKnob(row.value)}
+    is RowSpec.Pick<*>->OffRow(row)
+    else->{}
+   }}
   }
   TvButton("Done",done,Modifier.width(PAGE_BUTTON))
  }

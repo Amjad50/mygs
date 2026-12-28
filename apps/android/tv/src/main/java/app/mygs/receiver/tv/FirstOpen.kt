@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /**
- * How far a new install is through its first open: connect to the games, then in MyGS Launcher ([home]) three settings.
+ * How far a new install is through its first open: connect to the games, then in MyGS Launcher ([home]) four settings.
  * The step is kept, so an app closed half way goes on there. Somebody who [used] the app before never sees it.
  */
 internal class FirstOpen(private val prefs:SharedPreferences,used:Boolean,private val home:Boolean){

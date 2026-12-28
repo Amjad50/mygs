@@ -51,6 +51,12 @@ class ManifestReadinessTest {
   assertTrue(gradle.contains("applicationId 'app.mygamestation.tv'"))
  }
 
+ @Test fun the_launcher_can_see_androids_screensaver_page() {
+  // Without it Android 11 and later say that no TV has the page.
+  val launcher=File(root,"src/launcher/AndroidManifest.xml").readText()
+  assertTrue(launcher.contains("<queries><intent><action android:name=\"android.settings.DREAM_SETTINGS\"/></intent></queries>"))
+ }
+
  @Test fun only_the_launcher_comes_back_after_its_update() {
   val back="<receiver android:name=\".tv.BackAfterUpdate\" android:exported=\"false\">\n   <intent-filter><action android:name=\"android.intent.action.MY_PACKAGE_REPLACED\"/>"
   assertTrue(File(root,"src/launcher/AndroidManifest.xml").readText().contains(back))
