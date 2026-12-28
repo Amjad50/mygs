@@ -19,6 +19,29 @@ pub(crate) fn refusal(error: &anyhow::Error) -> Option<String> {
     )
 }
 
+/// A launch that starts again with the Cloud rules that its own sign-in brought may do so this
+/// long after its start: the second try then has nearly the time any first one has.
+const AGAIN_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether a refused preparation is tried once more as it was. On a new install Steam's list of
+/// the game's Cloud rules arrives only with the sign-in, too late for the start that signed in:
+/// played local at once, that start would miss the saves in Cloud.
+pub(crate) fn try_again(
+    legacy: bool,
+    error: &anyhow::Error,
+    elapsed: std::time::Duration,
+    action: Option<&str>,
+) -> bool {
+    let issue = error.to_string();
+    let issue = issue
+        .strip_prefix("cloud-action-required:")
+        .and_then(|issue| issue.parse::<Value>().ok());
+    !legacy
+        && action != Some("cloud-local")
+        && elapsed <= AGAIN_WITHIN
+        && issue.is_some_and(|issue| issue["stage"] == "reference_rules")
+}
+
 /// What a refused Steam preparation does next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Next {
@@ -216,6 +239,28 @@ mod tests {
             next_step(false, "sync_failed", Duration::from_secs(150), false, None),
             Next::Stop
         );
+    }
+    #[test]
+    fn only_a_start_whose_sign_in_brought_the_rules_is_tried_again() {
+        use std::time::Duration;
+        let issue = |stage: &str| {
+            marker(&format!(
+                r#"{{"code":"cloud_setup_unavailable","state":"unavailable","stage":"{stage}"}}"#
+            ))
+        };
+        let (rules, early) = (issue("reference_rules"), Duration::from_secs(13));
+        assert!(try_again(false, &rules, early, None));
+        assert!(try_again(false, &rules, early, Some("cloud-retry")));
+        assert!(!try_again(false, &rules, early, Some("cloud-local")));
+        assert!(!try_again(true, &rules, early, None));
+        assert!(!try_again(false, &rules, Duration::from_secs(31), None));
+        assert!(!try_again(false, &issue("reference_plan"), early, None));
+        assert!(!try_again(
+            false,
+            &anyhow::anyhow!("core start failed"),
+            early,
+            None
+        ));
     }
     #[test]
     fn every_cloud_refusal_falls_back_and_nothing_else_does() {

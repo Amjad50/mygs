@@ -221,6 +221,7 @@ pub(crate) fn setup_at(stage: &str) -> anyhow::Error {
     let stage = matches!(
         stage,
         "reference_plan"
+            | "reference_rules"
             | "reference_validate"
             | "reference_prepare"
             | "startup_archive"

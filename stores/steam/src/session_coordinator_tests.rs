@@ -23,6 +23,9 @@ impl Starter for FixtureStarter {
             plan_reference(&self.root, &self.config, app, account, mapping, true)
         })
     }
+    fn rules_cached(&self, _app: &str, _account: &str) -> bool {
+        self.root.join("rules-arrived").exists()
+    }
 
     fn official_client_running(&self) -> bool {
         self.root.join("official-client").exists()
@@ -1305,6 +1308,14 @@ async fn missing_cached_appinfo_uses_authenticated_cloud_capability() {
         crate::standalone::cloud::action_reason(&error).as_deref(),
         Some("cloud_setup_unavailable")
     );
+    assert!(error.to_string().contains(r#""stage":"reference_plan""#));
+    // The sign-in brought the rules: the launch is told that another try can use them.
+    fs::write(root.path().join("rules-arrived"), []).unwrap();
+    let error = Runtime::acquire_for_mapping(root.path(), "4084710", ACCOUNT, &mapping)
+        .await
+        .err()
+        .expect("there is no plan yet");
+    assert!(error.to_string().contains(r#""stage":"reference_rules""#));
     fs::write(root.path().join("cloud-unsupported"), []).unwrap();
     let mut runtime = Runtime::acquire_for_mapping(root.path(), "4084710", ACCOUNT, &mapping)
         .await
