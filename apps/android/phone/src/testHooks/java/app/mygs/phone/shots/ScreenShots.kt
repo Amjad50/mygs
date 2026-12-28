@@ -4,6 +4,8 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.KeyEvent
+import app.mygs.core.group.GroupView
+import app.mygs.core.group.Screen
 import app.mygs.core.library.Filters
 import app.mygs.core.library.HostStatus
 import app.mygs.core.library.LauncherNeeded
@@ -236,6 +238,8 @@ abstract class ScreenShots(private val set:String,private val size:String,privat
   shot("first09-joined",World(Made.ONE.hosts,group=Made.GROUP)){app.go(Route.FirstOpen);settle(1600,10)}
   shot("first10-asking",World(emptyList(),nearby=Made.NEARBY)){app.go(Route.FirstOpen);settle(1600,10);app.group.force("sending","g2")}
   shot("first11-asking-focus",World(emptyList(),nearby=Made.NEARBY_GROUP),pad=true){app.go(Route.FirstOpen);rest(900);app.group.force("sending","g2")}
+  // Just joined: what is seen while the Library fades in.
+  shot("first12-just-joined",World(emptyList(),group=Made.ALONE_ASKING)){app.go(Route.FirstOpen);rest(5600);app.group.force("screen",Screen.InGroup(GroupView("g","Home",emptyList())));settle()}
 
   // Devices.
   val grouped=World(Made.TWO.hosts,group=Made.GROUP,nearby=Made.NEARBY,pads=Made.PADS)
