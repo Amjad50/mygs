@@ -257,7 +257,8 @@ impl EpicService {
         let plain = |part| matches!(part, std::path::Component::Normal(_));
         let inside =
             !name.is_empty() && !name.contains('\0') && Path::new(name).components().all(plain);
-        Ok(inside.then(|| base.join(name)))
+        ensure!(inside, "Epic named no usable game folder");
+        Ok(Some(base.join(name)))
     }
 
     /// Remembers the folder a new install is about to create, so a cancel that drops
@@ -278,6 +279,15 @@ impl EpicService {
         if started.is_some_and(|started| started["path"] == json!(folder)) {
             return Ok(None);
         }
+        let (others, damaged) = self.other_folders(app, transfer)?;
+        let others = others.iter().any(|other| {
+            *other == folder
+                || matches!((other.canonicalize(), folder.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        });
+        if others && (!folder.exists() || own_files::is_empty_folder(&folder)) {
+            // Its first file is still to come.
+            return Err(crate::contract::folder_there().into());
+        }
         if !folder.exists() && !marker.exists() {
             write_json(&marker, &json!({ "path": folder }))?;
             return Ok(None);
@@ -289,7 +299,8 @@ impl EpicService {
             self.keep_folder(app, &folder)?;
             return Ok(None);
         }
-        if self.left_by_earlier(app, &folder, transfer)? {
+        // A note that cannot be read may be about this folder.
+        if !others && !damaged && own_files::in_games_folder(&folder) {
             // From now on no other game's.
             self.keep_folder(app, &folder)?;
             return Ok(Some(folder));
@@ -306,30 +317,43 @@ impl EpicService {
         Ok(None)
     }
 
-    /// Whether an earlier MyGS made `folder`, and no other game here has it.
-    fn left_by_earlier(&self, app: &str, folder: &Path, transfer: &Path) -> Result<bool> {
+    /// The folders of the other games here: installed, unfinished or noted. Also whether a marker
+    /// or note could not be read.
+    fn other_folders(&self, app: &str, transfer: &Path) -> Result<(Vec<PathBuf>, bool)> {
         let installed: BTreeMap<String, Value> =
             read_json(&transfer.join("installed.json"))?.unwrap_or_default();
         let others = installed.iter().filter(|(other, _)| *other != app);
-        let mut others: Vec<PathBuf> = others
+        let mut folders: Vec<PathBuf> = others
             .filter_map(|(_, record)| record["install_path"].as_str().map(PathBuf::from))
             .collect();
-        // The folders of other games' unfinished downloads.
+        let mut damaged = false;
+        let mut read = |file: &Path| match read_json::<Value>(file) {
+            Ok(note) => {
+                let note = note.unwrap_or_default();
+                let noted = note["folders"].as_array().into_iter().flatten();
+                let paths = noted
+                    .chain([&note])
+                    .filter_map(|entry| entry["path"].as_str());
+                folders.extend(paths.map(PathBuf::from));
+            }
+            Err(_) => damaged = true,
+        };
         for entry in std::fs::read_dir(self.0.root.join("transfers"))? {
             let entry = entry?;
-            if entry.file_name() == app {
-                continue;
-            }
-            match read_json::<Value>(&entry.path().join("partial-install.json")) {
-                Ok(started) => {
-                    others.extend(started.and_then(|m| m["path"].as_str().map(PathBuf::from)));
-                }
-                // It may name this folder.
-                Err(_) => return Ok(false),
+            if entry.file_name() != app {
+                read(&entry.path().join("partial-install.json"));
             }
         }
-        let notes = [self.0.root.join("kept")];
-        Ok(own_files::left_by_earlier(folder, app, others, &notes))
+        for entry in std::fs::read_dir(self.0.root.join("kept"))
+            .into_iter()
+            .flatten()
+        {
+            let note = entry?.path();
+            if note != self.kept_note(app) {
+                read(&note);
+            }
+        }
+        Ok((folders, damaged))
     }
 
     fn kept_note(&self, app: &str) -> PathBuf {
@@ -1040,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_folder_goes_to_one_game_and_damaged_notes_only_stop_a_take_over() {
+    fn a_kept_folder_goes_to_one_game_and_a_damaged_note_stops_only_a_take_over() {
         let f = Folders::new();
         f.put("MyGS/Store/Game/game.exe");
         f.put("epic/transfers/two/partial-install.json");
@@ -1051,6 +1075,29 @@ mod tests {
         assert_eq!(f.note("one", "MyGS/Store").unwrap(), Some(folder.clone()));
         assert_eq!(f.note("one", "MyGS/Store").unwrap(), Some(folder));
         f.refused("two", "MyGS/Store");
+    }
+
+    #[test]
+    fn two_games_with_one_folder_name_never_share_a_new_or_empty_folder() {
+        let f = Folders::new();
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        // Legendary has not made it yet, then it is empty.
+        f.refused("two", "a");
+        std::fs::create_dir_all(f.dir.path().join("a/Game")).unwrap();
+        f.refused("two", "a");
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        assert_eq!(f.note("two", "b").unwrap(), None);
+    }
+
+    #[test]
+    fn a_folder_name_that_leads_elsewhere_ends_the_install() {
+        let f = Folders::new();
+        let metadata = "epic/transfers/one/legendary/metadata/one.json";
+        for name in ["../out", "/out", ""] {
+            let text = json!({"metadata": {"customAttributes": {"FolderName": {"value": name}}}});
+            std::fs::write(f.dir.path().join(metadata), text.to_string()).unwrap();
+            assert!(f.note("one", "a").is_err(), "{name}");
+        }
     }
 
     #[test]
