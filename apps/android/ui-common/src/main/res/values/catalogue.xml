@@ -730,6 +730,7 @@
   <item>@string/s_update_installed</item>
   <item>@string/s_update_cancelled</item>
   <item>@string/s_update_failed</item>
+  <item>@string/s_privacy</item>
   <item>@string/s_check_for_updates</item>
   <item>@string/s_check_online_and_on_paired_hosts_for_a_newer_version</item>
   <item>@string/s_update_available_s</item>

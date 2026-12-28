@@ -1,5 +1,7 @@
 package app.mygs.phone.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -22,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +36,7 @@ import app.mygs.phone.phoneFocus
 import app.mygs.receiver.DecodeSupport
 import app.mygs.ui.AboutBody
 import app.mygs.ui.AboutSizes
+import app.mygs.ui.Cue
 import app.mygs.ui.MygsColors
 import app.mygs.ui.R
 import app.mygs.ui.appVersion
@@ -59,7 +63,7 @@ fun Icon(res:Int,size:Int=16,tint:androidx.compose.ui.graphics.Color?=MygsColors
 /**
  * About, as the TV's and the desktop's, in cards that scroll: the MyGS mark, the version, what MyGS
  * is, its four points, this phone's own facts, where the games come from and what the app is
- * built with. A controller scrolls it with Up and Down; its focus ([entry]) is the update button under the version.
+ * built with. A controller scrolls it with Up and Down; its focus ([entry]) is the first button under the version.
  */
 @Composable
 fun AboutPane(app:PhoneApp,sup:DecodeSupport?,scroll:ScrollState,entry:FocusRequester,modifier:Modifier){
@@ -69,17 +73,23 @@ fun AboutPane(app:PhoneApp,sup:DecodeSupport?,scroll:ScrollState,entry:FocusRequ
    BasicText("All your games in one place. Play them anywhere.",style=Phone.Row.copy(textAlign=androidx.compose.ui.text.style.TextAlign.Center))
    BasicText("Version ${appVersion()}",style=Phone.Caption)
   }
-  app.updates?.button()?.let{b->
-   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-    Box(Modifier.focusRequester(entry).height(Phone.RowHeight).phoneFocus({b.act?.invoke()}).clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Raised).padding(horizontal=16.dp),contentAlignment=Alignment.Center){
-     BasicText(b.label,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold),maxLines=1)
-    }
-    b.note?.let{BasicText(it,style=Phone.Caption)}
-   }
+  Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+   val context=LocalContext.current;val update=app.updates?.button()
+   update?.let{b->AboutButton(b.label,Modifier.focusRequester(entry)){b.act?.invoke()}}
+   // A phone without a browser has nothing to open it with.
+   AboutButton("Privacy",if(update==null)Modifier.focusRequester(entry) else Modifier){runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(PRIVACY)))}.onFailure{app.cue(Cue.ERROR)}}
   }
+  app.updates?.button()?.note?.let{BasicText(it,style=Phone.Caption)}
   AboutBody(app.model,sup,"This phone",R.drawable.ic_smartphone,PHONE_ABOUT,if(LocalUpright.current)2 else 4)
  }
 }
+
+private const val PRIVACY="https://files.mygamestation.app/privacy/"
+@Composable
+private fun AboutButton(label:String,modifier:Modifier,press:()->Unit)=
+ Box(modifier.height(Phone.RowHeight).phoneFocus(press).clip(RoundedCornerShape(Phone.ControlRadius)).background(MygsColors.Raised).padding(horizontal=16.dp),contentAlignment=Alignment.Center){
+  BasicText(label,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold),maxLines=1)
+ }
 
 private val PHONE_ABOUT=AboutSizes(label=Phone.Hint.copy(fontWeight=FontWeight.Bold),partGap=8.dp,
  cardGap=8.dp,cardPad=PaddingValues(8.dp),cardLines=2.dp,chip=32.dp,chipGap=4.dp,note=Phone.Hint,text=Phone.Hint,textLines=3,

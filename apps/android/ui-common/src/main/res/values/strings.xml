@@ -759,6 +759,7 @@
  <string name="s_update_installed">Update installed</string>
  <string name="s_update_cancelled">Update cancelled</string>
  <string name="s_update_failed">Update failed</string>
+ <string name="s_privacy">Privacy</string>
  <string name="s_check_for_updates">Check for updates</string>
  <string name="s_check_online_and_on_paired_hosts_for_a_newer_version">Check online and on paired hosts for a newer version of MyGS.</string>
  <string name="s_update_available_s" formatted="false">Update available (%s)</string>
