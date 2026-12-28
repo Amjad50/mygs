@@ -17,7 +17,7 @@ sudo dnf install gcc gcc-c++ clang-devel cmake pkgconf-pkg-config python3 git cu
   gtk3-devel webkit2gtk4.1-devel xz-devel
 ```
 
-Optional: 32-bit glibc for `gcc -m32`, for the size reporter of 32-bit games; NVIDIA's CUDA headers (`CUDA_PATH`) for
+Optional: 32-bit glibc and libatomic for `gcc -m32`, for the size reporter of 32-bit games; NVIDIA's CUDA headers (`CUDA_PATH`) for
 its encoder.
 
 ## Desktop app and host
