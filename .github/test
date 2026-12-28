@@ -19,9 +19,11 @@ case $group in
   *) echo "no group $group"; exit 2 ;;
 esac
 
-# The tests start sandboxes of their own (bubblewrap), which the usual filters of a container forbid.
-"$engine" run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-  --security-opt systempaths=unconfined --ulimit nofile=65536:65536 -v "$PWD:/src" -v "$cache:/cache" -w /src \
-  -e HOME=/cache/home -e TMPDIR=/cache/t -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
+# TMPDIR is short because the paths of sockets have a limit. The tests start sandboxes of their own (bubblewrap), which the usual filters of a container forbid.
+# --init: ended programs are cleared up as on a real system. The sound folder is one that MyGS hides from games.
+"$engine" run --rm --init --tmpfs /dev/snd --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  --security-opt systempaths=unconfined --ulimit nofile=65536:65536 -v "$PWD:/src" -v "$cache:/cache" -v "$cache/t:/t" -w /src \
+  -e HOME=/cache/home -e TMPDIR=/t -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
   -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS="${JOBS:-default}" -e CARGO_TERM_COLOR=always \
-  "$image" bash -euo pipefail -c "$run"
+  "$image" bash -euo pipefail -c "getent passwd \$(id -u) >/dev/null || echo \"tester:x:\$(id -u):\$(id -g)::/cache/home:/bin/bash\" >> /etc/passwd
+$run"
