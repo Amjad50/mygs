@@ -130,6 +130,10 @@ class DownloadsTest {
         assertEquals("3 MB of 8 MB", extra.first().detail)
         assertEquals("Failed", extra.last().word)
         assertEquals("Conflicting failure", extra.last().detail)
+        // The game's folder is in the way: the app's own words, never the host's sentence.
+        val taken = jobRows(listOf("Den" to listOf(download.copy(state = "failed", status = "raw", lastErrorCode = "folder-taken", done = 0)))).single()
+        assertEquals(FinishedParts(Outcome.FAILED, "Failed", FOLDER_TAKEN_TEXT), finishedParts(taken))
+        assertNull(jobFailure(download.copy(lastErrorCode = "folder-taken")))
         val withPath = failed.copy(status = "Cannot open /home/example/game")
         assertNull(jobRows(listOf("Den" to listOf(withPath))).single().detail)
     }

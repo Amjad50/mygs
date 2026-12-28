@@ -138,7 +138,7 @@ private fun FinishedLine(row: JobRow, now: () -> Long) {
             Modifier.clip(RoundedCornerShape(50)).background(if (parts.outcome == Outcome.CANCELLED) Tv.Raised else ink.copy(alpha = 0.14f))
                 .padding(horizontal = 10.dp, vertical = 3.dp))
         val muted = Tv.Row.copy(color = Tv.Muted)
-        if (parts.detail.isNotEmpty()) Txt(parts.detail, muted, Modifier.weight(1f, fill = false))
+        if (parts.detail.isNotEmpty()) Txt(parts.detail, muted, Modifier.weight(1f, fill = false), maxLines = 2)
         Txt("·", muted)
         Txt(ago, muted)
     }

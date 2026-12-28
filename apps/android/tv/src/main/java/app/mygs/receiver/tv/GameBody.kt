@@ -349,7 +349,7 @@ private fun ShelfTitle(app:TvApp,title:Title,shelf:ShelfMorph,modifier:Modifier)
 @Composable
 private fun ShelfHeadStatus(app:TvApp,body:GameBodyState){
  val wake=app.model.wakeStatus[body.game.hostId]?.takeIf{body.wake&&it.isNotEmpty()}
- val failure=uninstallFailure(jobFor(body.game,app.model.jobs(body.game.hostId)))
+ val failure=jobFailure(jobFor(body.game,app.model.jobs(body.game.hostId)))
  val note=body.note?:body.panel.note.takeIf{body.page!=null&&!body.moreOpen}?:failure
  Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(8.dp)){
   ShelfStatus(shelfStatuses(body.game.facts.reason,wake,note,body.ended?.message?:failure,asked(app,body.game)))

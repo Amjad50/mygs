@@ -955,4 +955,5 @@
  <string name="s_download_your_version_now">نزّل نسختك الآن</string>
  <string name="s_available_for_pc_and_phone">متوفر للحاسوب والهاتف</string>
  <string name="s_skip">تخطٍّ</string>
+ <string name="s_folder_taken">في مجلد اللعبة ملفات لم يضعها MyGS. اختر موقعًا آخر من إعدادات المضيف</string>
 </resources>
