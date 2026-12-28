@@ -191,6 +191,13 @@ pub const SCENES: &[Scene] = &[
         library::restore_focus(&mut r.app);
         r.pad("library-context");
     }),
+    Scene("library/menu-sign-in", "a", |r| {
+        r.boot();
+        r.read("local", true, vec![game_page::left(2)]);
+        r.art();
+        library::restore_focus(&mut r.app);
+        r.pad("library-context");
+    }),
     Scene("library/download-question", "as", |r| {
         r.boot();
         let mut away = title(3);

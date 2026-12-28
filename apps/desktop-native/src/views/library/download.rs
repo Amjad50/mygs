@@ -212,7 +212,10 @@ pub(super) fn overlay<'a>(
             )
         })
     } else if g.online && app.game.caps(g).download {
-        Some(("download", Message::Library(Msg::Download(g.key()))))
+        Some((
+            game::fetch_words(g).1,
+            Message::Library(Msg::Download(g.key())),
+        ))
     } else {
         None
     };
@@ -225,6 +228,7 @@ pub(super) fn overlay<'a>(
                 "play" => tr("Play"),
                 "pause" => tr("Pause download"),
                 "x" | "square" => tr("Cancel download"),
+                "user-round" => tr("Sign in"),
                 _ => tr("Download"),
             }
             .into()

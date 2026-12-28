@@ -1523,3 +1523,51 @@ fn a_pressed_download_shows_that_it_is_on_its_way_and_keeps_its_place() {
     assert!(!says(&app));
     assert_eq!(app.focus.focused.as_deref(), Some("game:download"));
 }
+
+/// Its files are here, but its store is signed out: every way to its download signs in.
+#[test]
+fn a_game_that_was_left_here_signs_in_to_its_store_before_it_downloads() {
+    let game = |found: Value, installed: bool| {
+        json!([{"id": "a", "title": "Lantern Bay", "source": "gog", "source_id": "7", "store": "gog",
+            "installed": installed, "found": found}])
+    };
+    let mut app = app_with(game(json!({"sign_in": true}), false));
+    let store = json!({"source": "gog", "identity": {"id": "gog", "name": "GOG"},
+        "capabilities": {"supported": ["account", "download"]}});
+    let stores = json!({"stores": [store]});
+    let _ = app.update(Message::Game(Msg::Reply(Then::Stores, Ok(stores.clone()))));
+    let accounts = |app: &mut App, then, value| {
+        let reply = crate::views::settings::accounts::Msg::Reply(then, Ok(value));
+        let _ = app.update(Message::Accounts(reply));
+    };
+    use crate::state::stores::Then as Account;
+    accounts(&mut app, Account::List, stores);
+    let out = json!({"state": "signed_out"});
+    accounts(&mut app, Account::Account("gog".into()), out);
+    let word = |app: &App| main_action(app, &app.library.games[0]).map(|(word, _)| word);
+    assert_eq!(word(&app), Some("Sign in"));
+    GAME_CALLS.with_borrow_mut(Vec::clear);
+    let asked = |calls: &[(&str, Value)]| calls.iter().any(|(op, _)| *op == "store.install");
+    // From its cover.
+    let _ = act(&mut app, "local:a");
+    assert!(!app.route.modal.is_empty(), "the sign-in is open");
+    app.route.close_modal();
+    // From its page.
+    open(&mut app, "local:a");
+    assert!(
+        crate::test_support::texts(app.view())
+            .iter()
+            .any(|w| w == "Sign in")
+    );
+    let _ = press(&mut app, "game:download");
+    assert!(!app.route.modal.is_empty());
+    assert!(!GAME_CALLS.with_borrow(|calls| asked(calls)));
+    app.route.close_modal();
+    // Signed in, the same button downloads.
+    let games = json!({"online": true, "games": game(json!({"sign_in": false}), false)});
+    let read = crate::views::library::Msg::Read("local".into(), Ok(games));
+    let _ = app.update(Message::Library(read));
+    assert_eq!(word(&app), Some("Download"));
+    let _ = press(&mut app, "game:download");
+    assert!(GAME_CALLS.with_borrow(|calls| asked(calls)));
+}

@@ -321,6 +321,7 @@ pub(crate) fn play_copy(app: &mut App, key: String) -> Task<Message> {
 }
 
 mod shelf;
+pub(crate) use shelf::fetch_words;
 pub use shelf::{act, closes, main_action, waits};
 /// Keeps the page's reads, its question and its dialog in step with the route: a page that
 /// opened reads its data and takes focus on its first action, a page that closed discards
@@ -620,7 +621,6 @@ fn press(app: &mut App, key: &str) -> Task<Message> {
     let Some(game) = current(app).cloned() else {
         return Task::none();
     };
-    let host = app.library.host_name(&game.host_id);
     if key.starts_with("game:seat:") {
         return roster::press(app, &game, key);
     }
@@ -680,7 +680,7 @@ fn press(app: &mut App, key: &str) -> Task<Message> {
             }
             return run(app.game.cancel());
         }
-        "game:download" => return run(app.game.download(&game, &host)),
+        "game:download" => return shelf::fetch(app, &game),
         inputs::KEY => return inputs::press(app, &game),
         "game:setup" => return run(app.game.set_up(&game)),
         "game:setup-options" => {

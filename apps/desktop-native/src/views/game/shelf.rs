@@ -14,8 +14,7 @@ pub fn act(app: &mut App, game_key: &str) -> Task<Message> {
     };
     if !game.installed() {
         if app.game.caps(&game).download && game.online {
-            let host = app.library.host_name(&game.host_id);
-            return run(app.game.download(&game, &host));
+            return fetch(app, &game);
         }
         return Task::none();
     }
@@ -30,13 +29,33 @@ pub fn act(app: &mut App, game_key: &str) -> Task<Message> {
     }
 }
 
+/// The word and icon that `fetch` stands under.
+pub(crate) fn fetch_words(game: &Game) -> (&'static str, &'static str) {
+    if game.signs_in_first() {
+        (tr("Sign in"), "user-round")
+    } else {
+        (tr("Download"), "download")
+    }
+}
+
+/// Download, or the store's sign-in where that comes first.
+pub(super) fn fetch(app: &mut App, game: &Game) -> Task<Message> {
+    if game.signs_in_first() {
+        let store = app.game.store_of(game).map(|s| s["identity"]["id"].clone());
+        let store = store.as_ref().and_then(Value::as_str).unwrap_or_default();
+        return crate::views::settings::accounts::sign_in_to(app, store);
+    }
+    let host = app.library.host_name(&game.host_id);
+    run(app.game.download(game, &host))
+}
+
 /// The first action of the game's page that needs no page: its word and icon, for the Shelf and
 /// a cover's menu.
 pub fn main_action(app: &App, game: &Game) -> Option<(&'static str, &'static str)> {
     let ready = app.game.playable(game) && game.raw["launch_ready"] != false;
     match first(app, game)? {
         Hero::Download { .. } => {
-            (game.online && app.game.caps(game).download).then_some((tr("Download"), "download"))
+            (game.online && app.game.caps(game).download).then(|| fetch_words(game))
         }
         Hero::Job { action, .. } => Some(hero::toggle_words(action)),
         Hero::Play { label, .. } => ready.then_some((label, "play")),
