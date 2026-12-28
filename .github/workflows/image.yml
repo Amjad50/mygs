@@ -2,13 +2,14 @@ name: Test image
 # The image that the tests run in: made again when its recipe changes, and once a week for the packages in it.
 on:
   push:
-    branches: [main, tools/github-tests]
+    branches: [main]
     paths: [.github/Containerfile, .github/workflows/image.yml]
   schedule: [{cron: '17 3 * * 1'}]
   workflow_dispatch:
 permissions: {contents: read, packages: write}
 jobs:
   image:
+    if: github.ref == 'refs/heads/main'  # Only reviewed code makes the image that everyone's tests run in.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
