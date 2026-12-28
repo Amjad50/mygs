@@ -45,6 +45,14 @@ cd stores/steam/helper && bun install --frozen-lockfile && bun test && bun run c
 No test needs a store account, a game or a running host. Tests marked `#[ignore]` name the hardware they need. Keep
 `TMPDIR` short (`/tmp` is fine): the host refuses a long one, because socket paths have a limit.
 
+GitHub runs all tests for every change. To run a group of them as it does, in a container and without installing anything but
+Docker or Podman:
+
+```sh
+docker build -t mygs-tests - < .github/Containerfile
+IMAGE=mygs-tests .github/test parts     # or host, desktop, tools, steam, style
+```
+
 ## Android
 
 See [the Android apps](../apps/android/README.md).
