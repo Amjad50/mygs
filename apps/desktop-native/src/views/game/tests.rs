@@ -472,6 +472,50 @@ fn variant_menu_marks_the_title_and_restores_its_copy() {
     );
 }
 
+/// When each side was saved is told in the time of this device, as in the list of its backups.
+#[test]
+fn a_question_about_progress_tells_the_local_time_of_both_sides() {
+    let facts = json!({"choice":"cloud_conflict","state":"conflict","code":"first_sync_conflict",
+        "actions":["cloud-use-remote","cloud-use-local"],
+        "backup":["cloud-use-remote","cloud-use-local"],
+        "local":{"bytes":1_048_576,"saved":1_700_000_000},
+        "remote":{"bytes":2_097_152,"saved":1_700_090_000}});
+    let mut app = app_with(json!([{"id":"g","title":"G","source":"steam"}]));
+    open(&mut app, "local:g");
+    let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
+    let refused = Err(json!(format!("cloud-action-required:{facts}")));
+    let _ = app.update(Message::Game(Msg::Reply(
+        Then::Launched("local:g".into()),
+        refused,
+    )));
+    let words = crate::test_support::texts(app.view());
+    let date = |at: u64| crate::state::local_date::backup_date(&json!({"created": at}));
+    let (cloud, here) = (date(1_700_090_000), date(1_700_000_000));
+    let line = format!("Cloud: {cloud} · 2.0 MB · This host: {here} · 1.0 MB");
+    assert!(words.contains(&line), "{words:?}");
+    let buttons = ["Use Cloud", "Use this host", "Cancel"];
+    assert!(buttons.iter().all(|b| words.iter().any(|w| w == b)));
+}
+
+/// The host's word reaches the start's line, for a game that starts here and one from elsewhere.
+#[test]
+fn a_start_without_its_cloud_saves_says_so_beside_its_step() {
+    let mut app = app_with(json!([{"id":"g","title":"G","source":"steam"}]));
+    open(&mut app, "local:g");
+    let _ = app.update(Message::Navigate(InputMode::Controller, "confirm"));
+    let started = json!({"ok": true, "phase": "preparing", "generation": 5});
+    let reply = |then, value| Message::Game(Msg::Reply(then, Ok(value)));
+    let _ = app.update(reply(Then::Launched("local:g".into()), started));
+    let status = json!({"local_game_id": "g", "local_game_generation": 5,
+        "local_game_running": true, "local_game_stage": "checking",
+        "local_game_stages": ["checking", "starting_game", "playing"],
+        "local_game_saves": "not_fetched"});
+    let _ = app.update(reply(Then::HostStatus, status));
+    let words = crate::test_support::texts(app.view());
+    let line = "Checking · Cloud saves could not be fetched";
+    assert!(words.iter().any(|w| w == line), "{words:?}");
+}
+
 #[test]
 fn a_question_about_progress_opens_on_its_way_out_and_no_first_press_answers_it() {
     let conflict = json!({"choice":"cloud_conflict","state":"conflict","code":"conflict",

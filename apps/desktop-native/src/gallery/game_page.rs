@@ -285,6 +285,15 @@ pub const SCENES: &[Scene] = &[
     Scene("game/launch-offline", "", |r| {
         launch(r, "syncing_saves", json!({"local_game_offline": true}));
     }),
+    Scene("game/launch-no-saves", "*", |r| {
+        launch(
+            r,
+            "starting_game",
+            json!({"local_game_saves": "not_fetched"}),
+        );
+        (0..6).for_each(|_| r.game(Msg::Walk));
+        r.land();
+    }),
     Scene("game/launch-playing", "", |r| {
         launch(r, "playing", json!({}))
     }),

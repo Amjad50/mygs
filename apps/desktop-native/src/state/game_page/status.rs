@@ -44,6 +44,7 @@ impl GamePage {
                         "stages": status["local_game_stages"],
                         "offline": status["local_game_offline"],
                         "note": status["local_game_note"],
+                        "saves": status["local_game_saves"],
                     })
                 } else if status["local_game_spawned"] == true {
                     json!({"phase": "accepted"})
@@ -125,7 +126,7 @@ impl GamePage {
         if let Some(launch) = &self.launch
             && launch.choice.is_none()
         {
-            let update = json!({"phase": v["phase"], "stage": v["stage"], "stages": v["stages"], "note": v["note"]});
+            let update = json!({"phase": v["phase"], "stage": v["stage"], "stages": v["stages"], "note": v["note"], "saves": v["saves"]});
             self.launch = Some(launch::advance(launch, &update));
         }
         if let Some(error) = error

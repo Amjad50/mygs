@@ -1695,6 +1695,7 @@
   "{n} games on this PC#one": "لعبة واحدة على هذا الجهاز",
   "{n} games on this PC#two": "لعبتان على هذا الجهاز",
   "Not sure": "غير مؤكد",
+  "Cloud saves could not be fetched": "تعذّر جلب الحفظ السحابي",
   "Signed in": "تم تسجيل الدخول",
   "{name} group": "مجموعة {name}",
   "1 device": "جهاز واحد",

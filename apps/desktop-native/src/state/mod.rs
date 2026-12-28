@@ -17,6 +17,7 @@ pub mod group;
 pub mod kept;
 pub mod launch;
 pub mod library;
+pub mod local_date;
 pub mod markdown;
 pub mod marks;
 pub mod menu;
