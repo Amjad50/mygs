@@ -70,6 +70,19 @@ class LaunchStepsTest {
   assertEquals("Waiting for the picture",p.now().stage);assertNull(p.now().steps)
  }
 
+ @Test fun a_start_without_its_cloud_saves_says_so_until_the_picture(){
+  val p=starting()
+  fun frame(phase:String,more:String="")=p.control("""{"ok":true,"mygs_action":"launch_progress","phase":"$phase","stage":"starting_game","stages":["checking","starting_game","playing"],"note":null$more}""")
+  frame("preparing");assertEquals(false,p.now().savesNotFetched)
+  // A value of a newer host is no line.
+  frame("preparing",",\"saves\":\"later\"");assertEquals(false,p.now().savesNotFetched)
+  frame("preparing",",\"saves\":\"not_fetched\"");assertEquals(true,p.now().savesNotFetched)
+  // A later frame without it, and the wait for the picture after the launch.
+  frame("starting");assertEquals(true,p.now().savesNotFetched)
+  p.control("""{"ok":true,"media_state":"starting"}""")
+  assertEquals("Waiting for the picture",p.now().stage);assertEquals(true,p.now().savesNotFetched)
+ }
+
  @Test fun a_store_update_shows_its_progress_while_the_launch_prepares(){
   val p=starting()
   val stages=""""stages":["checking","starting_steam","starting_game","playing"]"""

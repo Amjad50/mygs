@@ -362,6 +362,10 @@ fn launch_progress_event(frame: &Value) -> anyhow::Result<Value> {
             );
             event["progress"] = progress.clone();
         }
+        // The game starts without its cloud saves (launch-saves-notice-v1). Another value says nothing here.
+        if frame["saves"] == "not_fetched" {
+            event["saves"] = frame["saves"].clone();
+        }
     } else {
         anyhow::ensure!(
             frame["mygs_launch_progress"] == 1,
@@ -369,6 +373,31 @@ fn launch_progress_event(frame: &Value) -> anyhow::Result<Value> {
         );
     }
     Ok(event)
+}
+/// Asks in a launch `action` for the progress that the host's `status` lists. An older host refuses a field it does not
+/// know, and the game would not start.
+fn ask_launch_progress(action: &mut Value, status: &Value) {
+    if !lists(status, LAUNCH_STAGES_CAPABILITY) {
+        return;
+    }
+    action["preparation_stages"] = json!(true);
+    if lists(status, mss_transport::GAME_READY_PROGRESS_CAPABILITY) {
+        action["game_ready_progress"] = json!(true);
+    }
+    if lists(status, mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY) {
+        action["update_progress"] = json!(true);
+    }
+    if lists(status, mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY) {
+        action["saves_notice"] = json!(true);
+    }
+}
+/// The saves notice is only for a launch that asked for it. Without that it is left out: a notice is no reason to end a start.
+fn drop_unasked_notice(event: &mut Value, action: &Value) {
+    if action["saves_notice"] != true
+        && let Some(event) = event.as_object_mut()
+    {
+        event.remove("saves");
+    }
 }
 /// A launch that follows the host's preparation: progress frames, each within the host's
 /// heartbeat, then the final reply. A negotiated readiness wait has one startup deadline.
@@ -405,7 +434,8 @@ async fn launch_request(
         if value.get("mygs_launch_progress").is_none() {
             return mss_transport::decode_reply(value);
         }
-        let event = launch_progress_event(&value)?;
+        let mut event = launch_progress_event(&value)?;
+        drop_unasked_notice(&mut event, &request["action"]);
         anyhow::ensure!(
             event.get("progress").is_none() || request["action"]["update_progress"] == true,
             "unexpected launch update progress"
@@ -1739,15 +1769,7 @@ async fn run_connected(
                                         "version":1,"action":{"type":"status"}
                                     })).await?;
                                     mss_transport::omit_unsupported_follow(&mut request["action"], &status);
-                                    if lists(&status, LAUNCH_STAGES_CAPABILITY) {
-                                        request["action"]["preparation_stages"] = json!(true);
-                                        if lists(&status, mss_transport::GAME_READY_PROGRESS_CAPABILITY) {
-                                            request["action"]["game_ready_progress"] = json!(true);
-                                        }
-                                        if lists(&status, mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY) {
-                                            request["action"]["update_progress"] = json!(true);
-                                        }
-                                    }
+                                    ask_launch_progress(&mut request["action"], &status);
                                     launch_request(conn, &request, |progress| {
                                         event(&client,0,progress.to_string().as_bytes())
                                     }).await
@@ -4341,7 +4363,8 @@ mod reliable_disconnect_tests {
             mss_transport::write_json(
                 &mut send,
                 &json!({"ok":true,"server_capabilities":[LAUNCH_STAGES_CAPABILITY,
-                    mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY]}),
+                    mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY,
+                    mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY]}),
             )
             .await
             .unwrap();
@@ -4352,12 +4375,13 @@ mod reliable_disconnect_tests {
             assert_eq!(request["action"]["preparation_progress"], true);
             assert_eq!(request["action"]["preparation_stages"], true);
             assert_eq!(request["action"]["update_progress"], true);
+            assert_eq!(request["action"]["saves_notice"], true);
             // A store update's progress while preparing.
             mss_transport::write_json(
                 &mut send,
                 &json!({"mygs_launch_progress":2,"phase":"preparing",
                     "stages":["checking","signing_in","starting_game","playing"],
-                    "stage":"checking","note":null,"progress":0.5}),
+                    "stage":"checking","note":null,"progress":0.5,"saves":"not_fetched"}),
             )
             .await
             .unwrap();
@@ -4416,6 +4440,7 @@ mod reliable_disconnect_tests {
         let cert = identity.certificate_der().to_vec();
         let worker = tokio::spawn(async move { run_client(address, &cert, c, &mut rx).await });
         let mut phases = Vec::new();
+        let mut notices = 0;
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 while let Some(event) = client.events.lock().unwrap().pop() {
@@ -4423,6 +4448,7 @@ mod reliable_disconnect_tests {
                         let response: Value = serde_json::from_slice(&event[1..]).unwrap();
                         if response["mygs_action"] == "launch_progress" {
                             assert_eq!(response["stages"].as_array().unwrap().len(), 4);
+                            notices += usize::from(response["saves"] == "not_fetched");
                             phases.push((
                                 response["phase"].as_str().unwrap().to_owned(),
                                 response["stage"].as_str().unwrap().to_owned(),
@@ -4438,6 +4464,7 @@ mod reliable_disconnect_tests {
             }
         })
         .await?;
+        assert_eq!(notices, 1, "the notice reaches the app");
         assert_eq!(
             phases,
             [
@@ -5770,6 +5797,25 @@ mod ref_invalidation_tests {
     }
 
     #[test]
+    fn a_launch_asks_an_older_host_for_nothing_it_does_not_list() {
+        let asked = |listed: &[&str]| {
+            let mut action = json!({"type":"launch"});
+            ask_launch_progress(&mut action, &json!({"server_capabilities":listed}));
+            action
+        };
+        let notice = mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY;
+        assert_eq!(asked(&[]), json!({"type":"launch"}));
+        assert_eq!(asked(&[notice]), json!({"type":"launch"}));
+        assert_eq!(
+            asked(&[LAUNCH_STAGES_CAPABILITY]),
+            json!({"type":"launch","preparation_stages":true})
+        );
+        assert_eq!(
+            asked(&[LAUNCH_STAGES_CAPABILITY, notice]),
+            json!({"type":"launch","preparation_stages":true,"saves_notice":true})
+        );
+    }
+    #[test]
     fn a_progress_frame_becomes_the_launch_progress_event_and_bad_ones_are_refused() {
         assert_eq!(
             launch_progress_event(&json!({"mygs_launch_progress":1,"phase":"preparing"})).unwrap(),
@@ -5792,6 +5838,32 @@ mod ref_invalidation_tests {
         let mut updating = v2("checking", Value::Null);
         updating["progress"] = json!(0.4);
         assert_eq!(launch_progress_event(&updating).unwrap()["progress"], 0.4);
+        // A start without its cloud saves, beside a note and in both phases; an unknown value is no error.
+        for phase in ["preparing", "starting"] {
+            let mut frame = v2("signing_in", json!("slow"));
+            frame["phase"] = json!(phase);
+            frame["saves"] = json!("not_fetched");
+            let event = launch_progress_event(&frame).unwrap();
+            assert_eq!(
+                (&event["saves"], &event["note"]),
+                (&json!("not_fetched"), &json!("slow"))
+            );
+            let mut asked = event.clone();
+            drop_unasked_notice(&mut asked, &json!({"saves_notice":true}));
+            assert_eq!(asked, event);
+            let mut unasked = event.clone();
+            drop_unasked_notice(&mut unasked, &json!({"type":"launch"}));
+            assert!(unasked.get("saves").is_none() && unasked["note"] == "slow");
+            for other in [json!("later"), json!(7), Value::Null] {
+                frame["saves"] = other;
+                assert!(
+                    launch_progress_event(&frame)
+                        .unwrap()
+                        .get("saves")
+                        .is_none()
+                );
+            }
+        }
         let mut too_far = updating.clone();
         too_far["progress"] = json!(2);
         let mut starting = updating.clone();
