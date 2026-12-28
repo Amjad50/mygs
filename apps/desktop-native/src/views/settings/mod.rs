@@ -4,7 +4,7 @@
 //! focused row's help beside them. About is its own page (`about.rs`). The logic is in
 //! `state/settings.rs`; this module runs its requests, lays out the focus items and draws.
 pub(crate) mod about;
-mod connect;
+pub(crate) mod connect;
 mod context;
 mod dialogs;
 mod editor;

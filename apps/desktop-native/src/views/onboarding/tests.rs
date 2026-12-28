@@ -26,17 +26,24 @@ fn say(app: &mut App, msg: impl FnOnce(u64) -> Msg) {
     let _ = app.update(Message::Onboarding(msg));
 }
 
+fn keys(enabled: bool) -> Value {
+    let field = |field: &str, label: &str| json!({"field": field, "label": label, "set": enabled});
+    json!({"keyring": "ok", "sources": [{"id": "igdb", "name": "IGDB", "enabled": enabled,
+        "link": "https://example.org/apps",
+        "keys": [field("client_id", "Client ID"), field("client_secret", "Client secret")]}]})
+}
+
 fn status(group: Value) -> Value {
     json!({"me": {"id": "me", "name": "Studio", "kind": "computer"}, "group": group,
         "incoming": [], "outgoing": null, "offline": false})
 }
 
 fn answered(app: &mut App, needs: Value, near: Value) {
-    let status = status(Value::Null);
     say(app, |s| Msg::Needs(s, Ok(needs)));
-    let nearby = json!({ "rows": near });
-    say(app, |s| Msg::Around(s, Ok(status), Ok(nearby)));
+    let nearby = Ok(json!({ "rows": near }));
+    let _ = app.update(Message::Devices(devices::Msg::Nearby(nearby)));
     say(app, |s| Msg::Sources(s, Ok(json!({"sources": []}))));
+    say(app, |s| Msg::Metadata(s, Ok(keys(false))));
 }
 
 fn new(saved: &str, needs: Value, near: Value) -> App {
@@ -66,14 +73,17 @@ fn the_pad_goes_through_every_step_and_the_last_one_is_saved() {
     pad(&mut app, "left");
     assert_eq!(focused(&app), OTHER);
     let mut seen = vec![];
-    // Not now, or Continue: RecompGS is the only page that opens on Not now.
     pad(&mut app, "confirm");
     while let Some(step) = app.onboarding.step() {
         assert_eq!(app.settings["onboarding"], step.name());
         seen.push((step, focused(&app).to_owned()));
-        if step == Step::Login {
+        if step == Step::Extras {
             pad(&mut app, "confirm");
             say(&mut app, |s| Msg::Login(s, Ok(json!({"enabled": true}))));
+        } else if step == Step::Covers {
+            let _ = confirm(&mut app, OTHER);
+            pad(&mut app, "left");
+            pad(&mut app, "confirm");
         } else {
             pad(&mut app, "confirm");
         }
@@ -82,8 +92,8 @@ fn the_pad_goes_through_every_step_and_the_last_one_is_saved() {
     let all = [
         open(Step::Games, MAIN),
         open(Step::Stores, MAIN),
-        open(Step::Recompgs, OTHER),
-        open(Step::Login, MAIN),
+        open(Step::Covers, LINK),
+        open(Step::Extras, MAIN),
         open(Step::Devices, MAIN),
     ];
     assert_eq!(seen, all);
@@ -137,27 +147,220 @@ fn a_command_page_goes_on_when_the_command_was_run() {
 }
 
 #[test]
-fn a_refused_step_stays_and_says_why() {
+fn a_refused_start_at_login_stays_and_says_why() {
     let mut app = new("login", needs(true), json!([]));
-    assert_eq!(app.onboarding.page(), Some(Page::Login));
+    assert_eq!(app.onboarding.page(), Some(Page::Extras));
     let _ = confirm(&mut app, MAIN);
     let refused = || Err(json!({"message": "no"}));
     say(&mut app, |s| Msg::Login(s, refused()));
-    assert_eq!(app.onboarding.page(), Some(Page::Login));
+    assert_eq!(app.onboarding.page(), Some(Page::Extras));
     assert!(app.onboarding.note.is_some() && !app.onboarding.busy);
     // Off stands already: a device that cannot set it goes on.
     assert!(!app.onboarding.login);
     let _ = confirm(&mut app, MAIN);
     say(&mut app, |s| Msg::Login(s, refused()));
     assert_eq!(app.onboarding.page(), Some(Page::Devices));
+}
+
+#[test]
+fn recompgs_is_added_after_start_at_login_and_only_when_it_is_on() {
+    let saved = || Ok(json!({"enabled": true}));
     let mut app = new("recompgs", needs(true), json!([]));
+    assert_eq!(focused(&app), MAIN);
+    assert!(app.onboarding.login && !app.onboarding.recompgs);
     let _ = confirm(&mut app, MAIN);
+    say(&mut app, |s| Msg::Login(s, saved()));
+    assert_eq!(app.onboarding.page(), Some(Page::Devices));
+
+    pad(&mut app, "back");
+    let _ = confirm(&mut app, LIST);
+    assert!(app.onboarding.recompgs && !app.onboarding.busy);
+    // Start at login stands as it was saved: only the list is left to do.
+    let _ = confirm(&mut app, MAIN);
+    let unreachable = |s| Msg::Recompgs(s, Err("source-unreachable".into()));
+    say(&mut app, unreachable);
+    assert_eq!(app.onboarding.page(), Some(Page::Extras));
+    assert!(app.onboarding.note.is_some() && !app.onboarding.busy);
+    // A second try, and going on without it.
+    let _ = confirm(&mut app, MAIN);
+    assert!(app.onboarding.busy && app.onboarding.note.is_none());
+    say(&mut app, unreachable);
+    let _ = confirm(&mut app, LIST);
+    let _ = confirm(&mut app, MAIN);
+    assert_eq!(app.onboarding.page(), Some(Page::Devices));
+
+    // Both at once; what was added is not offered again.
+    let mut app = new("extras", needs(true), json!([]));
+    let _ = confirm(&mut app, LIST);
+    let _ = confirm(&mut app, MAIN);
+    say(&mut app, |s| Msg::Login(s, saved()));
+    assert_eq!(app.onboarding.page(), Some(Page::Extras));
     assert!(app.onboarding.busy);
-    say(&mut app, |s| {
-        Msg::Recompgs(s, Err("source-unreachable".into()))
-    });
-    assert_eq!(app.onboarding.page(), Some(Page::Recompgs));
-    assert!(app.onboarding.note.is_some());
+    say(&mut app, |s| Msg::Recompgs(s, Ok(())));
+    assert_eq!(app.onboarding.page(), Some(Page::Devices));
+    pad(&mut app, "back");
+    let keys: Vec<_> = rows(&app).into_iter().flatten().collect();
+    assert_eq!(keys, [CLOSE, LOGIN, OTHER, MAIN]);
+}
+
+fn typed(app: &mut App) {
+    for (name, value) in [("client_id", " made-up "), ("client_secret", "made-up too")] {
+        say(app, |_| Msg::Typed(name.into(), value.into()));
+    }
+    assert_eq!(app.onboarding.typed.0.len(), 2);
+}
+fn tested(app: &mut App, ok: bool) {
+    let visit = app.onboarding.visit;
+    let reply = json!({"result": {"ok": ok, "message": "The key was refused"}});
+    say(app, |s| Msg::Connected(s, visit, Ok(reply)));
+}
+
+#[test]
+fn a_refused_key_stays_and_a_good_one_goes_on() {
+    let mut app = new("covers", needs(true), json!([]));
+    assert_eq!(focused(&app), LINK);
+    let _ = confirm(&mut app, MAIN);
+    let note = |app: &App| app.onboarding.note.clone().map(|note| note.0);
+    assert_eq!(note(&app).as_deref(), Some("Enter the Client ID."));
+    typed(&mut app);
+    let shown = format!("{:?}", app.onboarding);
+    assert!(!shown.contains("made-up"), "a key is never written out");
+    let _ = confirm(&mut app, MAIN);
+    assert!(app.onboarding.busy && note(&app).is_none());
+    tested(&mut app, false);
+    assert_eq!(note(&app).as_deref(), Some("The key was refused"));
+    assert_eq!(app.onboarding.page(), Some(Page::Covers));
+    assert_eq!(app.onboarding.typed.0.len(), 2, "it can be corrected");
+    let _ = confirm(&mut app, MAIN);
+    tested(&mut app, true);
+    assert_eq!(app.onboarding.page(), Some(Page::Extras));
+    assert!(app.onboarding.typed.0.is_empty());
+    // It is connected: there is nothing to go back to.
+    pad(&mut app, "back");
+    assert_eq!(app.onboarding.page(), Some(Page::Stores));
+}
+
+#[test]
+fn a_keyring_that_is_not_there_is_said_and_the_page_can_be_skipped() {
+    let mut app = ready(json!({"onboarding": "covers"}));
+    say(&mut app, |s| Msg::Needs(s, Ok(needs(true))));
+    say(&mut app, |s| Msg::Sources(s, Ok(json!({"sources": []}))));
+    let mut locked = keys(false);
+    locked["keyring"] = json!("unavailable");
+    say(&mut app, |s| Msg::Metadata(s, Ok(locked)));
+    typed(&mut app);
+    let _ = confirm(&mut app, MAIN);
+    assert!(app.onboarding.note.is_some() && !app.onboarding.busy);
+    let _ = confirm(&mut app, OTHER);
+    let _ = app.update(Message::Window("dialog:skip".into()));
+    assert_eq!(app.onboarding.page(), Some(Page::Extras));
+}
+
+#[test]
+fn skipping_the_covers_asks_first() {
+    let mut app = new("covers", needs(true), json!([]));
+    typed(&mut app);
+    let _ = confirm(&mut app, OTHER);
+    assert_eq!(focused(&app), "dialog:cancel");
+    pad(&mut app, "back");
+    assert!(app.route.modal.is_empty());
+    assert_eq!(app.onboarding.page(), Some(Page::Covers));
+    assert_eq!(app.onboarding.typed.0.len(), 2);
+    // Also while a test hangs, whose answer then finds nobody.
+    let _ = confirm(&mut app, MAIN);
+    let visit = app.onboarding.visit;
+    let _ = confirm(&mut app, OTHER);
+    let _ = app.update(Message::Window("dialog:skip".into()));
+    assert_eq!(
+        (app.onboarding.page(), focused(&app)),
+        (Some(Page::Extras), MAIN)
+    );
+    assert!(app.onboarding.typed.0.is_empty() && !app.onboarding.busy);
+    let good = json!({"result": {"ok": true}});
+    say(&mut app, |s| Msg::Connected(s, visit, Ok(good)));
+    assert_eq!(app.onboarding.page(), Some(Page::Extras));
+
+    // It comes while the question is open: that closes, and only one page is passed.
+    let mut app = new("covers", needs(true), json!([]));
+    typed(&mut app);
+    let _ = confirm(&mut app, MAIN);
+    let _ = confirm(&mut app, OTHER);
+    tested(&mut app, true);
+    assert!(app.route.modal.is_empty() && app.dialogs.open.is_none());
+    assert_eq!(
+        (app.onboarding.page(), focused(&app)),
+        (Some(Page::Extras), MAIN)
+    );
+    // The X does not ask, and nothing that was typed stays.
+    let mut app = new("covers", needs(true), json!([]));
+    typed(&mut app);
+    say(&mut app, |_| Msg::Press(CLOSE.into()));
+    assert!(!app.onboarding.is_open() && app.route.modal.is_empty());
+    assert!(app.onboarding.typed.0.is_empty());
+}
+
+#[test]
+fn the_pad_types_the_key_on_the_keyboard_of_the_screen() {
+    let mut app = new("covers", needs(true), json!([]));
+    pad(&mut app, "right");
+    assert_eq!(focused(&app), "setup:key:client_id");
+    pad(&mut app, "confirm");
+    assert!(crate::osk::up(&app));
+    pad(&mut app, "confirm");
+    assert_eq!(app.onboarding.typed.0["client_id"], "1");
+    pad(&mut app, "back");
+    assert!(!crate::osk::up(&app));
+    assert_eq!(app.onboarding.page(), Some(Page::Covers));
+    pad(&mut app, "down");
+    assert_eq!(focused(&app), "setup:key:client_secret");
+}
+
+#[test]
+fn the_key_is_left_out_when_it_is_there_or_its_answer_does_not_come() {
+    let begin = || {
+        let mut app = ready(json!({"onboarding": "covers"}));
+        say(&mut app, |s| Msg::Metadata(s, Err(Value::Null)));
+        say(&mut app, |s| Msg::Needs(s, Ok(needs(true))));
+        say(&mut app, |s| Msg::Sources(s, Ok(json!({"sources": []}))));
+        assert_eq!(app.onboarding.page(), Some(Page::Looking));
+        app
+    };
+    for reply in [Ok(keys(true)), Err(Value::Null)] {
+        let mut app = begin();
+        say(&mut app, |s| Msg::Metadata(s, reply));
+        assert_eq!(app.onboarding.page(), Some(Page::Extras));
+    }
+    let mut app = begin();
+    say(&mut app, |s| Msg::Metadata(s, Ok(keys(false))));
+    assert_eq!(app.onboarding.page(), Some(Page::Covers));
+}
+
+#[test]
+fn covers_come_as_they_are_ready_and_an_icon_is_none() {
+    let mut app = ready(json!({"onboarding": "games"}));
+    let game = |id: &str| json!({"id": id, "title": id, "installed": true});
+    let games = ["a", "b", "c"].map(game);
+    let games = json!({"online": true, "games": games});
+    let read = library::Msg::Read("local".into(), Ok(games));
+    let _ = app.update(Message::Library(read));
+    answered(&mut app, needs(true), json!([]));
+    assert_eq!(app.onboarding.page(), Some(Page::Games));
+    let waits = |app: &App| app.library.games.iter().any(|g| app.covers.awaits(g));
+    assert!(waits(&app) && app.onboarding.cards.is_empty());
+    let mut come = |id: &str, icon: bool, art: bool| {
+        let pixels = iced::widget::image::Handle::from_rgba(1, 1, vec![90, 90, 90, 255]);
+        let art = art.then(|| (crate::ui::cover::Art::Image(pixels), None));
+        let reply = art.map(Some).ok_or(json!({"code": "not-found"}));
+        let ready = library::Msg::CoverReady(format!("local:{id}"), icon, reply);
+        let _ = app.update(Message::Library(ready));
+        (app.onboarding.cards.clone(), waits(&app))
+    };
+    assert_eq!(come("b", false, true), (vec!["local:b".to_owned()], true));
+    // It has only an icon, which stands in for a cover elsewhere.
+    come("a", false, false);
+    assert_eq!(come("a", true, true), (vec!["local:b".to_owned()], true));
+    come("c", false, false);
+    assert_eq!(come("c", true, false), (vec!["local:b".to_owned()], false));
 }
 
 #[test]
@@ -212,16 +415,26 @@ fn a_folder_picked_after_going_on_is_left_alone() {
 }
 
 #[test]
-fn a_group_nearby_comes_first_and_joining_it_goes_on() {
+fn a_group_nearby_is_asked_on_the_last_page_and_joining_it_changes_no_page() {
     let near = json!([{"type": "group", "group_id": "g", "group_name": "Lakeside", "devices": 2}]);
-    let mut app = new("start", needs(true), near);
-    assert_eq!(app.onboarding.page(), Some(Page::Join));
-    assert_eq!(focused(&app), "devices:near:g");
+    let app = new("start", needs(true), near.clone());
+    assert_eq!(app.onboarding.page(), Some(Page::Install));
+    let mut app = new("devices", needs(true), near);
+    assert_eq!(app.onboarding.page(), Some(Page::Devices));
+    let asks = |app: &App| {
+        rows(app)
+            .iter()
+            .flatten()
+            .any(|key| key == "devices:near:g")
+    };
+    assert!(asks(&app));
+    let progress = app.onboarding.progress();
     let group = json!({"id": "g", "name": "Lakeside", "members": [
         {"id": "me", "name": "Studio", "kind": "computer", "online": true, "this": true}]});
     let group = status(group);
     let _ = app.update(Message::Devices(devices::Msg::Status(Ok(group))));
-    assert_eq!(app.onboarding.page(), Some(Page::Install));
+    assert_eq!(app.onboarding.page(), Some(Page::Devices));
+    assert_eq!(app.onboarding.progress(), progress);
 }
 
 #[test]
@@ -287,8 +500,8 @@ fn who_has_mygs_already_is_told_once_and_only_of_what_is_known_to_be_missing() {
 #[test]
 fn every_control_is_drawn_in_the_smallest_window() {
     let near = json!([{"type": "group", "group_id": "g", "group_name": "Lakeside", "devices": 2}]);
-    let mut pages = vec![new("start", needs(true), near)];
-    for step in ["install", "games", "stores", "recompgs", "login", "devices"] {
+    let mut pages = vec![new("devices", needs(true), near)];
+    for step in ["install", "games", "stores", "covers", "extras", "devices"] {
         pages.push(new(step, needs(true), json!([])));
     }
     pages.push(new("install", needs(false), json!([])));
@@ -353,19 +566,12 @@ fn a_host_that_is_still_starting_decides_nothing() {
     assert!(app.onboarding.starts);
     say(&mut app, |s| Msg::Needs(s, error()));
     say(&mut app, |s| Msg::Sources(s, error()));
-    let mut offline = status(Value::Null);
-    offline["offline"] = json!(true);
-    for reply in [error(), Ok(offline)] {
-        say(&mut app, |s| Msg::Around(s, reply, error()));
-        assert_eq!(app.onboarding.page(), Some(Page::Looking));
-    }
+    assert_eq!(app.onboarding.page(), Some(Page::Looking));
     // Its answers come after all.
-    let near = json!([{"type": "group", "group_id": "g", "group_name": "Lakeside", "devices": 2}]);
-    answered(&mut app, needs(true), near);
-    assert_eq!(app.onboarding.page(), Some(Page::Join));
+    answered(&mut app, needs(true), json!([]));
+    assert_eq!(app.onboarding.page(), Some(Page::Install));
     // They never come: it goes on without.
     let mut app = ready(json!({"onboarding": "start"}));
-    say(&mut app, |s| Msg::Around(s, error(), error()));
     say(&mut app, Msg::Late);
     assert_eq!(app.onboarding.page(), Some(Page::Games));
 }

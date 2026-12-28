@@ -1,5 +1,4 @@
 mod resize;
-mod tilt;
 use super::*;
 use crate::i18n::{tr, tr_with};
 use crate::state::game_page::Tone;
@@ -403,11 +402,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
             Some(Art::Svg(_)) => None,
         };
         // The stand-in ground is already grey when dimmed.
-        let turned = source.and_then(|s| tilt::cover(&s, w, h, dimmed && art.is_some()));
+        let turned = source.and_then(|s| {
+            let look = ui::tilt::Look {
+                dim: dimmed && art.is_some(),
+                ..Default::default()
+            };
+            ui::tilt::cover(&s, w, h, look)
+        });
         let cover: Element<'_, Message> = match turned {
             Some(turned) => {
                 // The layout box stays the cover's; the turned corners and shadow spill out.
-                let turned = ui::spill(turned, iced::Size::new(w, h), tilt::PAD);
+                let turned = ui::spill(turned, iced::Size::new(w, h), ui::tilt::PAD);
                 if art.is_none() {
                     stack![
                         turned,

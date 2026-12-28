@@ -250,13 +250,7 @@ pub(super) fn reply(app: &mut App, epoch: u64, op: &str, r: Result<Value, Value>
     };
     match op {
         "metadata.test" if reply["result"]["ok"] != true => {
-            let words = reply["result"]["message"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map_or_else(
-                    || crate::i18n::t(app.language, "notif.sourceSilent"),
-                    str::to_owned,
-                );
+            let words = connect::refused(app.language, reply).unwrap_or_default();
             if late {
                 app.notify(&words, Severity::Warning, None);
             } else {

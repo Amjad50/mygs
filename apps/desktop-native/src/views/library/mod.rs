@@ -113,6 +113,8 @@ pub struct Covers {
     changes: changes::Feed,
     renew: HashSet<String>,
     loading: HashSet<String>,
+    /// Games whose `art` is their icon, as they have no cover.
+    icons: HashSet<String>,
     offered: HashMap<String, Art>,
     asked: HashSet<String>,
     /// Asked without an answer (its host was away): asked again with the host's next read.
@@ -124,6 +126,17 @@ impl Covers {
     /// The last change of this host's library that was heard of, once everything was read.
     pub fn settled(&self) -> Option<u64> {
         self.changes.settled()
+    }
+    /// A cover of its own, not an icon in its place.
+    pub fn has_cover(&self, game: &crate::state::titles::Game) -> bool {
+        let key = game.key();
+        let icon = self.icons.contains(&key) || game.text("icon").is_some();
+        !icon && matches!(self.art.get(&key), Some(Art::Image(_)))
+    }
+    /// Its art was not answered yet.
+    pub fn awaits(&self, game: &crate::state::titles::Game) -> bool {
+        let key = game.key();
+        game.online && (self.loading.contains(&key) || !self.asked.contains(&key))
     }
 }
 
