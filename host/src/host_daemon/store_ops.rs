@@ -240,8 +240,8 @@ pub(super) fn elsewhere(record: &JobRecord) -> Option<InstallRequest> {
     let game = game
         .strip_prefix(&format!("{}:", record.store))
         .unwrap_or(game);
-    // A job of a store that has its own worker keeps them under `request`, the others under `store`.
-    let detail = |keys: [&str; 2]| {
+    // Steam's jobs keep them under `request`, Epic's at the top, the others' under `store`.
+    let detail = |keys: &[&str]| {
         let found = keys
             .iter()
             .find_map(|key| record.payload.pointer(key)?.as_str());
@@ -251,29 +251,13 @@ pub(super) fn elsewhere(record: &JobRecord) -> Option<InstallRequest> {
         game: game.to_owned(),
         action: JobAction::Download,
         location: None,
-        languages: detail(["/request/language", "/store/lang"])
+        languages: detail(&["/request/language", "/store/lang"])
             .into_iter()
             .collect(),
-        platform: detail(["/request/platform", "/store/platform"])
-            .and_then(|platform| serde_json::from_value(json!(platform)).ok()),
+        platform: detail(&["/request/platform", "/store/platform", "/platform"])
+            .and_then(|name| serde_json::from_value(json!(name.to_lowercase())).ok()),
         source: None,
     })
-}
-
-pub(super) async fn download_again(
-    shared: &Arc<Shared>,
-    record: &JobRecord,
-    request: InstallRequest,
-) -> Result<JobRecord> {
-    queue(
-        shared.stores.registry(),
-        shared.stores.store_registry()?,
-        &record.store,
-        request,
-        Some(&shared.options.library),
-        super::store_parts::PLAN_WAIT,
-    )
-    .await
 }
 
 /// Whether no other copy of the game than the one `record` removes is listed: only then does the
@@ -2375,6 +2359,7 @@ pub(super) mod tests {
                 json!({"location": "/taken", "store": {"platform": "windows", "lang": "de-DE"}}),
                 "de-DE",
             ),
+            (json!({"install_dir": "/taken", "platform": "Windows"}), ""),
         ] {
             record.payload = payload;
             record.last_error_code = Some(codes::INTEGRITY.into());
@@ -2386,9 +2371,25 @@ pub(super) mod tests {
                 request.platform,
                 Some(mygs_store_contract::Platform::Windows)
             );
-            assert_eq!(request.languages, [language]);
+            assert_eq!(request.languages.join(""), language);
             assert_eq!(request.location, None);
         }
+        host.jobs().cancel(&record.id, true).await.unwrap();
+        let request = elsewhere(&record).unwrap();
+        let wait = std::time::Duration::ZERO;
+        queue(
+            &host.jobs(),
+            host.stores().unwrap(),
+            "test",
+            request,
+            None,
+            wait,
+        )
+        .await
+        .unwrap();
+        let asked = calls.imports.lock().unwrap();
+        assert_eq!(asked[0].location, Some("/taken".into()));
+        assert_eq!(asked.last().unwrap().location, Some("/chosen/now".into()));
     }
 
     #[tokio::test(flavor = "multi_thread")]

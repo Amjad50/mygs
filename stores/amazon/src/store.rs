@@ -85,6 +85,8 @@ pub(crate) struct Inner {
     pending: Mutex<Option<Value>>,
     /// Games a download or import of this process brings back (`Installing`).
     installing: Mutex<BTreeSet<String>>,
+    /// Held while a job checks that a kept folder is free and notes it as its game's.
+    pub claims: Mutex<()>,
 }
 
 /// Held from before nile installs a game until its record counts again.
@@ -304,6 +306,7 @@ impl AmazonStore {
                 nile,
                 pending: Mutex::new(None),
                 installing: Mutex::default(),
+                claims: Mutex::default(),
             }),
         }
     }

@@ -939,6 +939,32 @@ test("a game an earlier MyGS installed is taken over and only its bad files are 
   expect(await exists(join(path, "same"))).toBe(false);
   expect(await readFile(join(path, "save"), "utf8")).toBe("mine");
 });
+test("an install stopped by someone else's file can go to another location", async () => {
+  const { path, acf, store, installer, signal } = await keptGame();
+  // No manifest of an earlier MyGS: only the folder with that name.
+  await rm(acf);
+  await rm(join(path, "missing"));
+  await writeFile(join(path, "damaged"), "theirs");
+  await expect(
+    installer.install("1", path, "windows", signal, () => {}),
+  ).rejects.toMatchObject({ code: "folder_taken" });
+  expect(await readFile(join(path, "damaged"), "utf8")).toBe("theirs");
+  expect(await exists(join(path, ".mygs-partial"))).toBe(false);
+  expect((await store.installs())["1"]).toBeUndefined();
+  // The same after a pause, when the install is recorded and has staged files already.
+  await store.saveInstall({
+    appId: "1", installDir: path, platform: "windows", version: "", files: [], depots: [], pending: true,
+  });
+  await mkdir(join(path, ".mygs-partial"));
+  await expect(
+    installer.install("1", path, "windows", signal, () => {}),
+  ).rejects.toMatchObject({ code: "folder_taken" });
+  expect(await exists(join(path, ".mygs-partial"))).toBe(false);
+  expect((await store.installs())["1"]).toBeUndefined();
+  const other = path.replace("/library/", "/other/");
+  await installer.install("1", other, "windows", signal, () => {});
+  expect((await store.installs())["1"]?.installDir).toBe(other);
+});
 test("a stopped take-over changes no game file and records nothing", async () => {
   const { path, acf, store, source, installer, signal } = await keptGame();
   await writeFile(join(path, "damaged"), "wrong");

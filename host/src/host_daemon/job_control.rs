@@ -78,7 +78,15 @@ async fn dispatch(shared: &Arc<Shared>, kind: &str, request: &Map<String, Value>
                 }
                 let new = match super::store_ops::elsewhere(&record) {
                     Some(request) => {
-                        super::store_ops::download_again(shared, &record, request).await?
+                        super::store_ops::queue(
+                            registry,
+                            shared.stores.store_registry()?,
+                            &record.store,
+                            request,
+                            Some(&shared.options.library),
+                            super::store_parts::PLAN_WAIT,
+                        )
+                        .await?
                     }
                     None => resubmit(registry, &record)?,
                 };

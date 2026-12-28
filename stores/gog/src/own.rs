@@ -587,8 +587,8 @@ impl Gog {
             path.is_some_and(|path| same(Path::new(path), folder))
         };
         !folder.exists()
-            || own_files::is_empty_folder(folder)
-            || self.left_by_earlier(game, folder)
+            || own_files::is_empty_folder(folder) && !self.of_another_game(game, folder)
+            || own_files::in_games_folder(folder) && !self.of_another_game(game, folder)
             || self.started(game, folder).is_some_and(|marker| {
                 let identity = marker["identity"].as_str();
                 identity.is_none_or(|identity| own_files::made_at(identity, folder))
@@ -602,12 +602,13 @@ impl Gog {
             })
     }
 
-    fn left_by_earlier(&self, game: &str, folder: &Path) -> bool {
-        self.installed().is_ok_and(|games| {
+    fn of_another_game(&self, game: &str, folder: &Path) -> bool {
+        // A record that cannot be read may name this folder.
+        self.installed().map_or(true, |games| {
             let others = games.into_iter().filter(|(id, _)| id != game);
             let others = others.map(|(_, record)| record.path);
             let notes = [self.data.join("partial"), self.data.join("kept")];
-            own_files::left_by_earlier(folder, game, others, &notes)
+            own_files::of_another_game(folder, game, others, &notes)
         })
     }
 

@@ -228,6 +228,9 @@ impl Worker {
         let marker = gog.partial(game);
         // A folder this job did not start is not downloaded over, nor removed on cancel; one
         // an uninstall left with the player's files is, and keeps them.
+        // Checked and marked in one step: another game's download may want a folder of that name.
+        static CLAIMS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let claims = CLAIMS.lock().unwrap_or_else(|e| e.into_inner());
         if !gog.may_fill(game, &dir) {
             return Err(crate::store::folder_there());
         }
@@ -246,6 +249,7 @@ impl Worker {
             started["version"] = json!(files::VERSION);
             files::write(&marker, &started)?;
         }
+        drop(claims);
         let lang = payload.lang.clone().unwrap_or_else(|| "*".into());
         let support = self.support(game);
         let mut args: Vec<OsString> = ["download", game, "--platform", word(platform)]

@@ -266,10 +266,21 @@ impl Data {
 
     /// Whether an earlier MyGS made `folder`, and no other game has it.
     pub fn left_by_earlier(&self, game: &str, folder: &Path) -> bool {
+        own_files::in_games_folder(folder) && !self.of_another_game(game, folder)
+    }
+
+    fn of_another_game(&self, game: &str, folder: &Path) -> bool {
+        // A record that cannot be read may name this folder.
+        let records = self.nile("installed.json");
+        if std::fs::symlink_metadata(&records).is_ok()
+            && !files::read(&records).is_some_and(|games| games.is_array())
+        {
+            return true;
+        }
         let others = self.installed().into_iter().filter(|(id, _)| id != game);
         let others = others.filter_map(|(_, record)| record["path"].as_str().map(PathBuf::from));
         let notes = [self.partial_dir(), self.0.join("kept")];
-        own_files::left_by_earlier(folder, game, others, &notes)
+        own_files::of_another_game(folder, game, others, &notes)
     }
 
     /// Whether a download of `game` may write into `folder`: nothing is there, it is the folder an
@@ -286,7 +297,7 @@ impl Data {
             })
         };
         !folder.exists()
-            || own_files::is_empty_folder(folder)
+            || own_files::is_empty_folder(folder) && !self.of_another_game(game, folder)
             || self.left_by_earlier(game, folder)
             || files::read(&self.partial(game)).is_some_and(|marker| {
                 let identity = marker["identity"].as_str();

@@ -298,6 +298,23 @@ export class Installer {
   private manifestPath(path: string, id: string) {
     return join(dirname(dirname(path)), `appmanifest_${id}.acf`);
   }
+  // Whether another game of the library has this folder, by its Steam manifest. One that cannot
+  // be read may be that game's.
+  private async namedElsewhere(path: string, id: string) {
+    const apps = dirname(dirname(path));
+    for (const name of await readdir(apps)) {
+      if (!/^appmanifest_\d+\.acf$/.test(name) || name === `appmanifest_${id}.acf`)
+        continue;
+      const state = parseAcf(await readFile(join(apps, name), "utf8"));
+      const folder = state?.installdir;
+      if (
+        typeof folder !== "string" ||
+        folder.toLowerCase() === basename(path).toLowerCase()
+      )
+        return true;
+    }
+    return false;
+  }
   private async checkManifest(record: Install) {
     const path = this.manifestPath(record.installDir, record.appId);
     await noSymlinks(path);
@@ -543,6 +560,8 @@ export class Installer {
     const library = libraryRoot(path);
     const key = shared ? sharedInstallKey(id, library) : id;
     let sharedStage: string | undefined;
+    // A new install that never published: whether its staged files are its own, too.
+    let unpublished: { staged: boolean } | undefined;
     try {
       cancelled(signal);
       await noSymlinks(path);
@@ -625,6 +644,14 @@ export class Installer {
           }
         }
         await this.checkManifest(record);
+        if (
+          !shared &&
+          record.pending &&
+          !record.manifestHash &&
+          !record.files.length &&
+          !(await exists(journalPath))
+        )
+          unpublished = { staged: true };
         if (shared && !(await exists(path))) {
           record = { ...record, pending: true };
           await this.store.saveInstall(record);
@@ -684,6 +711,7 @@ export class Installer {
             : mygsManifestState(content, id, path, !!shared);
         if (
           (content !== undefined && !kept) ||
+          (shared && present && !kept && (await this.namedElsewhere(path, id))) ||
           (present &&
             ((!kept && !shared && basename(path) !== id) ||
               !(await lstat(path)).isDirectory()))
@@ -725,7 +753,11 @@ export class Installer {
             kept: true,
             manifestHash: sha1(content!),
           };
-        } else await this.store.saveInstall(record);
+        } else {
+          const staged = !(await exists(join(path, ".mygs-partial")));
+          await this.store.saveInstall(record);
+          if (!shared) unpublished = { staged };
+        }
       }
       if (record.kept && !shared) {
         // Also on a retry after a crash while it was published.
@@ -1322,6 +1354,14 @@ export class Installer {
       if (sharedStage) {
         await noSymlinks(sharedStage);
         await rm(sharedStage, { recursive: true, force: true });
+      }
+      if (unpublished && error instanceof SafeError && error.code === "folder_taken") {
+        // Someone else's file is in the way: nothing of this install stays, so that it can go to
+        // another location. Staged files that were there before it was recorded are left.
+        const stage = join(path, ".mygs-partial");
+        await noSymlinks(stage);
+        if (unpublished.staged) await rm(stage, { recursive: true, force: true });
+        await this.store.deleteInstall(id);
       }
       throw error;
     } finally {
