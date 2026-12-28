@@ -922,5 +922,14 @@
   <item>@string/s_last_played</item>
   <item>@string/s_rating</item>
   <item>@string/s_share_the_link</item>
+  <item>@string/s_welcome_launcher</item>
+  <item>@string/s_welcome_tv</item>
+  <item>@string/s_apps_inputs_games_one_place</item>
+  <item>@string/s_play_your_games_on_this_tv</item>
+  <item>@string/s_recommended_add_later</item>
+  <item>@string/s_no_games_without_a_device</item>
+  <item>@string/s_download_your_version_now</item>
+  <item>@string/s_available_for_pc_and_phone</item>
+  <item>@string/s_skip</item>
  </array>
 </resources>

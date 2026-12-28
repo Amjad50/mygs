@@ -952,4 +952,13 @@
  <string name="s_last_played">Last played</string>
  <string name="s_rating">Rating</string>
  <string name="s_share_the_link">Share the link</string>
+ <string name="s_welcome_launcher">Welcome to My Game Station Launcher</string>
+ <string name="s_welcome_tv">Welcome to My Game Station</string>
+ <string name="s_apps_inputs_games_one_place">Your apps, inputs and games in one place</string>
+ <string name="s_play_your_games_on_this_tv">Play your games on this TV</string>
+ <string name="s_recommended_add_later">Recommended. You can add a device later in Devices.</string>
+ <string name="s_no_games_without_a_device">There are no games without a device. You can add one later in Devices.</string>
+ <string name="s_download_your_version_now">Download your version now</string>
+ <string name="s_available_for_pc_and_phone">Available for PC and phone</string>
+ <string name="s_skip">Skip</string>
 </resources>

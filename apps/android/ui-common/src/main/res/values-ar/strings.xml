@@ -946,4 +946,13 @@
  <string name="s_last_played">آخر لعب</string>
  <string name="s_rating">التقييم</string>
  <string name="s_share_the_link">مشاركة الرابط</string>
+ <string name="s_welcome_launcher">مرحبًا بك في My Game Station Launcher</string>
+ <string name="s_welcome_tv">مرحبًا بك في My Game Station</string>
+ <string name="s_apps_inputs_games_one_place">تطبيقاتك ومداخلك وألعابك في مكان واحد</string>
+ <string name="s_play_your_games_on_this_tv">العب ألعابك على هذا التلفزيون</string>
+ <string name="s_recommended_add_later">موصى به. يمكنك إضافة جهاز لاحقًا من «الأجهزة».</string>
+ <string name="s_no_games_without_a_device">لا ألعاب من دون جهاز. يمكنك إضافة جهاز لاحقًا من «الأجهزة».</string>
+ <string name="s_download_your_version_now">نزّل نسختك الآن</string>
+ <string name="s_available_for_pc_and_phone">متوفر للحاسوب والهاتف</string>
+ <string name="s_skip">تخطٍّ</string>
 </resources>
