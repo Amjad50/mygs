@@ -753,6 +753,7 @@
  <string name="s_update_installed">ثُبّت التحديث</string>
  <string name="s_update_cancelled">أُلغي التحديث</string>
  <string name="s_update_failed">فشل التحديث</string>
+ <string name="s_privacy">الخصوصية</string>
  <string name="s_check_for_updates">التحقق من التحديثات</string>
  <string name="s_check_online_and_on_paired_hosts_for_a_newer_version">التحقق من وجود إصدار أحدث من MyGS عبر الإنترنت ولدى المضيفين المقترنين.</string>
  <string name="s_update_available_s" formatted="false">يتوفر تحديث (%s)</string>

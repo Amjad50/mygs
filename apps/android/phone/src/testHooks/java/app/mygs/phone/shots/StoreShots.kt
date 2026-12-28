@@ -37,7 +37,7 @@ abstract class StoreShots(private val set:String,private val size:String,private
   try{
    stage=Stage.open(world,size,"en",motion=true)
    // The ready-made controllers carry a maker's name.
-   val own=newController(Template.XBOX,"Driving");stage.app.virtuals.save(own);stage.app.model.titles.forEach{setGameDefault(stage.app.virtuals,it,own.id)}
+   val own=newController(Template.XBOX,"Adventure");stage.app.virtuals.save(own);stage.app.model.titles.forEach{setGameDefault(stage.app.virtuals,it,own.id)}
    stage.act();settle(600,6)
    val seen=stage.bitmap()
    val out=Bitmap.createBitmap(seen.width,seen.height,Bitmap.Config.ARGB_8888)
@@ -61,19 +61,19 @@ abstract class StoreShots(private val set:String,private val size:String,private
   val world=World(Made.store().hosts,group=GROUP)
   if(wide){
    shot("1-library",world)
-   shot("2-game",world){game("Need for Tweed")}
+   shot("2-game",world){game("Shrine Raider")}
    shot("3-play",world){play()}
   }else{
    shot("1-library",world)
    shot("2-game",world){game("Hollow Night Shift")}
-   shot("3-game-two",world){game("Toast of Tsushima")}
+   shot("3-game-two",world){game(PLAYED)}
    shot("4-connect",World(emptyList(),nearby="""{"rows":[{"type":"group","group_id":"g2","group_name":"Home","devices":2}]}""",group=ALONE)){app.go(Route.FirstOpen);settle(1600,10)}
    shot("5-settings",world){app.nav.settingsCat="picture";app.nav.settingsOpen=true;app.go(Route.Settings);settle(1600,12)}
   }
   assertEquals(emptyList<String>(),failed)
  }
  private companion object{
-  const val PLAYED="Need for Tweed"
+  const val PLAYED="Lobster Hunter: Wilds"
   const val ME=""""me":{"id":"me","name":"Phone","kind":"phone"},"version":1"""
   const val ALONE="{$ME}"
   const val GROUP="""{$ME,"group":{"id":"g","name":"Home","members":[{"id":"me","name":"Phone","kind":"phone","online":true,"this":true},{"id":"den","name":"Living room","kind":"computer","online":true},{"id":"tv","name":"Bedroom TV","kind":"tv","online":true}]}}"""

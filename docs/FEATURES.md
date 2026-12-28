@@ -111,6 +111,7 @@ moves in [design](design.md).
 - The first time you open the phone app it looks for your group or a device nearby to connect to, and shows where to get MyGS when it finds none.
   You can skip it, and it does not come back. An app you already used does not show it.
 - The phone app works upright and sideways. A game always plays sideways.
+- In the phone app, Settings › About › Privacy opens the privacy page in the browser.
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
   When a selected button goes away by itself, as Play does while its host is offline, the selection stays on the page and returns to the button with it.
   Where Android has no page to choose a screensaver, as on Google TV, MyGS Launcher starts its own after a time without input, set in Settings › Home. Any button ends it and does nothing else.

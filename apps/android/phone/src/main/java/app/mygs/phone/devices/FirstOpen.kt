@@ -64,14 +64,23 @@ private const val GET="get.mygamestation.app"
 private const val NOTHING_MS=5000L
 
 /**
+ * What the page shows for the group's [now]. A join request shows as a toast, as over any page. Once in a group the page only waits
+ * for the Library to take its place, and keeps what it showed [last].
+ */
+internal fun firstOpenShows(now:Screen,last:Screen):Screen {
+ val page=when(now){is Screen.Approving->now.under;is Screen.Invited->now.under;else->now}
+ return if(page is Screen.InGroup)last else page
+}
+
+/**
  * The first open: the groups and devices nearby to connect to, then the number to pick there, then the Library. It is Devices' own
  * pairing on a page of its own. Not now, Close and Back leave for the empty Library, and the page does not come back.
  */
 @Composable
 fun FirstOpenScreen(app:PhoneApp){
  val group=app.group
- // A join request shows as a toast, as over any page.
- val screen=when(val s=group.screen){is Screen.Approving->s.under;is Screen.Invited->s.under;else->s}
+ val last=remember{arrayOf<Screen>(Screen.Alone())}
+ val screen=firstOpenShows(group.screen,last[0]).also{last[0]=it}
  val asking=screen as? Screen.Asking
  val leave={if(group.screen is Screen.Asking)group.cancel();app.firstOpenDone()}
  val hook=remember{{if(group.screen is Screen.Asking)group.cancel() else app.firstOpenDone();true}}

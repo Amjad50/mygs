@@ -24,7 +24,6 @@ import app.mygs.phone.LocalBottomRoom
 import app.mygs.phone.LocalUpright
 import android.app.Activity
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -198,12 +197,12 @@ fun SettingsScreen(app:PhoneApp)=SettingMenuHost(Modifier.fillMaxSize()){
   val here=c==cat
   if(c==Cat.ABOUT){
     val scroll=rememberScrollState();val scope=rememberCoroutineScope()
-    // About's focus is its update button, or the page itself in a build without one: Up and Down scroll it, and Up at the top moves on to the tabs.
+    // About's focus is its first button: Up and Down scroll it, and Up at the top moves on to the tabs.
     AboutPane(app,sup,scroll,about,modifier.fillMaxHeight().onKeyEvent{e->
      val by=when(e.key){Key.DirectionDown->if(scroll.value<scroll.maxValue)scroll.viewportSize/2 else 0;Key.DirectionUp->if(scroll.value>0)-scroll.viewportSize/2 else 0;else->0}
      if(by!=0&&e.type==KeyEventType.KeyDown)scope.launch{scroll.animateScrollBy(by.toFloat())}
      by!=0
-    }.then(if(app.updates==null)Modifier.focusRequester(about).focusable() else Modifier))
+    })
    } else {
     val shownGroups=if(here)groups else groupsOf(c,null)
     key(c,if(here)advanced else null,if(here)extensions.open?.extension?.id else null){
