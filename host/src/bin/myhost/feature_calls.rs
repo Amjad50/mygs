@@ -228,7 +228,7 @@ pub(crate) fn spawn(
         if tokio::time::Instant::now() >= deadline {
             return;
         }
-        let Ok(_permit) = permit else {
+        let Ok(permit) = permit else {
             // Reject excess work immediately; do not grow a waiting queue.
             let response =
                 feature::error_response(request.request_id, 429, "too many feature requests");
@@ -258,9 +258,7 @@ pub(crate) fn spawn(
             } else {
                 feature::error_response(request.request_id, 503, "feature integration unavailable")
             };
-            feature::write_response(&mut send, &response).await?;
-            send.finish()?;
-            Ok::<(), anyhow::Error>(())
+            feature::write_response(&mut send, &response).await
         };
         tokio::pin!(operation, stopped);
         let mut check = tokio::time::interval(Duration::from_millis(100));
@@ -275,6 +273,8 @@ pub(crate) fn spawn(
                 _ = &mut operation => break,
             }
         }
-        // Cancellation drops operation/socket/send and the owned permit.
+        // The slot is free before anyone sees the call end: dropping operation/socket/send
+        // closes the owner's socket and finishes the stream.
+        drop(permit);
     });
 }
