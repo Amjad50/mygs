@@ -1193,7 +1193,7 @@ fn discover_candidates(roots: &[PathBuf], recipes: &Map<String, Value>) -> Vec<S
     out
 }
 
-/// Whether MyGS wrote the manifest of the game in `directory` and the Steam app has not touched it
+/// Whether MyGS downloaded the game in `directory` and the Steam app has not touched its manifest
 /// since: it holds exactly the fields MyGS writes (`steamManifest` in the helper); Steam adds more.
 pub(crate) fn written_by_mygs(app: &str, directory: &Path) -> bool {
     const FIELDS: [&str; 11] = [
@@ -1213,27 +1213,25 @@ pub(crate) fn written_by_mygs(app: &str, directory: &Path) -> bool {
         .and_then(|root| read_limited(&root.join(format!("steamapps/appmanifest_{app}.acf"))))
         .and_then(|bytes| vdf::parse(&bytes))
         .and_then(|parsed| parsed.get("AppState")?.as_object().cloned());
-    state.is_some_and(|state| {
-        state.len() == FIELDS.len() && FIELDS.iter().all(|field| state.contains_key(*field))
-    })
+    let depots = |state: &Map<String, Value>| {
+        let depots = state.get("InstalledDepots").and_then(Value::as_object);
+        depots.is_some_and(|depots| !depots.is_empty())
+    };
+    // An imported copy keeps another folder name, and a download would not go there.
+    directory.file_name().is_some_and(|name| name == app)
+        && state.is_some_and(|state| {
+            state.len() == FIELDS.len()
+                && FIELDS.iter().all(|field| state.contains_key(*field))
+                && depots(&state)
+        })
 }
 
-/// A game an earlier MyGS downloaded and this one has no record of: not installed here until a
-/// download has checked its files, and not the Steam app's either. Records that cannot be read
-/// say nothing.
+/// A game an earlier MyGS downloaded and this one has no record of in any folder: not installed
+/// here until a download has checked its files, and not the Steam app's either. Records that
+/// cannot be read say nothing.
 pub(crate) fn left_by_earlier(state_root: &Path, app: &str, directory: &Path) -> bool {
-    let recorded = |records: Value| {
-        let own = records
-            .get(app)
-            .and_then(|record| record.get("installDir")?.as_str());
-        own.is_some_and(|own| {
-            let (own, real) = (Path::new(own), directory.canonicalize());
-            own == directory
-                || real.is_ok_and(|real| own.canonicalize().is_ok_and(|own| own == real))
-        })
-    };
     written_by_mygs(app, directory)
-        && crate::installation::registry(state_root).is_ok_and(|records| !recorded(records))
+        && crate::installation::registry(state_root).is_ok_and(|records| records.get(app).is_none())
 }
 
 #[cfg(test)]
@@ -1248,33 +1246,31 @@ fn a_game_an_earlier_mygs_left_in_a_listed_library_is_not_installed() {
         let text = format!(
             r#""AppState" {{ "appid" "{id}" "Universe" "1" "name" "{name}" "StateFlags" "4"
             "installdir" "{name}" "buildid" "7" "SizeOnDisk" "1" "LastOwner" "0"
-            "AutoUpdateBehavior" "1" "InstalledDepots" {{}} "UserConfig" {{ "language" "english" }}
+            "AutoUpdateBehavior" "1" "InstalledDepots" {{ "9" {{ "manifest" "5" "size" "1" }} }} "UserConfig" {{ "language" "english" }}
             {more} }}"#
         );
         std::fs::write(apps.join(format!("appmanifest_{id}.acf")), text).unwrap();
     };
-    put("10", "Mine", "");
-    put("12", "Theirs", r#""LastUpdated" "1""#);
-    let link = dir.path().join("link");
-    std::os::unix::fs::symlink(&library, &link).unwrap();
+    put("10", "10", "");
+    put("11", "Imported", "");
+    put("12", "12", r#""LastUpdated" "1""#);
     let listed = |root: &Path| {
         let games = discover_with_preferences(&[root.into()], &Map::new(), &state);
         let copies =
             |app| crate::installation::installation_references(&state, app, &[root.into()]);
         let installed = games.into_iter().filter(|game| game.installed);
         let ids: Vec<_> = installed.map(|game| game.app_id).collect();
-        let with_copy = ["10", "12"]
+        let with_copy = ["10", "11", "12"]
             .into_iter()
             .filter(|app| !copies(app).unwrap().is_empty());
         assert_eq!(ids, with_copy.collect::<Vec<_>>());
         ids
     };
-    assert_eq!(listed(&library), ["12"]);
-    let record = serde_json::json!({"10": {"appId": "10", "installDir": apps.join("common/Mine")}});
+    assert_eq!(listed(&library), ["11", "12"]);
+    let record = serde_json::json!({"10": {"appId": "10", "installDir": "/old/mount/common/10"}});
     std::fs::write(state.join("installs.json"), record.to_string()).unwrap();
-    // Its own record counts, also where the library is reached through a link.
-    assert_eq!(listed(&library), ["10", "12"]);
-    assert_eq!(listed(&link), ["10", "12"]);
+    // Any record of the game counts: its drive may be mounted elsewhere now.
+    assert_eq!(listed(&library), ["10", "11", "12"]);
 }
 
 fn object_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
