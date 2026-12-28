@@ -201,9 +201,9 @@ impl Tracker {
     pub fn stage(&self) -> Option<&'static str> {
         self.stage
     }
-    /// `not_fetched` once the launch said so.
+    /// `not_fetched` once the launch said so, until the game plays.
     pub fn saves(&self) -> Option<&'static str> {
-        self.saves_missed
+        (self.saves_missed && self.stage != Some("playing"))
             .then_some(mygs_library::log::SAVES_NOT_FETCHED)
     }
     pub fn stages(&self) -> &[&'static str] {
@@ -670,6 +670,11 @@ mod tests {
             saves.collect::<Vec<_>>()
         };
         let missing = || Some("not_fetched".to_owned());
+        let mut tracker = Tracker::default();
+        tracker.apply(LaunchProgress::SavesNotFetched, Instant::now());
+        assert!(tracker.saves().is_some());
+        tracker.apply(LaunchProgress::Stage("playing"), Instant::now());
+        assert!(tracker.saves().is_none());
         assert_eq!(
             saves(frames_without_saves(true)),
             [None, missing(), missing(), missing()]

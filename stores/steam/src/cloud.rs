@@ -1,7 +1,8 @@
 //! Account-bound cloud decisions. This journal contains no account credentials or save bytes.
 use anyhow::{Context, Result, ensure};
 use mygs_library::cloud_record::{
-    ConflictFacts, Decision, Direction, Exit, RecordStore, Sides, SyncRecord, decide, newest,
+    ConflictFacts, Decision, Direction, Exit, RecordStore, Sides, SyncRecord, contains, decide,
+    newest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -2025,7 +2026,7 @@ impl CloudSession {
             match self.transfer(runtime, &now).await? {
                 Transferred::Done => return Ok(self),
                 Transferred::KeepLocal => {
-                    return self.keep_local("conflict_preservation_unavailable");
+                    return self.keep_local("conflict_preservation_unavailable", &now.sides);
                 }
                 Transferred::Interrupted => break,
                 Transferred::Moved if attempt == 0 => {
@@ -2068,7 +2069,7 @@ impl CloudSession {
                 reason: Some("download_interrupted".into()),
             }));
         }
-        self.keep_local("conflict_changed")
+        self.keep_local("conflict_changed", &now.sides)
     }
 
     /// The game plays without a transfer: a record of an earlier sync learns that this host's
@@ -2098,7 +2099,7 @@ impl CloudSession {
     }
 
     /// No transfer this launch: the game plays this host's saves, which stay pending.
-    fn keep_local(mut self, reason: &str) -> Result<Self> {
+    fn keep_local(mut self, reason: &str, sides: &Sides) -> Result<Self> {
         mygs_library::log::line(
             "steam",
             &format!(
@@ -2108,6 +2109,8 @@ impl CloudSession {
         );
         self.journal.mark_pending(&self.binding)?;
         self.play_unsynced();
+        // Cloud answered: only saves that are not here are missing.
+        self.never_synced &= !contains(&sides.local, &sides.remote);
         self.upload = false;
         self.status = CloudStatus {
             state: CloudState::PendingUpload,
@@ -7043,6 +7046,7 @@ for line in sys.stdin:
             );
             if expected == kept_local {
                 assert_eq!(session.status.state, CloudState::PendingUpload, "{case}");
+                assert!(session.never_synced, "Cloud's save did not come: {case}");
                 drop(session);
                 runtime.stop().await;
                 continue;
@@ -7231,6 +7235,41 @@ for line in sys.stdin:
         let error = started(root, CloudAction::Sync).await.err().unwrap();
         assert_eq!(action_reason(&error).as_deref(), Some(FIRST_SYNC));
         assert!(!asked(root).contains("cloud.sync"));
+    }
+    #[tokio::test]
+    async fn saves_are_missing_only_when_cloud_has_some_that_are_not_here() {
+        let save = |name: &str, sum: char| mygs_library::cloud_record::CloudFile {
+            name: name.into(),
+            size: 4,
+            sha1: sum.to_string().repeat(40),
+        };
+        for (local, remote, missing) in [
+            (vec![save("slot", 'a')], vec![save("slot", 'b')], true),
+            (vec![], vec![save("slot", 'b')], true),
+            (vec![save("slot", 'a')], vec![save("slot", 'a')], false),
+            (vec![save("slot", 'a')], vec![], false),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut runtime = core(temp.path(), "up_to_date", "up_to_date").await;
+            let session = CloudSession::prepare(
+                &mut runtime,
+                binding(temp.path()),
+                SaveJournal::new(temp.path().join("journal")),
+                records(temp.path()),
+                CloudAction::Local,
+            )
+            .await
+            .unwrap();
+            runtime.stop().await;
+            assert!(session.never_synced, "Cloud was not asked");
+            let sides = Sides {
+                local,
+                remote,
+                ..Sides::default()
+            };
+            let session = session.keep_local("conflict_changed", &sides).unwrap();
+            assert_eq!(session.never_synced, missing, "{sides:?}");
+        }
     }
     #[tokio::test]
     async fn a_record_of_another_account_does_not_count_as_a_sync_of_this_one() {
