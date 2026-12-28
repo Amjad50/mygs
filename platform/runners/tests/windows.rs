@@ -416,6 +416,8 @@ fn a_whole_setup_without_its_record_is_used_again_and_nothing_else_is() {
     again.ensure_ready().unwrap();
     assert_eq!(again.prefix, prefixes.join("game-own"));
     assert_eq!(store.load("game-own").unwrap().prefix, again.prefix);
+    // Which tool made it is not known: the first one is prepared like a change of tool.
+    assert!(store.record("game-own").unwrap().reconnected);
     // Recorded now: a second call is as refused as a second creation.
     assert!(
         store
@@ -453,4 +455,35 @@ fn a_whole_setup_without_its_record_is_used_again_and_nothing_else_is() {
         .create_or_reconnect("game-new", WindowsArch::Win64)
         .unwrap();
     assert!(prefixes.join("game-new/pfx").exists());
+}
+
+/// The settings were lost while a reset had the saves aside: they come back, and the setup is
+/// never started without them.
+#[test]
+fn a_setup_whose_reset_stopped_gets_its_saves_back_and_asks_for_a_reset() {
+    for whole in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let store = EnvironmentStore::new(temp.path().join("config"), temp.path().join("data"));
+        let prefixes = temp.path().join("data/environments");
+        let prefix = prefixes.join("game-r");
+        if whole {
+            fs::create_dir_all(prefix.join("drive_c/users/steamuser")).unwrap();
+            std::os::unix::fs::symlink(".", prefix.join("pfx")).unwrap();
+            fs::write(prefix.join("system.reg"), "#arch=win64\n").unwrap();
+        }
+        let aside = prefixes.join(".reset-game-r/steamuser/AppData");
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join("slot.sav"), "progress").unwrap();
+        let again = store
+            .create_or_reconnect("game-r", WindowsArch::Win64)
+            .unwrap();
+        assert!(again.ensure_ready().is_err());
+        let save = prefix.join("drive_c/users/steamuser/AppData/slot.sav");
+        assert_eq!(fs::read_to_string(&save).unwrap(), "progress");
+        assert!(!prefixes.join(".reset-game-r").exists());
+        // The reset the player is asked for keeps them and makes the setup usable.
+        store.reset("game-r").unwrap();
+        store.load("game-r").unwrap().ensure_ready().unwrap();
+        assert_eq!(fs::read_to_string(&save).unwrap(), "progress");
+    }
 }

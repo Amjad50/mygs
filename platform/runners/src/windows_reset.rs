@@ -37,8 +37,14 @@ fn stopped(record: &EnvironmentRecord) -> bool {
 }
 
 impl EnvironmentStore {
-    fn reset_folder(&self, id: &str) -> PathBuf {
+    pub(crate) fn reset_folder(&self, id: &str) -> PathBuf {
         self.prefixes.join(format!(".reset-{id}"))
+    }
+
+    /// The saves a stopped reset of `id` moved aside go back into its prefix. The caller holds the
+    /// registry's lock and knows that nothing uses the setup.
+    pub(crate) fn put_back_reset_saves(&self, id: &str) -> Result<()> {
+        put_back(&self.prefixes.join(id), &self.reset_folder(id))
     }
 
     /// Whether a stopped reset still holds saves of `id`.
