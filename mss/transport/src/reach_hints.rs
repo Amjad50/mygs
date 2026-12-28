@@ -12,6 +12,11 @@ use std::path::Path;
 const FILE: &str = "reach-hints.json";
 const VERSION: u32 = 1;
 const MAX_FILE: u64 = 1024 * 1024;
+/// The most saved addresses tried for a member: fewer than `reach`'s connects, so the LAN
+/// search and the names always get their turn.
+const MAX_TRIED: usize = 12;
+/// The most addresses kept of what other members tell of one.
+pub(crate) const MAX_TOLD: usize = 4;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Hints {
@@ -35,9 +40,11 @@ impl Hints {
     pub fn known(&self) -> Vec<String> {
         joined([&self.addresses, &self.reported])
     }
-    /// Every address to try: `known`, then what other members told.
+    /// Every address to try: `known`, then what other members told, at most `MAX_TRIED`.
     pub fn every_address(&self) -> Vec<String> {
-        joined([&self.addresses, &self.reported, &self.told])
+        let mut all = joined([&self.addresses, &self.reported, &self.told]);
+        all.truncate(MAX_TRIED);
+        all
     }
 }
 
@@ -175,6 +182,21 @@ mod tests {
                 "[fd7a:115c:a1e0::1]:48200"
             ]
         );
+    }
+
+    /// Whatever members tell, room is left for the LAN search and the names, and what this
+    /// device knows itself comes first.
+    #[test]
+    fn told_addresses_never_use_up_the_tries() {
+        let some = |net: u8, count: u8| (0..count).map(|i| format!("10.0.{net}.{i}:1")).collect();
+        let hints = Hints {
+            addresses: some(1, 4),
+            reported: some(2, 8),
+            told: some(3, 8),
+            ..Hints::default()
+        };
+        assert_eq!(hints.every_address(), hints.known());
+        assert!(hints.every_address().len() < crate::reach::MAX_CONNECTS);
     }
 
     #[test]
