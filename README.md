@@ -77,20 +77,22 @@ Every version, with its `SHA256SUMS`, is in [Releases](https://github.com/my-gam
 
 ### Flatpak
 
-MyGS is also a Flatpak, from our own signed repository. Steam games do not start in it yet.
+There is a Flatpak too: [how to install it](docs/install/flatpak.md).
 
-| For | Newest version | Instructions |
-| --- | --- | --- |
-| Any Linux with Flatpak | [Add](https://repo.mygamestation.app/flatpak/MyGS.flatpakref) | [How to install](docs/install/flatpak.md) |
+**Why is MyGS not on Flathub?** Because [Flathub's rules](https://docs.flathub.org/docs/for-app-authors/requirements) leave an app like this
+almost no chance.
 
-**Why is MyGS not on Flathub yet?** We would like it to be. But [Flathub's rules](https://docs.flathub.org/docs/for-app-authors/requirements)
-for new apps are very strict, and today an app like MyGS has little chance of being accepted. There are two main reasons:
+MyGS is free and open source, and it puts all your games on every screen you own. That is not what gets you in. This is what keeps you out:
 
-1. **MyGS is new.** Flathub generally does not accept apps that have existed only for a short time, and wants to see real use first.
-2. **MyGS is largely developed and maintained with AI.** Flathub allows no AI-made or AI-assisted content in the file that builds the package,
-   wants AI-made code in the app declared, and can refuse an app because of it.
+- **We are too new.** Apps that have existed only for a short time are generally not accepted. Flathub wants to see real use first. So the store
+  where people go to find Flatpaks wants you to have been found already.
+- **We build with AI.** The file that builds the package may contain nothing that AI made, or even helped with. AI-made code in the app has to be
+  declared, and the amount of it can be reason enough to turn an app away. It does not have to be broken. It does not have to be unsafe.
 
-Until that changes, use one of the downloads above, or our own Flatpak repository.
+We think that is the wrong way to judge software. Run it. Read the code. Try to break it. If it is bad, say no, and say why. But judge what it
+does, not which tools its author used.
+
+We really hope Flathub changes these rules for more sensible ones. Until then, MyGS is right here.
 
 ## Where things are
 
