@@ -17,7 +17,7 @@ sudo dnf install gcc gcc-c++ clang-devel cmake pkgconf-pkg-config python3 git cu
   gtk3-devel webkit2gtk4.1-devel xz-devel
 ```
 
-Optional: 32-bit glibc for `gcc -m32`, for the size reporter of 32-bit games; NVIDIA's CUDA headers (`CUDA_PATH`) for
+Optional: 32-bit glibc and libatomic for `gcc -m32`, for the size reporter of 32-bit games; NVIDIA's CUDA headers (`CUDA_PATH`) for
 its encoder.
 
 ## Desktop app and host
@@ -44,6 +44,14 @@ cd stores/steam/helper && bun install --frozen-lockfile && bun test && bun run c
 
 No test needs a store account, a game or a running host. Tests marked `#[ignore]` name the hardware they need. Keep
 `TMPDIR` short (`/tmp` is fine): the host refuses a long one, because socket paths have a limit.
+
+GitHub runs all tests for every change. To run a group of them as it does, in a container and without installing anything but
+Docker or Podman:
+
+```sh
+docker build -t mygs-tests - < .github/Containerfile
+IMAGE=mygs-tests .github/test parts     # or host, desktop, tools, steam, style
+```
 
 ## Android
 

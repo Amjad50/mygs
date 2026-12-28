@@ -343,7 +343,14 @@ else:
         assert!(manager.use_marked("fixture"));
         assert!(manager.lock_runtime_removal("fixture").is_err());
         drop(held);
-        manager.lock_runtime_removal("fixture")?;
+        // A program that another test starts at this moment holds a copy of the lock until it runs.
+        assert!((0..200).any(|_| {
+            let free = manager.lock_runtime_removal("fixture").is_ok();
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            free
+        }));
         fs::write(&runner.path, "plain")?;
         assert_eq!(Path::new(&launch(context)?.env["PROTONPATH"]), runtime);
         Ok(())
