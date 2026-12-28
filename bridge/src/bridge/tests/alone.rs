@@ -21,7 +21,8 @@ fn alone(name: &str) -> Option<PathBuf> {
     std::fs::hard_link(&test, &program)
         .or_else(|_| std::fs::copy(&test, &program).map(|_| ()))
         .unwrap();
-    let output = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    command
         .args(["--exact", &format!("bridge::tests::alone::{name}")])
         .args(["--nocapture", "--include-ignored"])
         .env(FLAG, &root)
@@ -33,9 +34,16 @@ fn alone(name: &str) -> Option<PathBuf> {
         .env_remove("MYGS_INSTANCE")
         .env_remove("MYGS_PROFILE_DIR")
         .env_remove("MYGS_LAUNCHER_WRAPPER")
-        .env_remove("APPIMAGE")
-        .output()
-        .unwrap();
+        .env_remove("APPIMAGE");
+    // A copied program is "busy" while a child that another test forks meanwhile still holds it open for writing.
+    let output = loop {
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            output => break output.unwrap(),
+        }
+    };
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
