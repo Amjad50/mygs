@@ -235,6 +235,13 @@ class LibraryLogicTest {
   val job=GameJob("download","steam","B","running","","","",0.5f,1.0,1,category="downloads")
   assertEquals(0,shelfRank(installed,true,null));assertEquals(3,shelfRank(installed,false,null))
   assertEquals(2,shelfRank(missing,true,job));assertEquals(4,shelfRank(missing,true,null))
+  // A download finds the files of an earlier install: installed at once, and still not playable.
+  val found=missing.copy(installed=true,forYou=9.0)
+  for(state in listOf("running","queued","failed"))assertEquals(2,shelfRank(found,true,job.copy(state=state)))
+  assertEquals(3,shelfRank(found,false,job))
+  assertEquals(listOf("A","B"),shelf(titles(installed,found),Filters(),all,jobs={listOf(job)}).map{it.game.name})
+  // An update of a game that plays leaves it where it is.
+  assertEquals(0,shelfRank(found.copy(ready=true),true,job.copy(kind="update")))
   // An uninstall is not a download: the game stays where it stands.
   assertEquals(4,shelfRank(missing,true,job.copy(kind="uninstall")))
   val list=titles(installed,missing)

@@ -152,7 +152,7 @@ pub struct Title {
 
 /// The shelf rank of a game (`Library::rank`): how near it is to playing here.
 pub mod shelf_rank {
-    /// Installed, and its host is online.
+    /// Installed, its host is online, and no download still has to make it ready.
     pub const PLAYABLE: u8 = 0;
     pub const NEEDS_SETUP: u8 = 1;
     pub const DOWNLOADING: u8 = 2;

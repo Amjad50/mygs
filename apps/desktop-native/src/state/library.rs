@@ -66,7 +66,7 @@ pub struct Library {
     pub filters: Tracked<Filters>,
     pub query: Tracked<String>,
     /// Games with a download job (downloading, queued, paused or failed), by key; filled by
-    /// the downloads group. They rank 1.
+    /// the downloads group. They come after the playable ones.
     pub downloading: Tracked<HashSet<String>>,
     /// Settings › Appearance › Library layout is Shelf.
     pub shelf_view: bool,
@@ -217,8 +217,12 @@ impl Library {
     /// The game's `shelf_rank`. One whose setup runs still needs it.
     pub fn rank(&self, game: &Game) -> u8 {
         let near = game.installed() || game.needs_setup();
+        // A download that finds the files of an earlier install makes it installed at once.
+        let found = game.installed() && game.raw["launch_ready"] == false;
         if near && !game.online {
             shelf_rank::AWAY
+        } else if found && self.downloading.contains(&game.key()) {
+            shelf_rank::DOWNLOADING
         } else if game.installed() {
             shelf_rank::PLAYABLE
         } else if near {
