@@ -12,6 +12,9 @@ pub const GAME_READY_PROGRESS_VERSION: u8 = 3;
 /// A preparing frame may carry `progress` (0 to 1) while a store update runs. Asked for
 /// with the launch's `update_progress`; older receivers get stage frames only.
 pub const LAUNCH_UPDATE_PROGRESS_CAPABILITY: &str = "launch-update-progress-v1";
+/// A stage frame may carry `saves` (`not_fetched`) when the game starts without its cloud saves
+/// on a host that never had them. Asked for with the launch's `saves_notice`.
+pub const LAUNCH_SAVES_NOTICE_CAPABILITY: &str = "launch-saves-notice-v1";
 /// Frames a receiver that asked for update progress allows on top of its usual launch frames:
 /// the holds of a store update (at most 15 minutes, a frame every 12 s or less often) and the
 /// heartbeats while MyGS plans the update.

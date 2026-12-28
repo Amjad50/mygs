@@ -566,6 +566,7 @@ and `category`, never by the sentence; the sentence is only shown.
   through the receiver, an older host) are typed by the store that wrote their launch code;
   the few refusals older hosts and the receiver name only in text (a held host, an open
   progress choice) are typed in `text_error`, the one place that reads such text.
+- `receiver.status` has `saves: "not_fetched"` while a game starts without its cloud saves on a host that never had them; `local_game_saves` in the host's status says the same for a game that starts here.
 - `receiver.status` adds `errorCode`, `errorCategory` and `errorChoice` beside `error`.
 
 ## Process lifecycle

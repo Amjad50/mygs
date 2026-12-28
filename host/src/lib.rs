@@ -513,6 +513,9 @@ pub enum Action {
         /// Accepts `progress` on preparing frames (launch-update-progress-v1).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         update_progress: bool,
+        /// Accepts `saves` on stage frames (launch-saves-notice-v1).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        saves_notice: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stream_target: Option<StreamTarget>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -79,6 +79,7 @@ async fn quality_refusal_reaches_the_paired_launch_reply() -> Result<()> {
                 preparation_stages: false,
                 game_ready_progress: false,
                 update_progress: false,
+                saves_notice: false,
                 stream_target: Some(StreamTarget {
                     width: 640,
                     height: 360,

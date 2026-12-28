@@ -488,6 +488,7 @@ fn status_blocking(shared: &Shared) -> Value {
         "local_game_stage": local.stage,
         "local_game_stages": local.stages,
         "local_game_note": local.note,
+        "local_game_saves": local.saves,
         "local_game_choice": choice,
         "local_game_error_code": local_failure.as_ref().map(|error| error.code.clone()),
         "local_game_error_category": local_failure.as_ref().map(|error| error.category),

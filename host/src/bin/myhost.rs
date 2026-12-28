@@ -665,6 +665,7 @@ struct LaunchReply<'a> {
     progress_stages: bool,
     game_ready_progress: bool,
     update_progress: bool,
+    saves_notice: bool,
     /// Set when the launch wrote its own reply (a game-ready timeout).
     replied: &'a mut bool,
 }
@@ -694,6 +695,7 @@ async fn launch_owned_game(
         progress_stages,
         game_ready_progress,
         update_progress,
+        saves_notice,
         replied,
     } = reply_to;
     anyhow::ensure!(!h.management.stopping, "host is stopping");
@@ -888,6 +890,7 @@ async fn launch_owned_game(
         )),
     );
     reporter.update_progress = update_progress;
+    reporter.saves_notice = saves_notice;
     let result: Result<mygs_host::runtime::RunningGame> = async {
         let mut progress = preparation_progress.then_some(&mut *send);
         h.management.game_name = Some(launch.game.name.clone());
@@ -2645,7 +2648,7 @@ async fn serve_connection_since(
                         Err(anyhow::anyhow!("remote game cleanup is unconfirmed; host admission remains quarantined"))
                     } else {
                     if !self_stream && h.management.active.as_ref().unwrap_or(&h.config).integration.is_some() {
-                        reply.server_capabilities = Some(vec![feature::FEATURE_RPC_CAPABILITY.into(), launch_progress::CAPABILITY.into(), launch_progress::CAPABILITY_V2.into(), mss_transport::GAME_READY_PROGRESS_CAPABILITY.into(), mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY.into(), controller_attachments::CAPABILITY.into()]);
+                        reply.server_capabilities = Some(vec![feature::FEATURE_RPC_CAPABILITY.into(), launch_progress::CAPABILITY.into(), launch_progress::CAPABILITY_V2.into(), mss_transport::GAME_READY_PROGRESS_CAPABILITY.into(), mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY.into(), mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY.into(), controller_attachments::CAPABILITY.into()]);
                     }
                     let capabilities = reply.server_capabilities.get_or_insert_with(Vec::new);
                     capabilities.extend([mygs_host::AUDIO_LAYOUT_CAPABILITY.into(), mss_transport::AUDIO_BITSTREAM_CAPABILITY.into(), mygs_host::quality::CAPABILITY.into(), mygs_host::quality::DECODE_CAPABILITY.into(), mss_transport::STREAM_DELIVERY_CAPABILITY.into(), mss_transport::STREAM_STATS_CAPABILITY.into(), mss_transport::FEC_RS_CAPABILITY.into(), mss_transport::AUDIO_FEC_RS_CAPABILITY.into(), mss_transport::DROP_EVENTS_CAPABILITY.into(), mss_transport::FRAME_TIMING_CAPABILITY.into(), mss_transport::FRACTIONAL_FPS_CAPABILITY.into(), mss_transport::HDR_METADATA_CAPABILITY.into(), mss_transport::FULL_RANGE_CAPABILITY.into(), mss_transport::TEN_BIT_SDR_CAPABILITY.into(), mss_transport::LIVE_FORMAT_CAPABILITY.into(), mss_transport::REF_INVALIDATE_CAPABILITY.into(), mss_transport::PACKET_SIZE_CAPABILITY.into(), mss_transport::MEDIA_AEAD_CAPABILITY.into(), mss_transport::AUDIO_FRAME_CAPABILITY.into(), mss_transport::AUDIO_OFF_CAPABILITY.into()]);
@@ -2667,11 +2670,11 @@ async fn serve_connection_since(
                     Ok(())
                     }
                 },
-                Action::Launch { game,take_over,take_over_from,controller,controllers,capture: _,stream_target,host_output,launch_action,preparation_progress,preparation_stages,game_ready_progress,update_progress } => {
+                Action::Launch { game,take_over,take_over_from,controller,controllers,capture: _,stream_target,host_output,launch_action,preparation_progress,preparation_stages,game_ready_progress,update_progress,saves_notice } => {
                     myinput::validate_arrivals(&controllers)?;
                     let arrivals = !controllers.is_empty();
                     let mut replied = false;
-                    let launched = Box::pin(launch_owned_game(&mut h, &device, id, &game, member, take_over, take_over_from.as_ref(), controller, controllers, stream_target, host_output, launch_action.as_deref(), &connection, current_route.as_ref().and_then(|r|r.seed()), LaunchReply { send: &mut send, preparation_progress, progress_stages: preparation_stages, game_ready_progress, update_progress, replied: &mut replied })).await;
+                    let launched = Box::pin(launch_owned_game(&mut h, &device, id, &game, member, take_over, take_over_from.as_ref(), controller, controllers, stream_target, host_output, launch_action.as_deref(), &connection, current_route.as_ref().and_then(|r|r.seed()), LaunchReply { send: &mut send, preparation_progress, progress_stages: preparation_stages, game_ready_progress, update_progress, saves_notice, replied: &mut replied })).await;
                     if replied {
                         continue;
                     }
@@ -3596,6 +3599,7 @@ mod integrated_launch_tests {
                         preparation_stages: false,
                         game_ready_progress: false,
                         update_progress: false,
+                        saves_notice: false,
                         host_output: None,
                         stream_target: target,
                         game: game_id.clone(),
@@ -3645,6 +3649,7 @@ mod integrated_launch_tests {
                         preparation_stages: false,
                         game_ready_progress: false,
                         update_progress: false,
+                        saves_notice: false,
                         host_output: None,
                         stream_target: target,
                         game,

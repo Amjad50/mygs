@@ -636,6 +636,7 @@ async fn authenticated_quic_preserves_binary_status_etag_and_trusted_identity() 
                 mygs_host::launch_progress::CAPABILITY_V2.into(),
                 mss_transport::GAME_READY_PROGRESS_CAPABILITY.into(),
                 mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY.into(),
+                mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY.into(),
                 "controller_attach".into(),
                 mygs_host::AUDIO_LAYOUT_CAPABILITY.into(),
                 mss_transport::AUDIO_BITSTREAM_CAPABILITY.into(),
