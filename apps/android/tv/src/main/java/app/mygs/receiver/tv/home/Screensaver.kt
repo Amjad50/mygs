@@ -14,11 +14,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -27,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -36,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -81,35 +81,6 @@ private const val DIMMED=0.7f
 fun driftDp(elapsed:Long):Int{val step=((elapsed/60_000)%8).toInt();return (if(step<=4)step-2 else 6-step)*4}
 
 /**
- * OLED mode's clock, as px from the screen's centre: from [start], where it stood, to the centre, then off gently at [speed]
- * px/s in straight lines between the edges like the old DVD logo. It goes on from where it is, so a new minute's wider or
- * narrower text never makes it jump.
- */
-internal class OledPath(private val start:Float,private val speed:Float){
- var x by mutableFloatStateOf(start);private set
- var y by mutableFloatStateOf(start);private set
- private var run=0f
- private var centred=false
- private var right=1f
- private var down=1f
- /** The next frame, [seconds] later, with [roomX] and [roomY] px from the centre to where the clock touches an edge. */
- fun step(seconds:Float,roomX:Float,roomY:Float){
-  run+=seconds
-  if(!centred){
-   val t=(run/CENTRE_S).coerceAtMost(1f)
-   x=start*(1-t*t*(3-2*t));y=x;centred=t==1f
-   return
-  }
-  val way=speed*seconds*((run-CENTRE_S)/GATHER_S).coerceAtMost(1f)
-  val rx=roomX.coerceAtLeast(0f);val ry=roomY.coerceAtLeast(0f)
-  x=(x+way*right).coerceIn(-rx,rx);y=(y+way*SLOPE*down).coerceIn(-ry,ry)
-  if(x>=rx)right=-1f else if(x<=-rx)right=1f
-  if(y>=ry)down=-1f else if(y<=-ry)down=1f
- }
- companion object{const val CENTRE_S=1.5f;const val GATHER_S=4f;const val SLOPE=0.7f}
-}
-
-/**
  * The games' background art already cached on this TV, the screensaver's pictures: one
  * per game, the full-size background over the host's smaller backdrop copy.
  */
@@ -118,8 +89,8 @@ fun cachedBackgrounds(art:File):List<File> =art.listFiles()?.flatMap{it.listFile
  .groupBy{File(it.parentFile,it.name.substringBeforeLast('-')).path}.map{(_,l)->l.firstOrNull{it.name.endsWith("-background")}?:l.first()}
  .sortedBy{it.path}
 
-/** Across the screen, a second. */
-private val OLED_SPEED=13.5.dp
+/** Along its line, a second. */
+private val OLED_SPEED=23.dp
 /** The clock's light on black, against its white over the pictures. */
 private const val BLACK_LIGHT=0.6f
 /** The screensaver clock's display size: read across a room, the one size above the type scale. */
@@ -182,25 +153,31 @@ internal fun DreamScreen(l:LauncherSettings,art:File,turnOffMs:Long,since:Long=a
    Box(Modifier.fillMaxSize().drawBehind{drawRect(Color.Black,alpha=dim.value)})
   }
   var clock by remember{mutableStateOf(IntSize.Zero)}
+  val ink=remember{ClockInk()}
   val density=LocalDensity.current
   val w=constraints.maxWidth;val h=constraints.maxHeight
   val drift=with(density){driftDp(elapsed).dp.roundToPx()}
   val path=remember(oled&&black,density){if(oled&&black)with(density){OledPath(driftDp(BLACK_AFTER_MS-1).dp.roundToPx().toFloat(),OLED_SPEED.toPx())} else null}
+  fun room()=ink.bounds?.let{clockRoom(w.toFloat(),h.toFloat(),clock,it)}?:Rect.Zero
   // Every frame, read only by the layer: the clock's own picture moves by parts of a pixel, and nothing is composed, laid out or drawn anew.
   LaunchedEffect(path,w,h){
    if(path==null)return@LaunchedEffect
    var last=withFrameNanos{it}
-   while(true)withFrameNanos{path.step(((it-last)/1e9f).coerceAtMost(0.1f),(w-clock.width)/2f,(h-clock.height)/2f);last=it}
+   while(true)withFrameNanos{path.step(((it-last)/1e9f).coerceAtMost(0.1f),room());last=it}
   }
-  DreamClock(l.showDate,black,left,Modifier.onSizeChanged{clock=it}.graphicsLayer{
-   translationX=(w-clock.width)/2+(path?.x?:drift.toFloat());translationY=(h-clock.height)/2+(path?.y?:drift.toFloat())
+  DreamClock(l.showDate,black,left,ink,Modifier.onSizeChanged{clock=it}.graphicsLayer{
+   // A new minute's text stays on the screen in the frame it first shows, before the next step.
+   val room=if(path==null)Rect.Zero else room()
+   val x=path?.x?:drift.toFloat();val y=path?.y?:drift.toFloat()
+   translationX=(w-clock.width)/2f+(if(room.isEmpty)x else x.coerceIn(room.left,room.right))
+   translationY=(h-clock.height)/2f+(if(room.isEmpty)y else y.coerceIn(room.top,room.bottom))
   }){1f-(1f-BLACK_LIGHT)*((dim.value-DIMMED)/(1f-DIMMED)).coerceIn(0f,1f)}
  }
 }
 
 @Composable
-private fun DreamClock(showDate:Boolean,black:Boolean,turnOffIn:Int?,modifier:Modifier,light:()->Float){
- val ink=Color.White
+private fun DreamClock(showDate:Boolean,black:Boolean,turnOffIn:Int?,ink:ClockInk,modifier:Modifier,light:()->Float){
+ val white=Color.White
  // Over bright art: a soft shadow on the text and a gentle dark glow behind the clock; neither on black.
  val lift=if(black)null else TextLift
  val now by produceState(System.currentTimeMillis()){while(true){value=System.currentTimeMillis();delay(1000)}}
@@ -208,21 +185,24 @@ private fun DreamClock(showDate:Boolean,black:Boolean,turnOffIn:Int?,modifier:Mo
  val time=remember(now/60_000){android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(now))}
  val date=remember(now/60_000){java.text.SimpleDateFormat("EEEE, d MMMM",java.util.Locale.getDefault()).format(java.util.Date(now))}
  val notices=AndroidNotices.items.value+AndroidNotices.lastHost
+ // The bell's picture leaves a 24th of its box empty on each side.
+ val edge=with(LocalDensity.current){18.dp.toPx()}/24
+ val bell=remember(edge){ClockInk.Part().apply{own=Rect(edge,edge,edge*23,edge*23)}}
  val needs=notices.count{it.needsYou}
  Column(modifier.then(if(black)Modifier else Modifier.drawBehind{
    // An oval drawn exactly to the gradient's radius: it reaches transparent at its own edge, so no rectangle ever cuts it.
    val (rx,ry)=glowRadii(size.width,size.height)
    scale(1f,ry/rx,center){drawCircle(Brush.radialGradient(*GLOW_STOPS,center=center,radius=rx),rx,center)}
-  }).graphicsLayer{alpha=light();compositingStrategy=if(black)CompositingStrategy.Offscreen else CompositingStrategy.Auto},
+  }).graphicsLayer{alpha=light();compositingStrategy=if(black)CompositingStrategy.Offscreen else CompositingStrategy.Auto}.onPlaced{ink.box=it},
   horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)){
-  BasicText(time,style=DREAM_TIME.copy(color=ink,shadow=lift))
-  if(showDate)BasicText(date,style=Tv.ItemTitle.copy(fontWeight=FontWeight.Normal,color=ink.copy(alpha=0.8f),shadow=lift))
+  InkText(ink,time,DREAM_TIME.copy(color=white,shadow=lift))
+  if(showDate)InkText(ink,date,Tv.ItemTitle.copy(fontWeight=FontWeight.Normal,color=white.copy(alpha=0.8f),shadow=lift))
   // Small badges: everything under the bell, and the items waiting on the owner.
   if(notices.isNotEmpty())Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-   Image(painterResource(R.drawable.ic_bell_ring),null,Modifier.size(18.dp),colorFilter=ColorFilter.tint(ink.copy(alpha=0.8f)))
-   BasicText(notices.size.toString(),style=Tv.ScreenTitle.copy(fontWeight=FontWeight.Normal,color=ink.copy(alpha=0.8f),shadow=lift))
-   if(needs>0)BasicText("· $needs waiting",style=Tv.ScreenTitle.copy(fontWeight=FontWeight.Normal,color=if(black)ink else Tv.Accent))
+   Image(painterResource(R.drawable.ic_bell_ring),null,Modifier.size(18.dp).inked(ink,bell),colorFilter=ColorFilter.tint(white.copy(alpha=0.8f)))
+   InkText(ink,notices.size.toString(),Tv.ScreenTitle.copy(fontWeight=FontWeight.Normal,color=white.copy(alpha=0.8f),shadow=lift))
+   if(needs>0)InkText(ink,"· $needs waiting",Tv.ScreenTitle.copy(fontWeight=FontWeight.Normal,color=if(black)white else Tv.Accent))
   }
-  if(turnOffIn!=null)BasicText("Turning off in $turnOffIn",style=Tv.ItemTitle.copy(color=ink,shadow=lift))
+  if(turnOffIn!=null)InkText(ink,"Turning off in $turnOffIn",Tv.ItemTitle.copy(color=white,shadow=lift))
  }
 }
