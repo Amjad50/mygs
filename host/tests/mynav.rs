@@ -7,14 +7,21 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// `cp` writes the file, not this process: a child that another test forks meanwhile would hold
+/// it open for writing, and the kernel does not start such a file.
+fn copy_program(from: &str, to: &std::path::Path) {
+    let status = Command::new("cp").arg(from).arg(to).status().unwrap();
+    assert!(status.success(), "cannot copy {from}");
+}
+
 #[test]
 fn mynav_failure_never_decides_game_status() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let guardian = root.join("myguardian");
-    fs::copy(env!("CARGO_BIN_EXE_myguardian"), &guardian)?;
+    copy_program(env!("CARGO_BIN_EXE_myguardian"), &guardian);
     let wine = root.join("wine64");
-    fs::copy("/bin/sh", &wine)?;
+    copy_program("/bin/sh", &wine);
     let socket = root.join("error");
     let diagnostic = std::os::unix::net::UnixDatagram::bind(&socket)?;
     diagnostic.set_read_timeout(Some(std::time::Duration::from_secs(15)))?;
@@ -108,9 +115,9 @@ fn mynav_preserves_exit_and_signal_while_helper_hangs() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let guardian = root.join("myguardian");
-    fs::copy(env!("CARGO_BIN_EXE_myguardian"), &guardian)?;
+    copy_program(env!("CARGO_BIN_EXE_myguardian"), &guardian);
     let wine = root.join("wine64");
-    fs::copy("/bin/sh", &wine)?;
+    copy_program("/bin/sh", &wine);
     fs::write(
         root.join("mynav.exe"),
         r#"echo '{"version":2,"type":"hello","helper":"mynav"}'; exec /bin/sleep 120"#,
@@ -166,8 +173,8 @@ fn mynav_attaches_to_adopted_store_after_stub_exit() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let guardian = root.join("myguardian");
-    fs::copy(env!("CARGO_BIN_EXE_myguardian"), &guardian)?;
-    fs::copy("/bin/sh", root.join("wine64"))?;
+    copy_program(env!("CARGO_BIN_EXE_myguardian"), &guardian);
+    copy_program("/bin/sh", &root.join("wine64"));
     fs::write(
         root.join("mynav.exe"),
         r#"echo '{"version":2,"type":"hello","helper":"mynav"}'; cat >/dev/null"#,

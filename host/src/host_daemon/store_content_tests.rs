@@ -704,7 +704,12 @@ async fn an_old_version_goes_after_the_new_one_is_in_use() {
     let old = folder.join("gogdl-1");
     std::fs::create_dir_all(&old).unwrap();
     let program = old.join("gogdl");
-    std::fs::copy("/usr/bin/sleep", &program).unwrap();
+    // `cp` writes the file, not this process: a child forked by another test would keep it busy.
+    let copied = std::process::Command::new("cp")
+        .arg("/usr/bin/sleep")
+        .arg(&program)
+        .status();
+    assert!(copied.unwrap().success());
     // An older MyGS kept the program without a folder, and two downloads were stopped.
     std::fs::write(folder.join("gogdl"), b"older").unwrap();
     std::fs::write(folder.join(".partial-gogdl-1-0123abcd"), b"x").unwrap();
