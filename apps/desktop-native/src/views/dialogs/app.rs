@@ -224,7 +224,7 @@ pub fn confirm(app: &mut App, focus_key: &str) -> Option<Task<Message>> {
     Some(run(app, answer))
 }
 
-pub(super) fn close(app: &mut App) -> Task<Message> {
+pub(crate) fn close(app: &mut App) -> Task<Message> {
     let outcome = app.route.close_modal();
     let task = app.apply(outcome);
     sync(app);
@@ -258,6 +258,10 @@ fn run(app: &mut App, answer: Answer) -> Task<Message> {
         Answer::Ask(next) => {
             open(app, next);
             Task::none()
+        }
+        Answer::SkipCovers => {
+            let task = close(app);
+            Task::batch([task, crate::views::onboarding::skip_covers(app)])
         }
         Answer::Open(section) => {
             leave(app);

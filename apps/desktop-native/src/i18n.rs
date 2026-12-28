@@ -523,6 +523,10 @@ mod tests {
             "public test",
         ];
         const NAMES: &[&str] = &[
+            // As they stand on the page where the key is made.
+            "OAuth Redirect URL:",
+            "Client Type:",
+            "Confidential",
             // The platforms, by the names the sources give them.
             "Arcade",
             "Dreamcast",

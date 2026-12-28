@@ -29,7 +29,7 @@ pub fn wide(words: &str, font: iced::Font) -> f32 {
 }
 
 /// From the edge to the name, and from the end to the other edge.
-const PAD: f32 = tokens::SPACE_5 + tokens::LINE;
+pub const PAD: f32 = tokens::SPACE_5 + tokens::LINE;
 
 /// How high a row is, for the focus boxes of a page: `folds` with its end under its name,
 /// `noted` with a second line.
