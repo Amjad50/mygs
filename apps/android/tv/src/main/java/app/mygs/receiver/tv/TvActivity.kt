@@ -133,12 +133,14 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   startKeys.holding=cold
   // The library follows the group's hosts.
   group.onStatus={if(!model.frozen)model.reload()}
+  // Read before the group makes this device's key: an install that has one was used before.
+  val firstOpen=FirstOpen(getSharedPreferences("first_open",MODE_PRIVATE),used=java.io.File(filesDir,"identity").exists(),home=HOME_APP)
   group.start()
   val asked=getSharedPreferences("asks",MODE_PRIVATE)
   app=TvApp(ui,TvNav(),model,makeArt,makePlayer,group,
    startGame=::play,exit={finish()},localPads={localPads().map{PadRef.Local(it.deviceId,it.name)}},
    padMonitor=LocalPadMonitor(),
-   homeLists=lists,launcherReveal=reveal,startOn=settings.launcher.startOn,makeGames=games,makeHostValues=hostValues,
+   homeLists=lists,launcherReveal=reveal,firstOpen=firstOpen,startOn=settings.launcher.startOn,makeGames=games,makeHostValues=hostValues,
    seenAsks=asked.getString("seen",null)?.split('\n').orEmpty(),keepAsks={asked.edit().putString("seen",it.joinToString("\n")).apply()})
   app.askMicrophone=::askMicrophone
   MenuKeys.bit={app.player.input.menuBit(it)}
@@ -177,7 +179,8 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   if(overlay!=null){
    addContentView(overlay,android.view.ViewGroup.LayoutParams(-1,-1))
    lifecycleScope.launch{
-    snapshotFlow{if(lists==null)reveal.gradient!=null&&app.snapshotReady else reveal.ready(lists.apps!=null,lists.inputs!=null,settings.launcher.showInputs)}.first{it}
+    // On a first open Home is not drawn yet, so nothing waits for its rows.
+    snapshotFlow{if(lists==null||firstOpen.step!=null)reveal.gradient!=null&&app.snapshotReady else reveal.ready(lists.apps!=null,lists.inputs!=null,settings.launcher.showInputs)}.first{it}
     StartLog.once("ready")
     StartLog.once("reveal-start")
     val logoGone=CompletableDeferred<Unit>()
@@ -186,7 +189,8 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
     reveal.showHome(reduced,appsRow=lists!=null)
     app.homePresented=true
     StartLog.once("reveal-end")
-    startKeys.release{it()}
+    // Keys pressed on the logo were for Home: on a first open they would press its first button unseen.
+    startKeys.release{if(firstOpen.step==null)it()}
     contentShown.complete(Unit)
     reveal.banners=emptyMap()
    }
@@ -265,7 +269,12 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  private fun startServices(){
   val model=app.model
   val settings=app.ui.settings
-  if(HOME_APP)Standby.giveBackUnused(this,settings.launcher.turnOffAfter)
+  if(HOME_APP){
+   Standby.giveBackUnused(this,settings.launcher.turnOffAfter)
+   app.saver.used=!androidPicksScreensaver(this)
+   if(BuildConfig.TEST_HOOKS)app.saver.speed=intent.getIntExtra("mygs_saver_speed",1).toLong()
+   lifecycleScope.launch{app.saver.run({LauncherSettings.saverAfterMs(settings.launcher.saverAfter)}){saverFree(app)}}
+  }
   lifecycleScope.launch{
    app.support=withContext(Dispatchers.IO){
     val t=SystemClock.uptimeMillis()
@@ -300,6 +309,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  private fun homePressed(intent:android.content.Intent):Boolean{
   if(!HOME_APP||!intent.hasCategory(android.content.Intent.CATEGORY_HOME)||app.existingPlayer()?.active==true)return false
   if(startKeys.offer{homePressed(intent)})return true
+  if(app.saver.wake())return true
   linkLookup?.cancel()
   cancelShortcutHold();closeOverlays(app.nav);app.asks.leave()
   val row=startRow(app.ui.settings.launcher.startOn)
@@ -436,10 +446,14 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  }
  private fun abandonAudioFocus(){focusRequest?.let{getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it)};focusRequest=null}
 
- override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);app.existingPlayer()?.windowFocus(hasFocus);if(hasFocus){app.nav.windowFocus++;regainAudio()}else{app.ui.keysLost();cancelShortcutHold();app.nav.questionBack.reset()}}
+ override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);saverFront(hasFocus);app.existingPlayer()?.windowFocus(hasFocus);if(hasFocus){app.nav.windowFocus++;regainAudio()}else{app.ui.keysLost();cancelShortcutHold();app.nav.questionBack.reset()}}
  private var network:NetworkWatch?=null
+ /** Its input goes to the screensaver first: no game plays, and this TV has MyGS Launcher's own. */
+ private fun saver()=app.saver.takeIf{it.used&&app.existingPlayer()?.active!=true}
+ private fun saverFront(front:Boolean){app.saver.front=front;if(!front)app.saver.lost()}
  override fun onStart(){
   super.onStart()
+  saverFront(hasWindowFocus())
   if(servicesStarted)startVisibleServices()
   else if(hostsReady.isCompleted)resumeLibrary()
  }
@@ -460,6 +474,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onResume(){super.onResume();app.updates?.resume()}
  override fun onPause(){app.updates?.pause();app.ui.keysLost();cancelShortcutHold();super.onPause()}
  override fun onStop(){
+  saverFront(false)
   app.nav.startInteracted=true
   network?.close();network=null
   if(servicesStarted)matrix?.unregister()
@@ -524,6 +539,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
  }
 
  override fun dispatchKeyEvent(e:KeyEvent):Boolean {
+  if(saver()?.key(e.keyCode,e.action==KeyEvent.ACTION_DOWN,e.repeatCount)==true)return true
   if(holdStartupKey(e,::dispatchKeyEvent))return true
   if(e.action==KeyEvent.ACTION_DOWN){
    if(e.keyCode !in UI_VOLUME_KEYS)app.nav.startInteracted=true
@@ -607,6 +623,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   return true
  }
  override fun dispatchGenericMotionEvent(e:MotionEvent):Boolean {
+  if(saver()?.let{s->if(e.isFromSource(InputDevice.SOURCE_JOYSTICK))s.axes(e.deviceId,FloatArray(OwnScreensaver.AXES.size){e.getAxisValue(OwnScreensaver.AXES[it])}) else s.wake()}==true)return true
   if(e.isFromSource(InputDevice.SOURCE_MOUSE)){
    if(e.action==MotionEvent.ACTION_SCROLL||e.action==MotionEvent.ACTION_BUTTON_PRESS)app.nav.startInteracted=true
    app.ui.inputFrom(null)
@@ -636,7 +653,7 @@ class TvActivity:ComponentActivity(),InputManager.InputDeviceListener {
   val input=app.player.input
   typingPress.execute{runCatching{android.app.Instrumentation().sendKeySync(k)}.onFailure{input.note("keyboard press refused: ${it::class.java.simpleName}")}}
  }
- override fun dispatchTouchEvent(e:MotionEvent):Boolean{if(startKeys.holding)return true;if(e.action==MotionEvent.ACTION_DOWN)app.nav.startInteracted=true;app.ui.inputFrom(null);return super.dispatchTouchEvent(e)}
+ override fun dispatchTouchEvent(e:MotionEvent):Boolean{if(startKeys.holding||saver()?.touch(e.action)==true)return true;if(e.action==MotionEvent.ACTION_DOWN)app.nav.startInteracted=true;app.ui.inputFrom(null);return super.dispatchTouchEvent(e)}
  override fun onInputDeviceAdded(id:Int){app.player.input.deviceAdded();app.player.deviceAdded(id)}
  override fun onInputDeviceChanged(id:Int){}
  override fun onInputDeviceRemoved(id:Int){shortcutKeys.cancelSelect(id);app.player.deviceRemoved(id)}
@@ -648,6 +665,9 @@ private inline fun <T> startTrace(stage:String,block:()->T):T{
  Trace.beginSection(stage)
  try{return block()}finally{Trace.endSection()}
 }
+
+/** Where [OwnScreensaver] may start: on the launcher's own pages, not on the first open and not in a game or as one starts. */
+internal fun saverFree(app:TvApp)=app.firstOpen.step==null&&app.existingPlayer()?.active!=true
 
 /** The Home button closes Shortcuts, Search, Notifications and the current item menu. */
 internal fun closeOverlays(nav:TvNav){nav.shortcutsOpen=false;nav.searchOpen=false;nav.noticesOpen=false;if(nav.layer!=null)nav.layers.back()}

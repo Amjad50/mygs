@@ -414,6 +414,7 @@ class TvApp internal constructor(
  val homeLists:HomeLists?,
  internal val launcherReveal:LauncherReveal,
  val startOn:String,
+ internal val firstOpen:FirstOpen,
  /** Each game's own play overlay values over Settings' defaults: the cache of [hostValues]. */
  makeGames:()->GameStreamSettings,
  /** The hosts' copies of each game's own values for this TV. */
@@ -469,6 +470,8 @@ class TvApp internal constructor(
  /** What the hosts whose game page is open run now: the page's Now playing. */
  val running=Rosters(model,ui.post)
  val rosters get()=running.all
+ /** MyGS Launcher's own screensaver, on a TV whose Android has no page to choose one. */
+ internal val saver=OwnScreensaver()
 
  /** The hosts' open questions, read through [call]: an answer's message goes under the bell, and Play again when the host says so. */
  internal fun askCenter(call:PageFeature,seen:Collection<String> = emptyList(),keepSeen:(List<String>)->Unit={})=
@@ -521,9 +524,11 @@ fun TvRoot(app:TvApp){
   // Set by B's own KeyDown here: the release of a B held in the game as the stream ended is no Back (as tvFocus does for A).
   val bDown=remember(nav.shortcutsOpen){booleanArrayOf(false)}
   // No background here: the backdrop lays the ground ([Backdrop]).
+  val first=app.firstOpen.step
   Box(Modifier.fillMaxSize().onPreviewKeyEvent{e->
    val down=e.type==KeyEventType.KeyDown
-   when(e.key){
+   // The first open has no search, Settings, notifications or tabs to go to.
+   if(app.firstOpen.step!=null&&e.key in PAGE_KEYS)true else when(e.key){
     Key.DirectionUp,Key.DirectionDown,Key.DirectionLeft,Key.DirectionRight->{if(down)app.ui.moved() else if(e.type==KeyEventType.KeyUp)app.ui.released();false}
     // The controller under test never gets here: the activity reads it, and swallows the rest of the hold that ends the test.
     Key.ButtonB->{
@@ -569,9 +574,10 @@ fun TvRoot(app:TvApp){
     LocalNotices provides notices,LocalStartEffects provides effects){
    Box(Modifier.fillMaxSize()){
    // Fully covered, it draws nothing. At alpha 0 its layers stay recorded, so the first frame of the close only shows them.
-   Box(Modifier.fillMaxSize().graphicsLayer{if(nav.layers.covered())alpha=0f}.then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
+   Box(Modifier.fillMaxSize().graphicsLayer{if(nav.layers.covered()||app.saver.since!=null)alpha=0f}.then(if(nav.shortcutsOpen)Modifier.clearAndSetSemantics{} else Modifier)){
    Box(Modifier.fillMaxSize().then(homeFrost.run{Modifier.backdropFrost()})){Backdrop(app)}
-   Column(Modifier.fillMaxSize().padding(start=Tv.SafeX,end=Tv.SafeX,top=Tv.SafeY)){
+   if(first!=null)FirstOpenPages(app,first)
+   else Column(Modifier.fillMaxSize().padding(start=Tv.SafeX,end=Tv.SafeX,top=Tv.SafeY)){
     val top=nav.top
     if(top is Route.Home)TopBar(app,top.tab,Modifier.nearEdges().graphicsLayer{alpha=app.launcherReveal.bar.value})
     Box(Modifier.weight(1f).fillMaxWidth().keepsFocus(nav,app.ui)){
@@ -607,15 +613,18 @@ fun TvRoot(app:TvApp){
    if(nav.searchOpen)SystemSearch(app)
    NoticeLayer(app)
    val underBell=Modifier.align(Alignment.TopEnd).padding(top=Tv.SafeY-BAR_TOP_CUT+BAR_H+4.dp,end=Tv.SafeX-BAR_SIDE_CUT)
-   NoticeBanner(app,underBell)
-   QuestionToast(app,underBell)
+   if(first==null){NoticeBanner(app,underBell);QuestionToast(app,underBell)}
    nav.layer?.invoke()
    }
    if(nav.shortcutsOpen)ShortcutsOverlay(app)
+   OwnScreensaverLayer(app.saver,app.ui.settings.launcher)
    }
   }
  }
 }
+
+/** The keys that leave the page for another. */
+private val PAGE_KEYS=setOf(Key.ButtonX,Key.ButtonStart,Key.ButtonSelect,Key.ButtonL1,Key.ButtonR1)
 
 /** Gives focus back as an overlay closes ([TvRoot]); its own scope, so an overlay opening or closing recomposes nothing above. */
 @Composable
@@ -683,7 +692,7 @@ private fun KeptHome(app:TvApp,shown:Boolean,motion:()->PageMotion){
  val now=androidx.compose.runtime.rememberUpdatedState(shown)
  val placed=remember{androidx.compose.runtime.derivedStateOf{keptHomePlaced(now.value,fade.value)}}
  // Off screen, or fully under an open layer, its lights ask for no frames.
- val still by remember{androidx.compose.runtime.derivedStateOf{!placed.value||app.nav.layers.covered()}}
+ val still by remember{androidx.compose.runtime.derivedStateOf{!placed.value||app.nav.layers.covered()||app.saver.since!=null}}
  CompositionLocalProvider(LocalPageHidden provides remember{{!now.value}},LocalLightsStill provides still){
   Box(Modifier.fillMaxSize().layout{m,c->val p=m.measure(c);layout(p.width,p.height){
    // Hidden, it is placed far off screen, not left unplaced: Compose releases an unplaced node's layers, so showing it

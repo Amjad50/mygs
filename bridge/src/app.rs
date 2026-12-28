@@ -152,6 +152,7 @@ fn external_url(url: &str) -> bool {
             "https://legendary.gl/epiclogin"
                 | "https://github.com/derrod/legendary#installation"
                 | "https://store.steampowered.com/subscriber_agreement/"
+                | "https://dev.twitch.tv/console/apps"
         )
 }
 /// Epic's device code page: `https://www.epicgames.com/activate?userCode=<CODE>`,
@@ -476,6 +477,8 @@ mod tests {
     #[test]
     fn only_listed_links_open_in_a_browser() {
         assert!(external_url("https://legendary.gl/epiclogin"));
+        assert!(external_url("https://dev.twitch.tv/console/apps"));
+        assert!(!external_url("https://dev.twitch.tv/console/apps?x=1"));
         assert!(external_url(
             "https://github.com/derrod/legendary#installation"
         ));

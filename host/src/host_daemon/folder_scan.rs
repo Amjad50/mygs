@@ -43,10 +43,15 @@ const INNER: [&str; 13] = [
     "linux64", "game", "system",
 ];
 /// Programs that are never the game.
-const NEVER: [&str; 14] = [
+const NEVER: [&str; 19] = [
     "unins",
     "redist",
-    "crash",
+    "crashhandler",
+    "crashreport",
+    "crashpad",
+    "crashsender",
+    "crashdump",
+    "crashupload",
     "dxsetup",
     "directx",
     "dotnet",
@@ -223,7 +228,10 @@ impl Search {
             return;
         }
         for folder in folders {
-            self.next.push_back((folder, depth + 1));
+            // The picked folder is a game itself, so its inner folders are no other games.
+            if sure.is_none() || !INNER.contains(&name(&folder).to_lowercase().as_str()) {
+                self.next.push_back((folder, depth + 1));
+            }
         }
     }
 
@@ -408,6 +416,29 @@ mod tests {
         exe(&root, "tools/other.exe");
         put(&root, "DarkSoles-1.0.AppImage", &image(), 0o755);
         assert_eq!(listed(&root), [row("Dark Soles", "DarkSoles.exe", true)]);
+    }
+
+    #[test]
+    fn a_picked_games_inner_folder_is_not_another_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Broom Eternal");
+        exe(&root, "one.exe");
+        exe(&root, "two.exe");
+        exe(&root, "game/game.exe");
+        exe(&root, "Binaries/Win64/broom.exe");
+        assert_eq!(listed(&root), [row("one", "one.exe", false)]);
+    }
+
+    #[test]
+    fn a_game_may_be_called_crash_but_a_crash_helper_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        exe(root, "Crash Bandaid/CrashBandaid.exe");
+        exe(root, "Crash Bandaid/UnityCrashHandler64.exe");
+        exe(root, "Tools/CrashReportClient.exe");
+        exe(root, "Tools/crashpad_handler.exe");
+        let game = row("Crash Bandaid", "Crash Bandaid/CrashBandaid.exe", true);
+        assert_eq!(listed(root), [game]);
     }
 
     #[test]

@@ -34,9 +34,11 @@ var libraryFilters by mutableStateOf(Filters())
 
 /**
  * A copy's place on the shelf: 0 playable now, 1 on its host but not set up yet, 2 downloading
- * (queued, paused or failed too), 3 on an offline host, set up or not, 4 not installed.
+ * (queued, paused or failed too, also when its files are there already), 3 on an offline host, set up or not, 4 not installed.
  */
 fun shelfRank(game:Game,online:Boolean,job:GameJob?):Int = when {
+ // A download that finds the files of an earlier install makes it installed at once.
+ game.installed&&online&&!game.ready&&job?.isDownloadTransfer()==true->2
  game.installed->if(online)0 else 3
  // Its first setup can run as a job of its own: it stays with those that need one.
  game.needsSetup->if(online)1 else 3

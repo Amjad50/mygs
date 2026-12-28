@@ -43,7 +43,7 @@ object Made {
   15->game("den",n,installed=false)
   16->game("den",n){it.copy(hidden=true)}
   else->game("den",n)
- }},libraryKnown=true,jobs=listOf(job(5,"download","running",0.42f),job(6,"download","paused_by_user",0.7f),job(10,"download","queued",null),job(15,"download","failed",0.2f),job(17,"uninstall","running",null)))
+ }},libraryKnown=true,jobs=listOf(job(5,"download","running",0.42f),job(6,"download","paused_by_user",0.7f),job(10,"download","queued",null),job(15,"download","failed",0.2f).copy(lastErrorCode="folder-taken"),job(17,"uninstall","running",null)))
  /** Recomps on their host: two wait for their game file or first setup, one sets up without a value, one with one. */
  fun setup():World{
   val state=mapOf(2 to "needs_input",7 to "not_built",0 to "not_built",4 to "not_built")
@@ -57,6 +57,8 @@ object Made {
  fun invented()=World(listOf(HostView(host("den","Living room PC"),HostStatus.ONLINE,Invented.all.mapIndexed{n,g->
   game("den",n%NAMES.size,g.title,installed=true,source=listOf("steam","epic","gog","amazon")[n%4]){it.copy(id=id(n+201),hasLogo=true,isNew=false,storeUpdate=false,favorite=n==3,forYou=100.0-n,lastPlayed=1_790_000_000L-n*86_400L,
    facts=it.facts.copy(year="2026",description=g.about,genres=listOf(g.kind)))}},libraryKnown=true)))
+ /** The invented games for a store's page: no store's mark, under a made-up device name. */
+ fun store()=World(invented().hosts.map{h->h.copy(host=host("den","Living room"),games=h.games.map{it.copy(source="local",store=null)})})
  /** One white game among dark ones. */
  fun whiteAndDark()=World(listOf(HostView(host("den","GamingPc"),HostStatus.ONLINE,(0..11).map{game("den",it,if(it==0)"White one" else "Dark $it")},libraryKnown=true)))
  /** Every store's mark on a white cover and on a coloured one, installed and not, then titles from two and three stores. */
@@ -82,6 +84,8 @@ object Made {
  const val ALONE="{$ME}"
  const val GROUP="{$ME,$MEMBERS}"
  const val ASKING="""{$ME,$MEMBERS,"outgoing":{"request":"o","digits":42,"to":"denlaptop","expires_in":100}}"""
+ const val ALONE_ASKING="""{$ME,"outgoing":{"request":"o","digits":42,"to":"Den","expires_in":110}}"""
+ const val NEARBY_GROUP="""{"rows":[{"type":"group","group_id":"g2","group_name":"Home","devices":2}]}"""
  const val REFUSED="""{$ME,"outgoing":{"request":"o","digits":null,"to":"GamingPc","expires_in":0,"refused":"busy"}}"""
  const val REMOVED="""{$ME,"removed":true}"""
  const val INVITED="""{$ME,"incoming":[{"request":"r","name":"GamingPc","kind":"computer","choices":[17,42,88],"expires_in":100,"group":"Home"}]}"""

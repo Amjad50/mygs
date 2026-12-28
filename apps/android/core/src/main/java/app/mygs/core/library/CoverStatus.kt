@@ -197,6 +197,13 @@ fun uninstalling(game:Game,job:GameJob?,asked:Boolean)=(asked&&game.installed)||
 fun uninstallFailure(job:GameJob?):String?=
  job?.takeIf{it.kind=="uninstall"&&!it.alreadyUninstalled()&&(it.state=="failed"||it.state=="needs_owner")}?.let{uninstallFailureText(it.lastErrorCode,it.store)}
 
+/** The code of a download the host refused because the game's folder holds files of somebody else. */
+const val FOLDER_TAKEN="folder-taken"
+const val FOLDER_TAKEN_TEXT="The game's folder has files that MyGS did not put there. Choose another location in Settings on the host"
+/** Why a job failed, in the app's own words, for the codes that have some. */
+fun jobFailure(job:GameJob?):String?=
+ uninstallFailure(job)?:FOLDER_TAKEN_TEXT.takeIf{job?.state=="failed"&&job.lastErrorCode==FOLDER_TAKEN}
+
 /** Controls the job's kind, category and current phase support, less what the host does not let this device do. */
 data class JobActions(val toggle:String?,val cancel:Boolean)
 fun coverJobActions(job:GameJob):JobActions {

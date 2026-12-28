@@ -50,6 +50,7 @@ pub mod row;
 pub mod start_picture;
 pub mod sweep;
 pub mod tile;
+pub mod tilt;
 
 use crate::focus::Direction;
 use crate::{i18n, icons, tokens};

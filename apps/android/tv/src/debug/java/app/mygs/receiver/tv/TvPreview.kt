@@ -29,13 +29,14 @@ import app.mygs.receiver.BuildConfig
  * asked: the addresses are documentation ones. `--es scene <name>`, one per start:
  * - nothing: a library in a group, some games playing elsewhere; every game has a page, Castle Quest a full one
  * - library: `empty`, `loading`, `dark` (no host ever answered), `offline`, `away` (one host gone, one never seen), `revoked`
- * - group: `nobody`, `alone`, `name`, `invited`, `join`, `asking`, `refused`, `removed`
+ * - group: `nobody`, `alone`, `one` (one device nearby), `name`, `invited`, `join`, `asking`, `refused`, `removed`
  * - `downloads`, `needs` (Download asks for an extension), `refuse` (hosts refuse every change), `update` (a newer app)
  * - `pads`, `notices`, `banner` (after about 10 s), `inputs` (the Launcher's Inputs row)
  * - launch: `start`, `steps`, `updating`, `waiting`, `launcher`
  * - play, over a still picture: `stream`, `overlay`, `applying`, `reconnect`, `weak`, `poor`, `size`, `viewer`
  * - an ended game: `ended`, `quit`, `crashed`, `failed`, `cloud`, `nobackup`, `nobackupsync`, `nocloud`, `route`, `hiddencloud` (the game is filtered out)
  * - a failed job of Echo Woods, which is not installed: `leftuninstall`, `leftimport`, `leftrefused`, `leftretry`
+ * - a new install's first open: `first-` before a scene of the group (`first-alone`, `first-nobody`, `first-asking`), `first-welcome` and `first-settings`
  * - a host's question: see [PreviewAsks]
  */
 object TvPreview {
@@ -44,7 +45,8 @@ object TvPreview {
 
  private fun show(app:TvApp,scene:String){
   val model=app.model
-  val hosts=PreviewHosts(scene);val native=PreviewGroup(scene)
+  if(scene.startsWith("first-"))state<FirstOpen.Step?>(FirstOpen::class.java,app.firstOpen,"step").value=when(scene){"first-settings"->FirstOpen.Step.SETTINGS;"first-welcome"->FirstOpen.Step.WELCOME;else->FirstOpen.Step.CONNECT}
+  val hosts=PreviewHosts(scene);val native=PreviewGroup(if(scene=="first-welcome")"alone" else scene.removePrefix("first-"))
   val group=GroupController(native,"","TV","tv",{app.ui.post{it.run()}})
   // The model asks these instead of the network, keeps nothing for the next start and looks for no host that moved.
   val members:()->List<PairedHost> ={group.current()?.hosts().orEmpty().map{it.copy(quiet=it.id==PREVIEW_DEN)}}

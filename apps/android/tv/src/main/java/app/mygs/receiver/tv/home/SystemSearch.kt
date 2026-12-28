@@ -175,7 +175,7 @@ fun SystemSearch(app:TvApp){
     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)){
      if(query.text.isEmpty())Txt(searchHint(within),Tv.ItemTitle.copy(color=Tv.Muted,fontWeight=androidx.compose.ui.text.font.FontWeight.Normal))
      // Down leaves the field for the first result, with or without the keyboard showing.
-     androidx.compose.foundation.text.BasicTextField(query,{query=it},androidx.compose.ui.Modifier.fillMaxWidth().focusRequester(field)
+     androidx.compose.foundation.text.BasicTextField(query,{if(it.text!=query.text)app.saver.wake();query=it},androidx.compose.ui.Modifier.fillMaxWidth().focusRequester(field)
       .onFocusChanged{fieldFocused=it.isFocused}
       .stops(SearchStop.FIELD),
       singleLine=true,textStyle=Tv.ItemTitle,cursorBrush=androidx.compose.ui.graphics.SolidColor(Tv.Accent),

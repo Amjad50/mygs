@@ -22,7 +22,7 @@ import app.mygs.ui.LanguageRoot
 /**
  * Debug builds only: the TV's pairing cards drawn by the real composables with fixed data, so they can be seen without
  * pairing. `--es state` asking, name-group, approving, invited, add, leave, remove, refused or removed. Nothing is sent.
- * The Launcher's screensaver too, at a stage it reaches only after minutes: saver, saver-dim, saver-black or saver-off
+ * The Launcher's screensaver too, at a stage it reaches only after minutes: saver, saver-dim, saver-fade (5 seconds before it), saver-black or saver-off
  * (the last seconds before it turns the TV off, which it does not do here).
  */
 class PairingLookActivity:ComponentActivity(){
@@ -43,7 +43,7 @@ class PairingLookActivity:ComponentActivity(){
  }
  private companion object{
   /** How long the screensaver has run. */
-  val SAVER=mapOf("saver" to 0L,"saver-dim" to DIM_AFTER_MS,"saver-black" to BLACK_AFTER_MS,"saver-off" to 3_600_000L-COUNTDOWN_MS)
+  val SAVER=mapOf("saver" to 0L,"saver-dim" to DIM_AFTER_MS,"saver-fade" to BLACK_AFTER_MS-2*FADE_MS,"saver-black" to BLACK_AFTER_MS,"saver-off" to 3_600_000L-COUNTDOWN_MS)
  }
 }
 

@@ -77,7 +77,6 @@ pub struct Station {
     kind: DeviceKind,
     outgoing: Mutex<Option<Outgoing>>,
     nearby: Mutex<Vec<Nearby>>,
-    seen: Mutex<HashMap<DeviceId, Instant>>,
     presence: Mutex<presence::Presence>,
     changes: Mutex<Vec<Changed>>,
     rekeyed: AtomicBool,
@@ -262,7 +261,6 @@ impl Station {
             kind,
             outgoing: Mutex::new(None),
             nearby: Mutex::new(Vec::new()),
-            seen: Mutex::new(HashMap::new()),
             presence: Mutex::default(),
             changes: Mutex::new(Vec::new()),
             rekeyed: AtomicBool::new(false),
@@ -344,16 +342,15 @@ impl Station {
     /// Member `id` reached this device, or answered it: it is online, and gets this host's now
     /// playing record when it was not. This device's own programs use its key: not a contact.
     pub fn seen(&self, id: &DeviceId) {
-        {
-            let g = lock(&self.group);
+        let was_online = {
+            let mut g = lock(&self.group);
             if *id == g.me() || !g.is_member(id) {
                 return;
             }
-        }
-        let now = Instant::now();
-        let was_online = guard(&self.seen)
-            .insert(id.clone(), now)
-            .is_some_and(|at| now.saturating_duration_since(at) < ONLINE);
+            g.seen
+                .insert(id.clone(), Instant::now())
+                .is_some_and(|at| at.elapsed() < ONLINE)
+        };
         if !was_online {
             self.catch_up(id);
         }
@@ -367,13 +364,12 @@ impl Station {
         } else {
             self.joins().incoming(now)
         };
-        let seen = guard(&self.seen).clone();
         let name = self.name();
         let mut status = {
             let g = lock(&self.group);
             status_of(&g.me(), &name, self.kind, g.info(), g.state(), |id| {
                 online.contains(id)
-                    || seen
+                    || g.seen
                         .get(id)
                         .is_some_and(|at| now.saturating_duration_since(*at) < ONLINE)
             })
@@ -496,10 +492,10 @@ impl Station {
     /// Keep what a merge changed and wake the followers.
     fn note(&self, changed: Changed) {
         if changed != Changed::default() {
-            let added = changed.added.clone();
+            let contact = changed.contact.clone();
             self.push(changed);
             self.changed();
-            self.meet(&added);
+            self.meet(&contact);
         }
     }
 

@@ -8,8 +8,8 @@ use tokio::sync::Notify;
 
 /// Announced names kept at once.
 const MAX_NAMES: usize = 256;
-/// A member that announces itself but does not answer yet (it is still starting) is tried
-/// again after these.
+/// A member that does not answer yet (it is still starting, or asleep for a moment) is tried
+/// again after these, unless its name went away.
 const RETRY: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 /// Before listening again after the search failed or ended.
 const REST: Duration = Duration::from_secs(5);
@@ -99,10 +99,10 @@ impl Station {
         }
     }
 
-    /// A sync brought in these members.
-    pub fn meet(&self, added: &[DeviceId]) {
+    /// A sync brought in these members, or told where they are.
+    pub fn meet(&self, members: &[DeviceId]) {
         if let Some(station) = self.me.upgrade() {
-            for id in added {
+            for id in members {
                 station.check(id.clone(), false);
             }
         }
@@ -110,6 +110,7 @@ impl Station {
 
     /// Contact member `id`, unless it is online and nothing says it went.
     fn check(self: &Arc<Self>, id: DeviceId, gone: bool) {
+        let online = self.online(&id);
         let wake = {
             let mut presence = guard(&self.presence);
             if let Some(check) = presence.checks.get_mut(&id) {
@@ -117,7 +118,7 @@ impl Station {
                 check.wake.notify_one();
                 return;
             }
-            if !gone && self.online(&id) {
+            if !gone && online {
                 return;
             }
             let check = Check {
@@ -153,7 +154,8 @@ impl Station {
     }
 
     fn online(&self, id: &DeviceId) -> bool {
-        guard(&self.seen)
+        lock(&self.group)
+            .seen
             .get(id)
             .is_some_and(|at| at.elapsed() < ONLINE)
     }
@@ -177,19 +179,19 @@ impl Station {
             )),
         }
         let key = lock(&self.group).reach_key();
-        let gone = {
+        {
             let presence = guard(&self.presence);
-            if key.is_some_and(|key| {
+            let announced = key.is_some_and(|key| {
                 names_of(&key, id)
                     .iter()
                     .any(|n| presence.names.contains(n))
-            }) {
+            });
+            if announced || !presence.checks.get(id).is_some_and(|check| check.gone) {
                 return false;
             }
-            presence.checks.get(id).is_some_and(|check| check.gone)
-        };
-        let went = gone && {
-            let mut seen = guard(&self.seen);
+        }
+        let went = {
+            let seen = &mut lock(&self.group).seen;
             seen.get(id).is_some_and(|at| *at < started) && seen.remove(id).is_some()
         };
         if went {

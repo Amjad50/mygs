@@ -224,9 +224,23 @@ abstract class ScreenShots(private val set:String,private val size:String,privat
   shot("down06-cancel-ask",Made.TWO){app.go(Route.Downloads);settle(1600,12);tap("Cancel")}
   shot("down07-offline",World(listOf(Made.library().copy(status=HostStatus.OFFLINE)))){app.go(Route.Downloads)}
 
+  // The first open.
+  shot("first01-connect",World(emptyList(),nearby=Made.NEARBY_GROUP)){app.go(Route.FirstOpen);settle(1600,10)}
+  shot("first02-none",World(emptyList())){app.go(Route.FirstOpen);rest(5600)}
+  shot("first03-number",World(emptyList(),group=Made.ALONE_ASKING)){app.go(Route.FirstOpen);settle()}
+  shot("first04-several",World(emptyList(),nearby=Made.NEARBY)){app.go(Route.FirstOpen);settle(1600,10)}
+  shot("first05-connect-focus",World(emptyList(),nearby=Made.NEARBY_GROUP),pad=true){app.go(Route.FirstOpen);rest(900)}
+  shot("first06-none-focus",World(emptyList()),pad=true){app.go(Route.FirstOpen);rest(5900)}
+  shot("first07-refused",World(emptyList(),group=Made.REFUSED,nearby=Made.NEARBY_GROUP)){app.go(Route.FirstOpen);settle(1600,10)}
+  shot("first08-not-now",World(emptyList(),nearby=Made.NEARBY_GROUP)){app.go(Route.FirstOpen);settle(1600,10);tap("Not now")}
+  shot("first09-joined",World(Made.ONE.hosts,group=Made.GROUP)){app.go(Route.FirstOpen);settle(1600,10)}
+  shot("first10-asking",World(emptyList(),nearby=Made.NEARBY)){app.go(Route.FirstOpen);settle(1600,10);app.group.force("sending","g2")}
+  shot("first11-asking-focus",World(emptyList(),nearby=Made.NEARBY_GROUP),pad=true){app.go(Route.FirstOpen);rest(900);app.group.force("sending","g2")}
+
   // Devices.
   val grouped=World(Made.TWO.hosts,group=Made.GROUP,nearby=Made.NEARBY,pads=Made.PADS)
   shot("dev01-alone",World(Made.ONE.hosts,nearby=Made.NEARBY)){app.go(Route.Devices);settle(1600,10)}
+  shot("dev23-alone-asking",World(Made.ONE.hosts,nearby=Made.NEARBY)){app.go(Route.Devices);settle(1600,10);app.group.force("sending","g2")}
   shot("dev02-alone-nothing",Made.ONE){app.go(Route.Devices)}
   shot("dev03-group",grouped){app.go(Route.Devices)}
   shot("dev04-group-focus",grouped,pad=true){app.go(Route.Devices);settle();press(dpad)}
@@ -430,7 +444,7 @@ class ScreenShotsLarge:ScreenShots("large","w932dp-h430dp-xhdpi",only=setOf("lib
 class ScreenShotsTablet:ScreenShots("tablet","w800dp-h1280dp-port-mdpi",only=setOf("lib01","lib09","lib10","game01","game03","more01","dev03","pad01","pad12","set02","ask01","ask07","play06","play11"))
 
 /** The pages that have their upright layout; the others join as they get it. */
-private val UPRIGHT=(listOf("lib","dev","down","game","more","set","upd").flatMap{p->(1..32).map{"$p%02d".format(it)}}+(1..14).map{"ask%02d".format(it)}+(1..3).map{"join%02d".format(it)}+(1..11).map{"pad%02d".format(it)}+listOf("look02","look08","lib31","show01","show02")).toSet()
+private val UPRIGHT=(listOf("first","lib","dev","down","game","more","set","upd").flatMap{p->(1..32).map{"$p%02d".format(it)}}+(1..14).map{"ask%02d".format(it)}+(1..3).map{"join%02d".format(it)}+(1..11).map{"pad%02d".format(it)}+listOf("look02","look08","lib31","show01","show02")).toSet()
 class ScreenShotsUpEn:ScreenShots("up-en","w390dp-h844dp-port-xhdpi",only=UPRIGHT)
 class ScreenShotsUpAr:ScreenShots("up-ar","w390dp-h844dp-port-xhdpi","ar",only=UPRIGHT)
 class ScreenShotsUpSmall:ScreenShots("up-small","w320dp-h568dp-port-xhdpi",only=UPRIGHT)

@@ -11,7 +11,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A checksum as a store lists it, hex in any case.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -549,6 +549,73 @@ pub fn brought_nothing(marker: &serde_json::Value, folder: &Path) -> bool {
         }
     }
     true
+}
+
+/// The default game location's name; every store has a folder in it that only MyGS fills.
+pub const GAMES_FOLDER: &str = "MyGS";
+
+/// Whether `folder` is a game's folder in one of MyGS's own, `MyGS/<store>/<game>` on any drive.
+/// A MyGS that was installed again knows no more of a game than this place. A location with
+/// another name proves nothing: other launchers use names like `Games/GOG` too.
+pub fn in_games_folder(folder: &Path) -> bool {
+    let own = |folder: &Path| {
+        let place = folder.ancestors().nth(2).and_then(Path::file_name);
+        place.is_some_and(|name| name == GAMES_FOLDER)
+    };
+    // Also where it really is: a store's folder may be a link to another launcher's.
+    own(folder)
+        && std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir())
+        && folder.canonicalize().is_ok_and(|real| own(&real))
+}
+
+/// Whether `folder` is one an earlier MyGS made for a game that is free to be taken: in a games
+/// folder of MyGS (`in_games_folder`), and no other game's. Two games can have one folder name, and
+/// `installed` are the folders of the other games here. `notes` hold one file per game, named after
+/// it, about a download that has not ended or files that an uninstall kept; one that cannot be read
+/// may be about this folder.
+pub fn left_by_earlier(
+    folder: &Path,
+    game: &str,
+    installed: impl IntoIterator<Item = PathBuf>,
+    notes: &[PathBuf],
+) -> bool {
+    in_games_folder(folder) && !of_another_game(folder, game, installed, notes)
+}
+
+/// Whether another game than `game` has `folder`, by the same facts as `left_by_earlier`.
+pub fn of_another_game(
+    folder: &Path,
+    game: &str,
+    installed: impl IntoIterator<Item = PathBuf>,
+    notes: &[PathBuf],
+) -> bool {
+    let same = |other: &Path| {
+        other == folder
+            || matches!((other.canonicalize(), folder.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    };
+    let about = |note: &Path| {
+        let read = std::fs::read(note).ok();
+        let note = read.and_then(|note| serde_json::from_slice::<serde_json::Value>(&note).ok());
+        note.is_none_or(|note| {
+            let entries = ["paths", "left_alone"].iter();
+            let kept = entries.flat_map(|key| note[key].as_array().into_iter().flatten());
+            kept.chain([&note])
+                .filter_map(|entry| entry.as_str().or_else(|| entry["path"].as_str()))
+                .any(|path| same(Path::new(path)))
+        })
+    };
+    installed.into_iter().any(|other| same(&other))
+        || notes
+            .iter()
+            .filter_map(|folder| std::fs::read_dir(folder).ok())
+            .flatten()
+            .any(|entry| {
+                entry.is_ok_and(|entry| {
+                    let path = entry.path();
+                    let own = |name: Option<&std::ffi::OsStr>| name.is_some_and(|n| n == game);
+                    !own(path.file_name()) && !own(path.file_stem()) && about(&path)
+                })
+            })
 }
 
 /// A folder with nothing in it, such as one a download made just before it was cut short.

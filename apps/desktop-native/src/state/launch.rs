@@ -379,6 +379,7 @@ impl Failure {
         let key = match code.as_deref() {
             Some("connection-test-busy") => Some("failure.connectionTestBusy"),
             Some("remote-install-off") => Some("failure.remoteInstallOff"),
+            Some(super::downloads::FOLDER_TAKEN) => Some("failure.folderTaken"),
             Some("remote-uninstall-off") => Some("failure.remoteUninstallOff"),
             _ => None,
         };
@@ -790,6 +791,10 @@ mod tests {
     fn remote_install_and_uninstall_refusals_are_worded_from_the_code() {
         for (code, words) in [
             ("remote-install-off", "Installing from other devices is off"),
+            (
+                "folder-taken",
+                "The game's folder has files that MyGS did not put there. Choose another location in Settings",
+            ),
             ("remote-uninstall-off", "Removing from other devices is off"),
         ] {
             let failure = Failure::from_error(&json!({"message": "raw text", "code": code}));

@@ -69,6 +69,7 @@ impl Node {
     }
     fn serve_on(&mut self, server: quinn::Endpoint) {
         self.address = server.local_addr().unwrap();
+        lock(&self.station.group).set_serving(Some(self.address));
         let (station, accepting, connections) = (
             self.station.clone(),
             server.clone(),
@@ -88,6 +89,7 @@ impl Node {
     }
     fn stop(&mut self) {
         if let Some((server, task)) = self.server.take() {
+            lock(&self.station.group).set_serving(None);
             server.close(0u32.into(), b"stop");
             task.abort();
         }
@@ -175,6 +177,10 @@ async fn serve(
                 if let Some(id) = &device {
                     open.push((id.clone(), connection.clone()));
                 }
+            }
+            station.meet(&changed.contact);
+            if let Some(id) = &device {
+                station.seen(id);
             }
             if device.is_none() {
                 // As the worker does: the refusal arrives before the connection ends.
@@ -1028,10 +1034,103 @@ async fn a_member_a_sync_brought_in_is_contacted() {
     tv.admit(&laptop, "Laptop");
     let entries = lock(&tv.station.group).missing(&[]);
     let changed = lock(&pc.station.group).accept(entries).unwrap();
-    assert_eq!(changed.added, vec![laptop.id()]);
+    assert_eq!(changed.contact, vec![laptop.id()]);
     pc.hint(&laptop);
-    pc.station.meet(&changed.added);
+    pc.station.meet(&changed.contact);
     until(|| online(&pc, &laptop.id())).await;
+}
+
+/// `asker` asks `asked` for its group (or a new one) and `asked` picks right.
+async fn joins(asker: &Node, asked: &Node) {
+    let reply = asker
+        .station
+        .ask_at(&[asked.address], Target::Device(asked.id()), "asked")
+        .await
+        .unwrap();
+    asked
+        .station
+        .decide(&request_of(&reply), Some(digits(&reply)), None)
+        .await
+        .unwrap();
+    until(|| !asker.status()["group"].is_null()).await;
+}
+
+/// No LAN search anywhere (a VPN, another subnet): two members that each know only a third
+/// one learn each other's address from it, and show each other online.
+#[tokio::test]
+async fn members_that_joined_through_a_third_find_each_other() {
+    let (pc, laptop, tv) = (Node::new("PC"), Node::new("Laptop"), Node::new("TV"));
+    joins(&pc, &laptop).await;
+    // The one that was asked saw only an outgoing port, and can call back all the same.
+    until(|| online(&laptop, &pc.id())).await;
+    laptop.station.sync_with(&pc.id()).await.unwrap();
+    joins(&tv, &laptop).await;
+    until(|| online(&tv, &pc.id()) && online(&pc, &tv.id())).await;
+    // Each kept where the other is, for its next start.
+    for (node, other) in [(&pc, &tv), (&tv, &pc), (&laptop, &pc), (&laptop, &tv)] {
+        let directory = lock(&node.station.group).directory().to_owned();
+        let saved = mss_transport::reach_hints::ReachHints::load(&directory).unwrap();
+        let addresses = saved.devices[&other.id()].every_address();
+        assert!(addresses.contains(&other.address.to_string()));
+    }
+}
+
+/// The same when the first member was off while the third joined: it learns the new one, and
+/// where it is, as soon as it comes back.
+#[tokio::test]
+async fn a_member_that_was_off_finds_the_one_that_joined_meanwhile() {
+    let (mut pc, laptop, tv) = (Node::new("PC"), Node::new("Laptop"), Node::new("TV"));
+    joins(&pc, &laptop).await;
+    until(|| online(&laptop, &pc.id())).await;
+    let port = pc.address.port();
+    pc.stop();
+    joins(&tv, &laptop).await;
+    laptop.station.sync_with(&tv.id()).await.unwrap();
+    assert!(!member_ids(&pc).contains(&tv.id()));
+    pc.restart(port).await;
+    pc.station.sync_members().await;
+    until(|| online(&tv, &pc.id()) && online(&pc, &tv.id())).await;
+}
+
+/// A TV that takes no connections leaves and joins again at once through the laptop. It knew
+/// the PC as online before, in the group it left: it contacts the PC all the same, which cannot
+/// call it. With `frozen` the PC answers nobody until the first contact failed.
+async fn rejoins_through_the_laptop(frozen: bool) {
+    let (mut pc, laptop, mut tv) = (Node::new("PC"), Node::new("Laptop"), Node::new("TV"));
+    joins(&pc, &laptop).await;
+    until(|| online(&laptop, &pc.id())).await;
+    joins(&tv, &laptop).await;
+    until(|| online(&tv, &pc.id()) && online(&pc, &tv.id())).await;
+    tv.stop();
+    if frozen {
+        pc.server.as_ref().unwrap().1.abort();
+    }
+    tv.station.leave().unwrap();
+    joins(&tv, &laptop).await;
+    if frozen {
+        assert!(!online(&tv, &pc.id()));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let (server, _) = pc.server.take().unwrap();
+        pc.serve_on(server);
+    }
+    let both = || online(&tv, &pc.id()) && online(&pc, &tv.id());
+    for _ in 0..150 {
+        if both() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("they never found each other");
+}
+
+#[tokio::test]
+async fn a_device_that_left_and_rejoined_contacts_the_others() {
+    rejoins_through_the_laptop(false).await;
+}
+
+#[tokio::test]
+async fn a_device_that_rejoined_tries_a_silent_member_again() {
+    rejoins_through_the_laptop(true).await;
 }
 
 /// A member whose name goes away is offline at once, but only when it does not answer, is not

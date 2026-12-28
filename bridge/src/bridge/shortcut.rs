@@ -57,11 +57,13 @@ pub(crate) fn write_entry(path: &Path, entry: &str) -> Result<()> {
 
 /// Start at login and the game shortcuts of an AppImage install, when the app starts: an entry
 /// that starts the copy of an earlier build, or an AppImage file that is gone, starts this
-/// AppImage again. Every other entry and the rest of the file stay.
+/// AppImage again. So does one that starts the file this one was installed from. Every other
+/// entry and the rest of the file stay.
 pub fn repoint_entries() {
     let Some(appimage) = crate::update::current_appimage() else {
         return;
     };
+    let started = std::env::var_os("APPIMAGE").map(PathBuf::from);
     let shortcuts = std::fs::read_dir(applications())
         .into_iter()
         .flatten()
@@ -78,10 +80,12 @@ pub fn repoint_entries() {
         }
         let repointed = std::fs::read_to_string(&path)
             .map_err(anyhow::Error::from)
-            .and_then(|entry| match repointed(&entry, &appimage) {
-                Some(entry) => write_entry(&path, &entry),
-                None => Ok(()),
-            });
+            .and_then(
+                |entry| match repointed(&entry, &appimage, started.as_deref()) {
+                    Some(entry) => write_entry(&path, &entry),
+                    None => Ok(()),
+                },
+            );
         if let Err(error) = repointed {
             mygs_library::log::line("desktop", &format!("old entry not updated: {error:#}"));
         }
@@ -89,21 +93,42 @@ pub fn repoint_entries() {
 }
 
 /// `entry` with its old program replaced by `appimage`, or `None` when it needs no change.
-fn repointed(entry: &str, appimage: &Path) -> Option<String> {
-    let copies = quote(&format!(
-        "{}/",
-        home().join(crate::update::COPIES).display()
-    ));
-    let exec = entry.lines().find(|line| line.starts_with("Exec=\""))?;
-    let (program, arguments) = exec["Exec=".len()..].split_once("\" ")?;
-    // An escaped path is not the one on disk, so nothing is known about it.
-    let gone = program.ends_with(".AppImage")
-        && !program.contains(['\\', '%'])
-        && !Path::new(&program[1..]).exists();
-    (program.starts_with(copies.trim_end_matches('"')) || gone).then(|| {
-        let exec_now = format!("Exec={} {arguments}", quote(&appimage.to_string_lossy()));
+fn repointed(entry: &str, appimage: &Path, started: Option<&Path>) -> Option<String> {
+    let exec = entry.lines().find(|line| line.starts_with("Exec="))?;
+    let (program, arguments) = exec_program(&exec["Exec=".len()..])?;
+    let gone = program.extension().is_some_and(|e| e == "AppImage") && !program.exists();
+    let old = program.starts_with(home().join(crate::update::COPIES)) || gone;
+    (program != appimage && (old || started == Some(&program))).then(|| {
+        let exec_now = format!("Exec={}{arguments}", quote(&appimage.to_string_lossy()));
         entry.replacen(exec, &exec_now, 1)
     })
+}
+
+/// The program that an `Exec` value starts, as its path on disk, and the rest of the value.
+/// Undoes [`quote`]; `None` for escapes that it does not write.
+pub(crate) fn exec_program(value: &str) -> Option<(PathBuf, &str)> {
+    let Some(quoted) = value.strip_prefix('"') else {
+        let end = value.find(char::is_whitespace).unwrap_or(value.len());
+        let (program, rest) = value.split_at(end);
+        return (!program.contains(['\\', '"', '%'])).then(|| (program.into(), rest));
+    };
+    let mut program = String::new();
+    let mut chars = quoted.chars();
+    let twice = |c: char, next: Option<char>| (next == Some(c)).then_some(c);
+    loop {
+        match chars.next()? {
+            '"' => return Some((program.into(), chars.as_str())),
+            '%' => program.push(twice('%', chars.next())?),
+            '\\' => {
+                twice('\\', chars.next())?;
+                match chars.next()? {
+                    '\\' => program.push(twice('\\', chars.next())?),
+                    c => program.push(c),
+                }
+            }
+            c => program.push(c),
+        }
+    }
 }
 
 /// An `Exec` argument: quoted, escaped, and escaped again as a string value.
@@ -143,6 +168,23 @@ pub(super) fn desktop_entry(title: &str, program: &Path, link: &str, icon: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exec_value_gives_its_program_back() {
+        for path in [
+            "/a b/MyGS.AppImage",
+            "/50% $x/`q`/\"a\" b/c\\d\\\\e.AppImage",
+        ] {
+            let value = format!("{} --tray \"x y\"", quote(path));
+            let read = exec_program(&value).unwrap();
+            assert_eq!(read, (PathBuf::from(path), " --tray \"x y\""));
+        }
+        assert_eq!(exec_program("/a/b %U"), Some(("/a/b".into(), " %U")));
+        assert_eq!(exec_program("/a/b"), Some(("/a/b".into(), "")));
+        for unknown in ["\"/a", "\"/a%U\"", "\"/a\\sb\"", "/a\\sb x"] {
+            assert_eq!(exec_program(unknown), None, "{unknown}");
+        }
+    }
 
     #[test]
     fn desktop_entry_quotes_and_escapes_the_command() {

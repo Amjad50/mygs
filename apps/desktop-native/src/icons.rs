@@ -45,6 +45,7 @@ registry![
     "download",
     "ellipsis",
     "emulators",
+    "external-link",
     "eye",
     "eye-off",
     "folder",

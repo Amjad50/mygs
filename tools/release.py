@@ -2,7 +2,8 @@
 """Build the MyGS release files for the version in this tree: an RPM, a deb, an Arch package,
 an AppImage, a Flatpak, a tar and the phone and TV APKs, with SHA256SUMS, in local/dist/release-<version>/, and the AUR package
 that downloads the Arch package in its aur/ folder. --publish attaches the files to a
-new draft GitHub release (no tag is made until the draft is published)."""
+new draft GitHub release (no tag is made until the draft is published). --play builds only the
+phone app's bundle for Google Play, without its own updates, in local/dist/play-<version>/."""
 import argparse
 import base64
 import datetime
@@ -213,6 +214,22 @@ def build(root, android_rustup=None):
         android.update(signing_env(folder))
         run(['./gradlew', '--no-daemon', ':phone:assembleRelease', ':tv:assembleTvRelease', ':tv:assembleLauncherRelease'],
             root / 'apps/android', android)
+
+
+def build_play(root, version, dist, android_rustup=None):
+    """The phone app as Google Play takes it: a signed bundle without the updater. Uploading it is done by hand."""
+    os.environ.update(neutral_paths(root))
+    env = android_env(os.environ, android_rustup) if android_rustup else dict(os.environ)
+    android_notices(root)
+    with tempfile.TemporaryDirectory(prefix='.signing-') as folder:
+        env.update(signing_env(folder))
+        run(['./gradlew', '--no-daemon', '-PmygsUpdates=false', ':phone:testDebugUnitTest', '--tests', '*ManifestReadinessTest',
+             ':phone:bundleRelease'], root / 'apps/android', env)
+    built = root / 'apps/android/phone/build/outputs/bundle/release/phone-release.aab'
+    refuse_home_paths([built])
+    dist.mkdir(parents=True)
+    shutil.copyfile(built, dist / f'mygs-phone-{version}.aab')
+    write_sums(dist)
 
 
 def collect_cargo_notices(manifest, output):
@@ -560,7 +577,7 @@ def copy_apks(root, version, dist):
         # MyGS Launcher is not on the update channel (hosts serve only MyGS TV and the phone app): a release file only.
         launcher = dist / f'mygs-tv-launcher-{version}.apk'
         shutil.copyfile(launcher_apk(root), launcher)
-        client_updates.metadata(launcher, 'app.mygs.launcher', version, client_updates.sdk_tools(root))
+        client_updates.metadata(launcher, 'app.mygamestation.launcher', version, client_updates.sdk_tools(root))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'Android APKs: {error}')
     refuse_home_paths(dist.glob('*.apk'))
@@ -642,6 +659,7 @@ def main():
     parser.add_argument('--gamescope-runtime', type=Path, help='Gamescope runtime to include (default: local/runtime/gamescope-pts)')
     parser.add_argument('--output', type=Path, help='Default: local/dist/release-<version>')
     parser.add_argument('--publish', action='store_true', help='Create a draft GitHub release with the files')
+    parser.add_argument('--play', action='store_true', help="Build only the phone app's bundle for Google Play, and stop")
     parser.add_argument('--notes', type=Path, help='Release notes for --publish (default: the generated RELEASE_NOTES.md)')
     parser.add_argument('--update-list', action='store_true',
                         help='Print updates/releases.json for the website from the published releases, and stop')
@@ -654,11 +672,17 @@ def main():
     build_name = build_id(ROOT, version)
     if args.publish and build_name.endswith('-dirty'):
         parser.error('Commit the tree before publishing: the release must match a commit')
-    dist = args.output or ROOT / f'local/dist/release-{version}'
+    dist = args.output or ROOT / f'local/dist/{"play" if args.play else "release"}-{version}'
     symbols = dist.with_name(f'{dist.name}-symbols')
     for folder in (dist, symbols):
         if folder.exists():
             parser.error(f'{folder} already exists')
+    if args.play:
+        if args.build or args.publish:
+            parser.error('--play builds one file of its own; run it without --build and --publish')
+        build_play(ROOT, version, dist, args.android_rustup)
+        print(f'Google Play bundle for {build_name} in {dist}')
+        return
     # Check the Gamescope runtime before the long build, with the path stage() will pick.
     runtime = streaming_bundle.discover_runtime(release_dir(ROOT) / 'myhost', args.gamescope_runtime)
     if runtime is not None:

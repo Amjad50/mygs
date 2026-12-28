@@ -115,6 +115,7 @@ class LibraryPollTest {
    end.set(409)
    model.install(game){told.add(it)}
    assertEquals("another refusal is one",false,told.poll(5,TimeUnit.SECONDS));assertEquals(4,asks.get())
+   assertEquals("its code is kept for the page's words","install-refused",model.installRefusal)
    // Pressed again from a page opened anew: one request goes on, and that page hears of it.
    end.set(200)
    model.install(game){told.add(false)}

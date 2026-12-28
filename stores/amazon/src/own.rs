@@ -178,7 +178,14 @@ impl Data {
     /// nile installed or imported the game in `folder`: its record counts again. One that names
     /// another place is the old one, written back by a run that started before the uninstall.
     pub fn remember_game(&self, game: &str, folder: &Path) {
-        let recorded = files::read(&self.nile("installed.json")).is_some_and(|games| {
+        if self.nile_records(game, folder) {
+            let _ = std::fs::remove_file(self.forgotten().join(game));
+        }
+    }
+
+    /// Whether nile itself has `folder` as the game's, also while MyGS does not count it.
+    pub fn nile_records(&self, game: &str, folder: &Path) -> bool {
+        files::read(&self.nile("installed.json")).is_some_and(|games| {
             games.as_array().is_some_and(|games| {
                 games.iter().any(|entry| {
                     entry["id"] == game
@@ -187,10 +194,7 @@ impl Data {
                             .is_some_and(|path| Path::new(path) == folder)
                 })
             })
-        });
-        if recorded {
-            let _ = std::fs::remove_file(self.forgotten().join(game));
-        }
+        })
     }
 
     fn kept_path(&self, game: &str) -> PathBuf {
@@ -260,8 +264,28 @@ impl Data {
         std::fs::remove_file(self.partial(game)).context("the marker was not removed")
     }
 
+    /// Whether an earlier MyGS made `folder`, and no other game has it.
+    pub fn left_by_earlier(&self, game: &str, folder: &Path) -> bool {
+        own_files::in_games_folder(folder) && !self.of_another_game(game, folder)
+    }
+
+    fn of_another_game(&self, game: &str, folder: &Path) -> bool {
+        // A record that cannot be read may name this folder.
+        let records = self.nile("installed.json");
+        if std::fs::symlink_metadata(&records).is_ok()
+            && !files::read(&records).is_some_and(|games| games.is_array())
+        {
+            return true;
+        }
+        let others = self.installed().into_iter().filter(|(id, _)| id != game);
+        let others = others.filter_map(|(_, record)| record["path"].as_str().map(PathBuf::from));
+        let notes = [self.partial_dir(), self.0.join("kept")];
+        own_files::of_another_game(folder, game, others, &notes)
+    }
+
     /// Whether a download of `game` may write into `folder`: nothing is there, it is the folder an
-    /// unfinished download of it made (a marker that cannot tell counts by its path), or an uninstall or a cancel of the game left it.
+    /// unfinished download of it made (a marker that cannot tell counts by its path), an uninstall or a
+    /// cancel of the game left it, or it is in MyGS's own games folder, from an earlier MyGS.
     pub fn may_fill(&self, game: &str, folder: &Path) -> bool {
         let kept = self.kept(game);
         let list = |name: &str| kept[name].as_array().into_iter().flatten();
@@ -273,7 +297,8 @@ impl Data {
             })
         };
         !folder.exists()
-            || own_files::is_empty_folder(folder)
+            || own_files::is_empty_folder(folder) && !self.of_another_game(game, folder)
+            || self.left_by_earlier(game, folder)
             || files::read(&self.partial(game)).is_some_and(|marker| {
                 let identity = marker["identity"].as_str();
                 marker["path"].as_str().map(Path::new) == Some(folder)

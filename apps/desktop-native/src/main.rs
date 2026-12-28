@@ -27,6 +27,7 @@ mod state;
 mod test_support;
 mod tokens;
 mod tray;
+mod tray_icon;
 mod tray_process;
 mod ui;
 mod views;

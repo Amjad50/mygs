@@ -1,0 +1,6 @@
+<!-- Only in a store's build (-PmygsUpdates=false). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <!-- Keeps the phone app away from TVs, which have an app of their own. It also leaves out Chromebooks without a touchscreen:
+      faketouch would let those in, and with them the TVs that have a pointer remote. -->
+ <uses-feature android:name="android.hardware.touchscreen" android:required="true"/>
+</manifest>

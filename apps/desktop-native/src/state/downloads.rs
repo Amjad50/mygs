@@ -647,9 +647,23 @@ fn code_of(job: &Job) -> Option<&str> {
     })
 }
 
-/// A package the host refused after the download, in the app's own words: the row shows these
-/// where it would show the host's sentence.
+/// The game's folder holds files of somebody else, so nothing was downloaded into it.
+pub const FOLDER_TAKEN: &str = "folder-taken";
+
+/// Why a game's download was refused, in the app's own words, for the codes that have some.
+pub fn refused(job: &Job, language: crate::i18n::Language) -> Option<String> {
+    let taken = job.state == "failed" && code_of(job) == Some(FOLDER_TAKEN);
+    taken.then(|| crate::i18n::t(language, "failure.folderTaken"))
+}
+
+/// A download the host refused, in the app's own words: the row shows these where it would show
+/// the host's sentence.
 pub fn worded(mut job: Job, language: crate::i18n::Language) -> Job {
+    if let Some(words) = refused(&job, language) {
+        job.status = words;
+        job.last_error_code = None;
+        return job;
+    }
     // `update-required` keeps its own short word.
     let install =
         job.kind == EXTENSION_INSTALL && matches!(job.state.as_str(), "failed" | "needs_owner");

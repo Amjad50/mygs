@@ -4,13 +4,13 @@
     {
       "store": "steam",
       "name": "steam-helper",
-      "version": "1",
+      "version": "2",
       "arch": "x86_64",
-      "url": "https://github.com/my-game-station/components/releases/download/steam-helper-1/steam-helper-1-x86_64.tar.zst",
-      "sha256": "f7068eca6a66d80899f7fa4383708bb6fda4a536ff616eaab20004c4258f55de",
-      "size": 63244756,
-      "unpacked": 169216000,
-      "source": "05f2f95b8e8ef1e9561cc194a1fb755480679b368d35515aa3b3d97d9d2d5695"
+      "url": "https://github.com/my-game-station/components/releases/download/steam-helper-2/steam-helper-2-x86_64.tar.zst",
+      "sha256": "31112f65eaee53e580a47e933fb792ca609767c0f39cfaaf6b3009b30cc9b8ca",
+      "size": 63251065,
+      "unpacked": 169226240,
+      "source": "70d3deebfbf431c550722eab14bbbd2239d2cce2b339b56724959b0a02f7cc6e"
     },
     {
       "store": "steam",

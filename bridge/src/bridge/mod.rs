@@ -41,7 +41,7 @@ pub use host_ops::*;
 pub(crate) use management::*;
 pub use processes::*;
 pub use shortcut::repoint_entries;
-pub(crate) use shortcut::{applications, quote, write_entry};
+pub(crate) use shortcut::{applications, exec_program, quote, write_entry};
 mod wake;
 use remote::*;
 pub use stores::*;
@@ -218,10 +218,12 @@ fn read_store() -> Result<Store> {
         // No size limit: the settings must load.
         serde_json::from_slice(&private_read(&path, u64::MAX)?)?
     } else {
-        // Only somebody new has no file yet: the app opens the onboarding while this names a step.
-        // The app saves the step it is at, and "done" at the end.
+        // Somebody new has no kept library either: the app opens the onboarding while this names a
+        // step. The app saves the step it is at, and "done" at the end.
         let mut settings = default_settings();
-        settings["onboarding"] = json!("start");
+        if !root().join("libraries").exists() {
+            settings["onboarding"] = json!("start");
+        }
         Store { settings }
     };
     store.settings = normalized_settings(store.settings)?;

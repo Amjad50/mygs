@@ -108,16 +108,24 @@ pub(crate) const COPIES: &str = ".local/opt/mygs-appimage";
 
 /// The AppImage file this app was started from, when it runs from the AppImage's copy in
 /// `~/.local/opt/mygs-appimage/` (packaging/AppRun). Packaged installs return None. A program
-/// that runs since before `setup.apply` moved the file finds it at its place.
+/// that runs since before `setup.apply` moved the file finds it at its place. A file that could
+/// only be copied there, or that is reached through a link, stands for the one at its place.
 fn appimage(env: Option<&str>, exe: &Path, home: &Path) -> Option<PathBuf> {
     let started = PathBuf::from(env?);
-    [started, crate::setup::place(home)]
-        .into_iter()
-        .find(|path| {
-            path.is_absolute()
-                && exe.starts_with(home.join(COPIES))
-                && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
-        })
+    let place = crate::setup::place(home);
+    let kept = |path: &Path| {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.len(), meta.modified().ok()?))
+    };
+    let mut paths = [started, place];
+    if kept(&paths[0]).is_some_and(|file| kept(&paths[1]) == Some(file)) {
+        paths.swap(0, 1);
+    }
+    paths.into_iter().find(|path| {
+        path.is_absolute()
+            && exe.starts_with(home.join(COPIES))
+            && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+    })
 }
 
 pub(crate) fn current_appimage() -> Option<PathBuf> {

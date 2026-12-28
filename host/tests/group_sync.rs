@@ -323,6 +323,7 @@ async fn stranger_gets_no_hashes() {
     let hello = Message::Hello {
         group: a.g().group_id().cloned(),
         digest: "0".repeat(64),
+        reach: Default::default(),
     };
     mss_transport::write_bounded(&mut send, &hello, limit)
         .await
@@ -453,7 +454,12 @@ async fn a_merge_is_reported_when_the_caller_goes_away() {
     let (hello, hashes, entries) = {
         let g = b.g();
         let (group, digest) = (g.group_id().cloned(), g.digest());
-        (Message::Hello { group, digest }, g.hashes(), g.missing(&[]))
+        let hello = Message::Hello {
+            group,
+            digest,
+            reach: Default::default(),
+        };
+        (hello, g.hashes(), g.missing(&[]))
     };
     let limit = 8 << 20;
     mss_transport::write_bounded(&mut send, &hello, limit)

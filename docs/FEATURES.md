@@ -7,9 +7,13 @@ moves in [design](design.md).
 ## The first open
 
 - On a PC, the first open of MyGS leads through what is left to set up: finish the install, the games it found and a folder
-  with more, sign in to the stores, add the RecompGS list, start at login, and connect the other devices. A step with
-  nothing to do is not shown, and every step can be skipped.
-- When a group of yours is nearby, joining it comes first.
+  with more, sign in to the stores, the key for covers, the extras (the RecompGS list and start at login), and connect the other devices. A
+  step with nothing to do is not shown, and every step can be skipped.
+- The games it found show up to three covers, of games whose cover is there.
+- The covers page tells how to get a free IGDB key and connects it. It is left out when IGDB is connected already, and
+  skipping it asks first.
+- The RecompGS list is added only when its switch is turned on. The last step connects the other devices, or asks to
+  join a group nearby.
 - It goes on where it was left, and Settings, About, Set up MyGS opens it again.
 - Who has MyGS already does not see it. They get one notification when a part of the install is known to be missing;
   it waits in Notifications until they answer it.
@@ -34,6 +38,11 @@ moves in [design](design.md).
   Session secrets are kept in the desktop's Secret Service.
 - MyGS uses each store's own services with your own account and respects what you own. It does not sell anything.
 - Steam games run with or without the Steam app open.
+- A game that an earlier MyGS downloaded is used again after a new install: Download checks its files and fetches only
+  what is missing or changed, whichever account downloaded it. GOG games are fetched again into the same folder. Files
+  the game does not come with, such as saves and added mods, stay; a changed file that belongs to the game's build is
+  replaced, as by a repair. Epic, GOG and Amazon games are recognised in a games folder named MyGS. A download never goes
+  into a game folder with files that MyGS did not put there, and the message says so.
 - MyGS does not carry what each store needs to work: it downloads this support when you sign in. Pressing the store starts
   the sign-in and the download together, and signing in waits only at the step that needs the support: Steam for its QR code
   and to send a password, Amazon Games to open its page, Epic Games to finish on its page. GOG never waits. The
@@ -85,8 +94,10 @@ moves in [design](design.md).
 - A device is alone or in one group. Devices in a group trust each other fully: they share the library, play, downloads and controllers.
 - Joining takes one approval and a two-digit check. Any device can leave, and any member can remove another.
 - A device is found on the home network, over a VPN such as Tailscale, or through another member that saw it last.
+  Members tell each other where they are, so a device that joined through one of them finds the others on any network they share.
 - On the home network, a host notices by itself when a device of the group comes on or shuts down. One that loses power shows as offline within 90 seconds.
 - A sleeping host can be woken. The owner of a host decides whether others may install or remove games on it.
+- The tray icon shows the state of this device: the MyGS cross, with a green dot while a game runs here (also one streamed to another device), or dimmed and struck through while it is offline by choice. It is light on a dark panel and dark on a light one in Plasma and GNOME, and light on every other desktop.
 
 ## Controllers
 
@@ -97,9 +108,16 @@ moves in [design](design.md).
 
 ## Phone and TV apps
 
+- The first time you open the phone app it looks for your group or a device nearby to connect to, and shows where to get MyGS when it finds none.
+  You can skip it, and it does not come back. An app you already used does not show it.
 - The phone app works upright and sideways. A game always plays sideways.
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
   When a selected button goes away by itself, as Play does while its host is offline, the selection stays on the page and returns to the button with it.
+  Where Android has no page to choose a screensaver, as on Google TV, MyGS Launcher starts its own after a time without input, set in Settings › Home. Any button ends it and does nothing else.
+  The screensaver dims after 5 minutes and is black after 10, with only the clock. With OLED mode the clock then moves slowly across the screen from its centre, turns where its text touches an edge, and now and then goes right into a corner.
+- The first time a TV app opens it welcomes you, then shows the groups and devices nearby beside the code to download MyGS.
+  Connecting is recommended, not required: MyGS Launcher can skip it at once, MyGS TV after 5 seconds, and a device can be added later in Devices.
+  MyGS Launcher then offers four of its settings: the Home button, the screensaver, OLED mode and turning the TV off. Every step can be skipped, and an update never shows them.
 - All three can update themselves, from a host of the group or from the public releases, whichever has the newer version.
   They look shortly after you open them, when you come back to them and while they stay open, at most every three hours (half an hour after a break) and never
   during a game, and when you ask in Settings › About. "Check for updates" turns off only the looking by itself.

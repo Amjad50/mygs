@@ -74,6 +74,8 @@ import app.mygs.core.start.StartLog
 import app.mygs.core.library.LibrarySnapshot
 import app.mygs.ui.MenuKeys
 import app.mygs.phone.library.LibraryTiles
+import app.mygs.phone.devices.firstOpenDone
+import app.mygs.phone.devices.firstOpenWaits
 import app.mygs.core.art.ArtKind
 import app.mygs.core.settings.HostGameValues
 import app.mygs.core.updates.ClientUpdates
@@ -137,6 +139,8 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   val art=ArtCache(this,model,ArtCache.phoneBytes(this))
   // The first page's kept covers, at the width the Library last drew them, are decoded while the rest of the start runs.
   val tilePx=prefs.getInt(TILE_PX,0)
+  // Read before [installId] makes the id that tells an app used before.
+  val firstOpen=firstOpenWaits(prefs,INSTALL_ID)
   val first=if(tilePx>0)tiles.page("") else emptyList()
   art.preload(first,ArtKind.COVER,tilePx,post)
   window.decorView.viewTreeObserver.addOnPreDrawListener(object:android.view.ViewTreeObserver.OnPreDrawListener{
@@ -158,7 +162,8 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   app=PhoneApp(model,group,settings,VirtualControllers(this),art,player,sounds,LocalPadMonitor(),post,exit={finish()},startPlay=::play,joiner=joiner,startJoin=::join,
    games=games,hostValues=hostValues,
    seenAsks=prefs.getString(SEEN_ASKS,null)?.lines().orEmpty(),keepAsks={prefs.edit().putString(SEEN_ASKS,it.joinToString("\n")).apply()},
-   say={Toast.makeText(this,tr(it),Toast.LENGTH_SHORT).show()},tiles=tiles)
+   say={Toast.makeText(this,tr(it),Toast.LENGTH_SHORT).show()},tiles=tiles,
+   firstOpen=firstOpen,firstOpenOver={firstOpenDone(prefs);askNotificationsOnce()})
   app.askMicrophone={askMicrophone()}
   // A finished job's one notice ("<game> uninstalled"); none during play, where banners are not shown.
   model.notify={_,_,text->if(!player.active&&!joiner.active)Toast.makeText(this,tr(text),Toast.LENGTH_SHORT).show()}
@@ -185,7 +190,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   window.decorView.post{model.submit{val t=SystemClock.uptimeMillis();PlayingDisplayProbe.support(this,phone=true);StartLog.once("decoders","ms=${SystemClock.uptimeMillis()-t}")}}
   if(savedInstanceState==null)openLink(intent)
   Shortcuts.sign(this)
-  askNotificationsOnce()
+  if(!firstOpen)askNotificationsOnce()
  }
 
  /** What the first frame is drawn from. */
@@ -201,7 +206,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   return Start(settings,group,model,LibraryTiles(model).also{it.shown("")})
  }
 
- /** The running-game notification (Return, Close) needs it: asked once, when the app first opens, never over a starting stream. */
+ /** The running-game notification (Return, Close) needs it: asked once, when the app first opens (after the first open's page), never over a starting stream. */
  private fun askNotificationsOnce(){
   if(Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)return
   val asks=getSharedPreferences("phone_asks",MODE_PRIVATE)
@@ -269,12 +274,12 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
    app.player.start(host,title,game,display,StreamSetup.launchOptions(launchAction),LatencyProfile.parse(g.latency),matrixDiagnostics=forced!=null)
    // A start that failed at once stays on the game page, where its words show ([ended] brings it there from the Library).
    if(!app.player.active)return@launch
-   // Game mode is always on.
+   // Game mode is always on; a store's build does not stop other apps.
    gameModeActive=true
    multicast.groupBackground()
    app.model.pause()
    app.art.pause(title.copies.firstOrNull{it.hasLogo}?:game)
-   GameMode.enter(this@PhoneActivity)
+   if(BuildConfig.UPDATES)GameMode.enter(this@PhoneActivity)
    app.go(Route.Playing)
    wifiLock?.close();wifiLock=StreamWifiLock(this@PhoneActivity)
    keepScreenOn(true)
@@ -368,7 +373,7 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
   focusRequest=request;focusGone=false
   session.audio=getSystemService(AudioManager::class.java).requestAudioFocus(request)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED
  }
- private fun installId():String=prefs.getString("install_id",null)?:java.util.UUID.randomUUID().toString().also{prefs.edit().putString("install_id",it).apply()}
+ private fun installId():String=prefs.getString(INSTALL_ID,null)?:java.util.UUID.randomUUID().toString().also{prefs.edit().putString(INSTALL_ID,it).apply()}
 
  private var network:NetworkWatch?=null
  // The stream test hook exists only in builds with test hooks.
@@ -506,5 +511,5 @@ class PhoneActivity:ComponentActivity(),InputManager.InputDeviceListener {
  override fun onInputDeviceRemoved(id:Int){app.player.padGone(id);app.joiner.padGone(id)}
 
  private val multicast=MulticastLocks(this,"mygs-phone"){app.group}
- private companion object { const val NOTIFICATIONS=20;const val TILE_PX="tile_px";const val SEEN_ASKS="seen_asks" }
+ private companion object { const val NOTIFICATIONS=20;const val TILE_PX="tile_px";const val SEEN_ASKS="seen_asks";const val INSTALL_ID="install_id" }
 }

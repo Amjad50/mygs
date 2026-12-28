@@ -124,10 +124,11 @@ fn bad_body() -> WireReply {
 
 /// A refusal's text for the client: the host's own message, unless it names a path.
 /// The code of a refused download. The device asks again when the store's support is still on
-/// its way, which goes on meanwhile.
+/// its way, which goes on meanwhile, and says so when other files are in the game's folder.
 fn install_refusal(error: &anyhow::Error) -> &'static str {
     match error.downcast_ref::<mygs_store_contract::StoreError>() {
         Some(error) if error.code == codes::STORE_SUPPORT_REQUIRED => codes::STORE_SUPPORT_REQUIRED,
+        Some(error) if error.code == codes::FOLDER_TAKEN => codes::FOLDER_TAKEN,
         _ => "install-refused",
     }
 }
@@ -549,6 +550,7 @@ mod tests {
             refusal(codes::STORE_SUPPORT_REQUIRED),
             "store-support-required"
         );
+        assert_eq!(refusal(codes::FOLDER_TAKEN), "folder-taken");
         assert_eq!(refusal(codes::BUSY), "install-refused");
         assert_eq!(install_refusal(&anyhow::anyhow!("no")), "install-refused");
     }

@@ -1,6 +1,7 @@
 //! The first open of MyGS: its steps, which of them have anything to do here, and what each one
 //! has picked. No iced types; the calls and the drawing are in `views/onboarding`.
 use crate::i18n::{count_with, tr};
+use crate::state::settings_pages::Secrets;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -10,27 +11,28 @@ pub const RECOMPGS: &str = "https://files.mygamestation.app/recompgs/index.json"
 /// `settings.onboarding` for somebody new, and once it is over.
 pub const START: &str = "start";
 pub const DONE: &str = "done";
+/// How many covers the page of the games shows.
+pub const CARDS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Another device of the owner is near: this one joins its group.
-    Join,
     Install,
     Games,
     Stores,
-    Recompgs,
-    Login,
+    /// The key of the source that has the covers.
+    Covers,
+    /// The RecompGS list and start at login.
+    Extras,
     Devices,
 }
 
 impl Step {
-    const ALL: [(Self, &str); 7] = [
-        (Self::Join, "join"),
+    const ALL: [(Self, &str); 6] = [
         (Self::Install, "install"),
         (Self::Games, "games"),
         (Self::Stores, "stores"),
-        (Self::Recompgs, "recompgs"),
-        (Self::Login, "login"),
+        (Self::Covers, "covers"),
+        (Self::Extras, "extras"),
         (Self::Devices, "devices"),
     ];
     /// Its name in the settings.
@@ -48,7 +50,6 @@ impl Step {
 pub enum Page {
     /// It is not known yet what there is to do.
     Looking,
-    Join,
     Install,
     /// An item whose commands the person runs, by its place in `items`.
     Command(usize),
@@ -56,8 +57,8 @@ pub enum Page {
     /// The games found in a folder.
     Folder,
     Stores,
-    Recompgs,
-    Login,
+    Covers,
+    Extras,
     Firewall(usize),
     Devices,
 }
@@ -121,6 +122,11 @@ pub fn missing(reply: &Value) -> Option<(&'static str, &'static str)> {
     let needed = || items.iter().filter(|item| item.needed);
     let first = needed().find(|item| item.id.starts_with("controller-"));
     Some(first.or_else(|| needed().next())?.missing())
+}
+
+fn igdb(metadata: &Value) -> Option<&Value> {
+    let mut sources = metadata["sources"].as_array()?.iter();
+    sources.find(|source| source["id"] == "igdb")
 }
 
 /// The games of a folder, each with the call that adds it.
@@ -208,10 +214,16 @@ pub struct Onboarding {
     by_hand: bool,
     /// Items passed by, and the firewall before the devices.
     passed: BTreeSet<String>,
-    /// Whether this device is alone while a group is near.
-    group_near: Option<bool>,
-    pub member: bool,
+    /// The RecompGS list is here already.
     has_recompgs: Option<bool>,
+    /// The covers on the page of the games, the front one first.
+    pub cards: Vec<String>,
+    /// `metadata.status` while IGDB is not connected, else null.
+    metadata: Option<Value>,
+    /// The key as it is typed, by its fields' names.
+    pub typed: Secrets,
+    /// Counts the visits of its page: the answer to an earlier one is not for this one.
+    pub visit: u64,
     pub folder: Option<Folder>,
     /// The window that picks a folder is open.
     pub picking: bool,
@@ -222,6 +234,10 @@ pub struct Onboarding {
     /// What went wrong with it, or came of it, under the title.
     pub note: Option<(String, bool)>,
     pub login: bool,
+    /// Start at login as this page saved it: in a Flatpak each save asks the person.
+    pub login_saved: Option<bool>,
+    /// The RecompGS list is wanted.
+    pub recompgs: bool,
     /// People who have MyGS already were looked at for what they miss.
     pub looked: bool,
     /// The page whose focus is set.
@@ -250,6 +266,11 @@ impl Onboarding {
         }
     }
     pub fn open(&mut self, from: &str) {
+        // What older versions called their pages; their first one is gone.
+        let from = match from {
+            "recompgs" | "login" => Step::Extras.name(),
+            from => from,
+        };
         let resume = Step::ALL.iter().position(|(_, name)| *name == from);
         *self = Self {
             open: true,
@@ -265,8 +286,8 @@ impl Onboarding {
     pub fn open_install(&mut self) {
         self.open(Step::Install.name());
         self.alone = true;
-        self.group_near = Some(false);
         self.has_recompgs = Some(true);
+        self.metadata = Some(Value::Null);
     }
     pub fn close(&mut self) {
         *self = Self {
@@ -298,48 +319,53 @@ impl Onboarding {
         self.decide();
         self.settle();
     }
-    /// Whether this device is in a group, and whether one is near.
-    pub fn around(&mut self, member: bool, near: bool) {
-        self.member = member;
-        if self.group_near.is_none() {
-            self.group_near = Some(near && !member);
-        }
-        self.decide();
-    }
     pub fn sources(&mut self, reply: &Value) {
         let mut sources = reply["sources"].as_array().into_iter().flatten();
         let there = |s: &Value| s["url"] == RECOMPGS && s["accepted"] != false;
         self.has_recompgs = Some(sources.any(there));
         self.decide();
     }
+    /// `metadata.status`; null when it does not come.
+    pub fn metadata(&mut self, reply: Value) {
+        let igdb = igdb(&reply).is_some_and(|source| source["enabled"] != true);
+        self.metadata = Some(if igdb { reply } else { Value::Null });
+        self.decide();
+    }
+    /// Only the answer about the key is missing.
+    pub fn waits_for_metadata(&self) -> bool {
+        self.needs && self.has_recompgs.is_some() && self.metadata.is_none()
+    }
+    /// The host's answer about the keys, and IGDB in it, while it is not connected.
+    pub fn igdb(&self) -> Option<(&Value, &Value)> {
+        let metadata = self.metadata.as_ref()?;
+        Some((metadata, igdb(metadata)?))
+    }
+    /// The key works.
+    pub fn connected(&mut self) {
+        self.metadata = Some(Value::Null);
+    }
     /// The answers took too long: it goes on with those that are there.
     pub fn late(&mut self) {
         self.needs = true;
-        self.group_near.get_or_insert(false);
         self.has_recompgs.get_or_insert(false);
+        self.metadata.get_or_insert(Value::Null);
         self.decide();
         self.settle();
     }
 
     /// The steps, once everything that they depend on is known. They stay as they are.
     fn decide(&mut self) {
-        let (true, Some(near), Some(recompgs)) = (self.needs, self.group_near, self.has_recompgs)
-        else {
-            return;
-        };
-        if !self.open || self.over || !self.steps.is_empty() {
+        let known = self.needs && self.has_recompgs.is_some() && self.metadata.is_some();
+        if !known || !self.open || self.over || !self.steps.is_empty() {
             return;
         }
         let steps = Step::ALL.iter().map(|(step, _)| *step);
         self.steps = steps
             .filter(|step| match step {
                 _ if self.alone => *step == Step::Install,
-                Step::Join => near,
                 Step::Install => !self.left().is_empty(),
-                Step::Recompgs => !recompgs,
-                // Who joins has the others already; who went past that step did not join.
-                Step::Devices => !near || self.resume > 0,
-                Step::Games | Step::Stores | Step::Login => true,
+                Step::Covers => self.igdb().is_some(),
+                _ => true,
             })
             .collect();
         let start = self.steps.iter().position(|s| s.place() >= self.resume);
@@ -375,14 +401,13 @@ impl Onboarding {
         }
         Some(match self.step() {
             None => Page::Looking,
-            Some(Step::Join) => Page::Join,
             Some(Step::Install) if self.apply && !self.by_hand => Page::Install,
             Some(Step::Install) => self.commands().map_or(Page::Install, Page::Command),
             Some(Step::Games) if self.folder.is_some() => Page::Folder,
             Some(Step::Games) => Page::Games,
             Some(Step::Stores) => Page::Stores,
-            Some(Step::Recompgs) => Page::Recompgs,
-            Some(Step::Login) => Page::Login,
+            Some(Step::Covers) => Page::Covers,
+            Some(Step::Extras) => Page::Extras,
             Some(Step::Devices) => self.firewall().map_or(Page::Devices, Page::Firewall),
         })
     }
@@ -396,8 +421,8 @@ impl Onboarding {
     /// What the page before is: a step that has nothing left to do is passed by.
     fn before(&self) -> Option<usize> {
         (0..self.at).rev().find(|at| match self.steps[*at] {
-            Step::Join => !self.member,
             Step::Install => !self.left().is_empty(),
+            Step::Covers => self.igdb().is_some(),
             _ => true,
         })
     }
@@ -406,20 +431,14 @@ impl Onboarding {
     pub fn next(&mut self) -> bool {
         self.note = None;
         self.busy = false;
-        match self.page() {
-            Some(Page::Command(at) | Page::Firewall(at)) => {
-                let id = self.items[at].id.clone();
-                self.passed.insert(id);
-                let more = matches!(self.page(), Some(Page::Command(_) | Page::Devices));
-                if more {
-                    return true;
-                }
+        self.forget();
+        if let Some(Page::Command(at) | Page::Firewall(at)) = self.page() {
+            let id = self.items[at].id.clone();
+            self.passed.insert(id);
+            let more = matches!(self.page(), Some(Page::Command(_) | Page::Devices));
+            if more {
+                return true;
             }
-            // Who does not join connects the others at the end, as on a first device.
-            Some(Page::Join) if !self.member && !self.steps.contains(&Step::Devices) => {
-                self.steps.push(Step::Devices);
-            }
-            _ => {}
         }
         if self.at + 1 >= self.steps.len() {
             return false;
@@ -433,6 +452,7 @@ impl Onboarding {
             return true;
         }
         self.note = None;
+        self.forget();
         if self.folder.take().is_some() {
             return true;
         }
@@ -493,13 +513,27 @@ impl Onboarding {
         }
         false
     }
-    /// This device came into a group: the others are in reach already.
-    pub fn joined(&mut self) -> bool {
-        self.member = true;
-        if self.step() != Some(Step::Join) {
-            return false;
+    /// What was typed goes with its page.
+    fn forget(&mut self) {
+        self.typed = Secrets::default();
+        self.visit += 1;
+    }
+    pub fn offers_recompgs(&self) -> bool {
+        self.has_recompgs != Some(true)
+    }
+    /// The list was added: it is not offered again.
+    pub fn recompgs_added(&mut self) {
+        self.has_recompgs = Some(true);
+        self.recompgs = false;
+    }
+    /// `covers` are the games whose picture is there. One that is shown stays where it is.
+    pub fn deal(&mut self, covers: &[String]) {
+        self.cards.retain(|card| covers.contains(card));
+        for cover in covers {
+            if self.cards.len() < CARDS && !self.cards.contains(cover) {
+                self.cards.push(cover.clone());
+            }
         }
-        self.next()
     }
 }
 
@@ -525,14 +559,17 @@ mod tests {
         ("firewall", "unknown"),
     ];
 
-    fn open(saved: &str, needs: Value, group_near: bool) -> Onboarding {
+    fn open(saved: &str, needs: Value) -> Onboarding {
         let mut o = Onboarding::default();
         o.at_start(&json!(saved));
         assert_eq!(o.page(), Some(Page::Looking));
         o.needs(&needs);
-        o.around(false, group_near);
         o.sources(&json!({"sources": [{"url": "https://other", "accepted": true}]}));
+        o.metadata(keys(false));
         o
+    }
+    fn keys(enabled: bool) -> Value {
+        json!({"keyring": "ok", "sources": [{"id": "igdb", "enabled": enabled}]})
     }
     fn names(o: &Onboarding) -> Vec<&'static str> {
         o.steps.iter().map(|step| step.name()).collect()
@@ -554,46 +591,61 @@ mod tests {
 
     #[test]
     fn a_step_with_nothing_to_do_is_not_there() {
-        let all = ["install", "games", "stores", "recompgs", "login", "devices"];
-        assert_eq!(names(&open("start", needs(true, &IMAGE), false)), all);
+        let all = ["install", "games", "stores", "covers", "extras", "devices"];
+        assert_eq!(names(&open("start", needs(true, &IMAGE))), all);
         // A package has nothing to set up.
-        assert_eq!(names(&open("start", needs(false, &[]), false)), all[1..]);
+        assert_eq!(names(&open("start", needs(false, &[]))), all[1..]);
         let ready = IMAGE.map(|(id, _)| (id, "done"));
-        assert_eq!(names(&open("start", needs(true, &ready), false)), all[1..]);
-        // A second device joins first and has no devices to connect at the end.
-        let second = open("start", needs(true, &IMAGE), true);
-        assert_eq!(
-            names(&second),
-            ["join", "install", "games", "stores", "recompgs", "login"]
-        );
+        assert_eq!(names(&open("start", needs(true, &ready))), all[1..]);
+        // With RecompGS here already, its page has start at login alone, and with a key there is
+        // no page for it.
         let mut has = Onboarding::default();
         has.open(START);
         has.needs(&needs(false, &[]));
-        has.around(true, true);
         has.sources(&json!({"sources": [{"url": RECOMPGS, "accepted": true}]}));
-        assert_eq!(names(&has), ["games", "stores", "login", "devices"]);
+        assert!(has.looking() && has.waits_for_metadata());
+        has.metadata(keys(true));
+        assert_eq!(names(&has), ["games", "stores", "extras", "devices"]);
+        assert!(!has.offers_recompgs());
     }
 
     #[test]
     fn it_goes_on_where_it_was_left() {
-        let o = open("stores", needs(true, &IMAGE), false);
+        let o = open("stores", needs(true, &IMAGE));
         assert_eq!((o.page(), o.progress()), (Some(Page::Stores), (6, 2)));
         // The step it was left at has nothing to do any more: the next one.
-        let o = open("install", needs(false, &[]), false);
+        let o = open("install", needs(false, &[]));
         assert_eq!(o.page(), Some(Page::Games));
     }
 
     #[test]
-    fn who_does_not_join_connects_the_devices_at_the_end() {
-        let mut o = open("start", needs(false, &[]), true);
-        assert_eq!(o.page(), Some(Page::Join));
-        assert!(o.next());
-        assert_eq!(names(&o).last(), Some(&"devices"));
-        let mut o = open("start", needs(false, &[]), true);
-        assert!(o.joined());
-        assert_eq!(o.page(), Some(Page::Games));
-        assert!(!names(&o).contains(&"devices"));
-        assert!(!o.back(), "there is nothing to join any more");
+    fn progress_of_an_older_version_goes_on_where_its_page_went() {
+        for (saved, page) in [
+            ("join", Page::Install),
+            ("recompgs", Page::Extras),
+            ("login", Page::Extras),
+            ("extras", Page::Extras),
+        ] {
+            assert_eq!(
+                open(saved, needs(true, &IMAGE)).page(),
+                Some(page),
+                "{saved}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cover_that_is_shown_keeps_its_place_when_others_come() {
+        let keys = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let mut o = Onboarding::default();
+        o.deal(&keys(&["b"]));
+        o.deal(&keys(&["a", "b", "c", "d"]));
+        assert_eq!(o.cards, ["b", "a", "c"]);
+        // A game that is gone makes room for the next one.
+        o.deal(&keys(&["b", "c", "d"]));
+        assert_eq!(o.cards, ["b", "c", "d"]);
+        o.deal(&[]);
+        assert!(o.cards.is_empty());
     }
 
     #[test]
@@ -603,16 +655,16 @@ mod tests {
             (reply["ok"], reply["code"]) = (json!(false), json!(code));
             reply
         };
-        let mut o = open("start", needs(true, &IMAGE), false);
+        let mut o = open("start", needs(true, &IMAGE));
         o.busy = true;
         assert!(!o.applied(&reply("setup-not-allowed")));
         assert_eq!((o.page(), o.busy), (Some(Page::Install), false));
         assert!(!o.applied(&reply("setup-no-permission")));
         assert_eq!((o.page(), &o.note), (Some(Page::Command(0)), &None));
-        let mut o = open("start", needs(true, &IMAGE), false);
+        let mut o = open("start", needs(true, &IMAGE));
         assert!(!o.applied(&reply("setup-failed")));
         assert!(matches!(o.page(), Some(Page::Command(0))) && o.note.is_some());
-        let mut o = open("start", needs(true, &IMAGE), false);
+        let mut o = open("start", needs(true, &IMAGE));
         let mut ok = needs(true, &IMAGE.map(|(id, _)| (id, "done")));
         ok["ok"] = json!(true);
         assert!(o.applied(&ok) && o.next());
@@ -624,17 +676,11 @@ mod tests {
     fn a_failure_without_a_command_to_show_stays_on_the_page() {
         let mut reply = needs(true, &[("menu", "needed")]);
         reply["items"][0]["commands"] = json!([]);
-        let mut o = open("start", reply.clone(), false);
+        let mut o = open("start", reply.clone());
         (reply["ok"], reply["code"]) = (json!(false), json!("setup-failed"));
         assert!(!o.applied(&reply));
         assert_eq!(o.page(), Some(Page::Install));
         assert!(o.note.is_some());
-    }
-
-    #[test]
-    fn who_did_not_join_still_has_the_devices_after_a_restart() {
-        let o = open("devices", needs(true, &[]), true);
-        assert_eq!(o.page(), Some(Page::Devices));
     }
 
     #[test]
@@ -658,7 +704,7 @@ mod tests {
     fn a_page_of_commands_belongs_to_the_item_that_has_them() {
         let mut reply = needs(true, &IMAGE);
         reply["items"][0]["commands"] = json!([]);
-        let mut o = open("start", reply.clone(), false);
+        let mut o = open("start", reply.clone());
         (reply["ok"], reply["code"]) = (json!(false), json!("setup-failed"));
         assert!(!o.applied(&reply));
         let Some(Page::Command(at)) = o.page() else {
@@ -670,7 +716,7 @@ mod tests {
 
     #[test]
     fn a_flatpak_shows_one_command_after_the_other_and_the_firewall_before_the_devices() {
-        let mut o = open("start", needs(false, &FLATPAK), false);
+        let mut o = open("start", needs(false, &FLATPAK));
         assert_eq!(o.page(), Some(Page::Command(0)));
         // It ran the first one, and the page goes on by itself.
         let mut now = FLATPAK;
@@ -688,7 +734,7 @@ mod tests {
         assert_eq!(o.page(), Some(Page::Devices));
         assert!(!o.next(), "that was the last one");
         // Not now passes one item, not the step.
-        let mut o = open("start", needs(false, &FLATPAK), false);
+        let mut o = open("start", needs(false, &FLATPAK));
         assert!(o.next());
         assert_eq!(o.page(), Some(Page::Command(1)));
         assert!(o.next());
@@ -702,9 +748,10 @@ mod tests {
         o.late();
         assert_eq!(o.page(), Some(Page::Games));
         // A late answer changes no step that is there.
-        o.around(false, true);
         o.needs(&needs(true, &IMAGE));
         assert_eq!(names(&o)[0], "games");
+        o.metadata(keys(false));
+        assert!(!names(&o).contains(&"covers"));
     }
 
     #[test]

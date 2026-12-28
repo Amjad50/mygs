@@ -7,8 +7,8 @@ Kotlin with Jetpack Compose, and a native receiver in Rust. MIT; platform librar
 | `:receiver` | Streaming: decoding, sound, input, USB controllers |
 | `:core` | State shared by the apps: library, group, settings, jobs, questions. No screens |
 | `:ui-common` | Shared look: components, icons, sounds, words |
-| `:phone` | The phone and tablet app, `app.mygs.phone` |
-| `:tv` | MyGS TV (`app.mygs.tv`) and MyGS Launcher (`app.mygs.launcher`), two flavours of one module |
+| `:phone` | The phone and tablet app, `app.mygamestation.phone` |
+| `:tv` | MyGS TV (`app.mygamestation.tv`) and MyGS Launcher (`app.mygamestation.launcher`), two flavours of one module |
 | `native/` | The JNI crate, a member of the root Rust workspace |
 
 ## Build
@@ -28,8 +28,12 @@ rustup target add aarch64-linux-android armv7-linux-androideabi
   `adb shell cmd package compile -m speed-profile -f <package>`, or Android prepares the code only later.
 - `-PmygsTestHooks=true` builds the test hooks in. Release builds have none.
 - `-PmygsUpdates=false` leaves the updater and the install permission out, for a store that updates apps itself. A release build
-  fails when any of it is still in the APK, or when a normal build lacks it. With test hooks, `-PmygsUpdateTest=http://10.0.2.2:8099`
+  fails when any of it is still in the APK or bundle, or when a normal build lacks it. With test hooks, `-PmygsUpdateTest=http://10.0.2.2:8099`
   reads the release list and files from a server on this PC, each under its host's name; debug builds have no public updates.
+- `tools/release.py --play` builds the phone app's bundle for Google Play into `local/dist/play-<version>/`: without the updater, and
+  without the permission and lookups with which game mode stops other apps up to Android 13 (`phone/src/direct/AndroidManifest.xml`).
+  Its own rule (`phone/src/store/AndroidManifest.xml`) keeps the store from offering it to TVs; the command tests that first.
+  The names of the native functions go beside the app in the bundle, for readable crash reports. It needs NDK 29.0.14206865 like every build.
 - Icons and store marks come from `tools/generate_icons.py`.
 
 ## Rules

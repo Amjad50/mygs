@@ -1,7 +1,10 @@
 //! The tray: the host's status, Open MyGS, Start or Stop hosting and Exit MyGS.
 //! StatusNotifierItem over D-Bus
 //! (`ksni`). The status is read from the host every few seconds while the tray is up.
-use crate::i18n::{self, Direction, Language, tr};
+use crate::{
+    i18n::{self, Direction, Language, tr},
+    tray_icon::{self, State},
+};
 use serde_json::Value;
 use tokio::sync::mpsc::Sender;
 
@@ -67,6 +70,7 @@ fn late_watcher_requires_completed_registration_and_disconnect_revokes_it() {
         sender: tokio::sync::mpsc::channel(1).0,
         language: Language::En,
         status: None,
+        light_panel: false,
     };
     assert!(tray.watcher_offline(ksni::OfflineReason::No));
     tray.registration.completed(|| panic!("no watcher"));
@@ -89,6 +93,8 @@ pub struct Tray {
     pub language: Language,
     /// The host's last `status`, `None` while it does not answer.
     pub status: Option<Value>,
+    /// Whether the desktop shows the icon on a light panel.
+    pub light_panel: bool,
 }
 
 impl Tray {
@@ -100,13 +106,13 @@ impl Tray {
 
 /// The status line for the host's `status` reply, in the Tauri tray's words and order.
 pub fn status_line(status: Option<&Value>) -> &'static str {
-    match status {
-        Some(s) if s["stream_game_running"] == true || s["local_game_running"] == true => {
-            tr("MyGS · Game running")
+    match tray_icon::state(status) {
+        State::Playing => tr("MyGS · Game running"),
+        State::Offline => tr("MyGS · Hosting off"),
+        State::Normal if status.is_some_and(|s| s["state"] == "Ready") => {
+            tr("MyGS · Host available")
         }
-        Some(s) if s["hosting_enabled"] == false => tr("MyGS · Hosting off"),
-        Some(s) if s["state"] == "Ready" => tr("MyGS · Host available"),
-        _ => tr("MyGS · Host offline"),
+        State::Normal => tr("MyGS · Host offline"),
     }
 }
 
@@ -147,8 +153,8 @@ impl ksni::Tray for Tray {
     fn title(&self) -> String {
         self.instance.title.into()
     }
-    fn icon_name(&self) -> String {
-        self.instance.app_id.into()
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        tray_icon::pixmaps(tray_icon::state(self.status.as_ref()), self.light_panel)
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {

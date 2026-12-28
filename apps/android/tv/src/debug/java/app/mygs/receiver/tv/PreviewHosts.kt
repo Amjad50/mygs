@@ -182,6 +182,7 @@ internal class PreviewHosts(private val scene:String){
   job("fail-1","download","8","Frost Peak","failed",6*GB,30*GB){put("status","There is not enough space for this game on the drive it was going to")},
   job("fail-2","tool_install","u","umu 1.4.4","failed",store=""){put("last_error_code","update-required")},
   job("fail-3","uninstall","12","Robot Arena","failed"){put("last_error_code","client-required")},
+  job("fail-4","download","11","Paper Town","failed",store="gog"){put("last_error_code","folder-taken")},
   job("stop-1","download","15","Lava Lake","cancelled",GB,4*GB),
   job("done-3","backup","0","Hollow Depths","completed",category="background"))
  private fun deckJobs():ArrayList<JSONObject> =if(scene!="downloads")ArrayList() else arrayListOf(

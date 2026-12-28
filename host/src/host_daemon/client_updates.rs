@@ -227,7 +227,7 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::PermissionsExt;
 
-    const PACKAGE: &str = "app.mygs.tv";
+    const PACKAGE: &str = "app.mygamestation.tv";
 
     fn fixture(dir: &Path, package: &str, code: u64, signer: &str, bytes: &[u8]) -> String {
         let hash = format!("{:x}", Sha256::digest(bytes));
@@ -252,7 +252,7 @@ mod tests {
         fixture(dir.path(), PACKAGE, 2, &signer, b"old");
         let hash = fixture(dir.path(), PACKAGE, 3, &signer, b"new");
         fixture(dir.path(), PACKAGE, 6, &"b".repeat(64), b"other signer");
-        fixture(dir.path(), "app.mygs.phone", 7, &signer, b"phone");
+        fixture(dir.path(), "app.mygamestation.phone", 7, &signer, b"phone");
         std::fs::write(dir.path().join("bad.json"), b"{}").unwrap();
         let path = format!("/mygs/v1/client-updates/{PACKAGE}/info/{signer}/2");
         let reply = serve(dir.path(), "GET", &path);
@@ -393,7 +393,7 @@ mod tests {
         let fresh = fixture(dir.path(), PACKAGE, 3, &signer, b"superseded today");
         let served = fixture(dir.path(), PACKAGE, 4, &signer, b"served");
         let other_signer = fixture(dir.path(), PACKAGE, 1, &other, b"other signer");
-        let phone = fixture(dir.path(), "app.mygs.phone", 1, &signer, b"phone");
+        let phone = fixture(dir.path(), "app.mygamestation.phone", 1, &signer, b"phone");
         // An APK whose description a stopped pass already removed, and one being published.
         let left = fixture(dir.path(), PACKAGE, 1, &signer, b"left");
         let arriving = fixture(dir.path(), PACKAGE, 5, &signer, b"arriving");

@@ -12,10 +12,16 @@ import android.view.ViewGroup
 import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.node.RootForTest
 import androidx.lifecycle.lifecycleScope
 import app.mygs.core.group.GroupController
+import app.mygs.core.group.GroupNative
+import app.mygs.core.group.Screen
 import app.mygs.core.hosts.PairedHost
 import app.mygs.core.library.Game
 import app.mygs.core.library.HostStatus
@@ -25,6 +31,7 @@ import app.mygs.core.library.parseJobs
 import app.mygs.core.settings.ClientSettings
 import app.mygs.core.settings.GameStreamSettings
 import app.mygs.core.settings.HostGameValues
+import app.mygs.core.settings.LauncherSettings
 import app.mygs.core.updates.ClientUpdates
 import app.mygs.receiver.BuildConfig
 import app.mygs.receiver.FeatureResponse
@@ -42,6 +49,7 @@ import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -71,7 +79,7 @@ class UpdateShots {
 
  private fun press(code:Int){for(a in listOf(KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP))window!!.dispatchKeyEvent(KeyEvent(a,code));settle()}
 
- private fun shot(name:String,language:String="en",jobs:Boolean=true,version:String?="0.60.0",status:String?=null,working:Boolean=false,percent:Int=0,session:Int?=null,page:()->String?={null},act:TvApp.()->Unit){
+ private fun shot(name:String,language:String="en",jobs:Boolean=true,version:String?="0.60.0",status:String?=null,working:Boolean=false,percent:Int=0,session:Int?=null,page:()->String?={null},group:GroupNative=PreviewGroup("alone"),act:TvApp.()->Unit){
   val controller=Robolectric.buildActivity(ComponentActivity::class.java)
   controller.get().setTheme(android.R.style.Theme_Material_NoActionBar_Fullscreen)
   val activity=controller.setup().get()
@@ -88,9 +96,9 @@ class UpdateShots {
   val ui=TvUi(Sounds(activity),settings,post)
   val quiet=object:HapticActuator{override val available=false;override val amplitudeControl=false;override fun play(pattern:HapticPattern){};override fun cancel(){}}
   val app=TvApp(ui,TvNav(),model,{ArtCache(activity,model)},{TvPlayer(HapticRouter(quiet){0L},{JSONObject()},{null})},
-   GroupController(PreviewGroup("alone"),"","TV","tv",{post{it.run()}}),{_,_,_->},{},{emptyList()},LocalPadMonitor(),
+   GroupController(group,"","TV","tv",{post{it.run()}}),{_,_,_->},{},{emptyList()},LocalPadMonitor(),
    if(HOME_APP)HomeLists(activity).apply{put("apps",emptyList<HomeApp>());put("inputs",emptyList<HomeInput>())} else null,
-   LauncherReveal(cold=false),"apps",{GameStreamSettings(prefs,prefs,tv=true)},{HostGameValues(it,{_,_,_,_->null},{},{60},post)})
+   LauncherReveal(cold=false),"apps",FirstOpen(prefs,used=true,home=HOME_APP),{GameStreamSettings(prefs,prefs,tv=true)},{HostGameValues(it,{_,_,_,_->null},{},{60},post)})
   val updates=ClientUpdates(activity,activity.lifecycleScope,model,settings,null,TvNotices::update){false}
   fun part(of:String)=Class.forName("app.mygs.core.updates.$of").declaredConstructors.first{it.parameterCount in 1..3}.apply{isAccessible=true}
   if(version!=null)updates.put("published",part("ClientUpdates\$OnlineOffer").newInstance(part("ReleaseFile").newInstance(version,"","")))
@@ -104,6 +112,8 @@ class UpdateShots {
   File(System.getProperty("joinShots")?:"build/join-shots").apply{mkdirs()}.resolve("${if(HOME_APP)"launcher" else "tv"}-$name.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
   updates.close();TvNotices.items.value=emptyList()
   controller.pause().stop().destroy()
+  // The next window opens only while frames run by themselves.
+  ShadowChoreographer.setPaused(false);settle()
  }
 
  /** The start screens: the theme's window picture, Android 12's round mask over the same mark, and the app's own with its light half way. */
@@ -203,11 +213,88 @@ class UpdateShots {
   }
  }
 
+ /** MyGS Launcher's own screensaver: over the page after its time, then the same selection; its row in Settings, in both languages. */
+ private fun ownScreensaver(){
+  fun saver(name:String,act:TvApp.()->Unit)=shot("saver-$name"){
+   saver.used=true;saver.front=true
+   screenActivity!!.lifecycleScope.launch{saver.run({LauncherSettings.saverAfterMs(ui.settings.launcher.saverAfter)}){saverFree(this@shot)}}
+   settle();act()
+  }
+  fun wait(minutes:Long){shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(minutes));settle()}
+  saver("on-downloads"){
+   nav.home(Tab.DOWNLOADS);settle();press(KeyEvent.KEYCODE_DPAD_DOWN);val job="den:j1";assertEquals(job,nav.focus["downloads"])
+   ui.settings.launcher.changeSaverAfter("2m");settle();wait(3)
+   assertTrue("shows",saver.since!=null);assertFalse("the screen is not held",held())
+   assertTrue(saver.key(KeyEvent.KEYCODE_DPAD_CENTER,true,0));assertTrue(saver.key(KeyEvent.KEYCODE_DPAD_CENTER,false,0));settle()
+   assertTrue("ended",saver.since==null);assertEquals(job,nav.focus["downloads"]);assertFalse(nav.inTabs)
+   // The selection is still the live one, not only remembered.
+   press(KeyEvent.KEYCODE_DPAD_UP);assertEquals("update",nav.focus["downloads"])
+   ui.settings.launcher.changeSaverAfter("off");settle();wait(40);assertTrue("Off",saver.since==null)
+  }
+  saver("shown"){wait(6);assertTrue(saver.since!=null)}
+  // The first open never gets it.
+  saver("first-open"){firstOpen.put("step",FirstOpen.Step.SETTINGS);settle();wait(6);assertTrue(saver.since==null);firstOpen.put("step",null)}
+  // The first open of a TV without Android's page: no row for the screensaver.
+  if(HOME_APP)shot("saver-setup-page"){saver.used=true;firstOpen.put("step",FirstOpen.Step.SETTINGS)}
+  if(HOME_APP)for(language in listOf("en","ar"))shot("saver-settings${if(language=="en")"" else "-ar"}",language=language){saver.used=true;nav.home(Tab.SETTINGS);nav.settingsTarget="home" to "home:saver_after"}
+ }
+ /** The first open, in the order things come: what is there, and that the selection stays where it is when something appears. */
+ private fun firstOpen(){
+  class Near(var found:Boolean,scene:String="alone",private val made:GroupNative=PreviewGroup(scene)):GroupNative by made{override fun nearby(dir:String)=if(found)made.nearby(dir) else """{"rows":[]}"""}
+  fun page(name:String,near:Near,language:String="en",act:TvApp.()->Unit)=shot("first-$name",language=language,group=near){
+   // The spinner asks for every frame, as the light in [selectionStays].
+   ShadowChoreographer.setPaused(true);ShadowChoreographer.setFrameDelay(Duration.ofMillis(15))
+   group.start();group.onForeground();firstOpen.put("step",FirstOpen.Step.CONNECT);act()
+  }
+  // The page's waits run on the real clock: short of its 5 seconds, or until [text] is there, or gone.
+  fun soon(){shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));Thread.sleep(200);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));roots(window).forEach{it.measureAndLayoutForTest()}}
+  fun until(text:String,there:Boolean=true){repeat(30){if(shows(text)==there)return;settle()};fail("$text: ${if(there)"never came" else "stayed"}")}
+  for(l in listOf("en","ar")){
+   val end=if(l=="en")"" else "-ar"
+   shot("first-welcome$end",language=l){firstOpen.put("step",FirstOpen.Step.WELCOME)}
+   page("none$end",Near(false),l){until(if(l=="en")"No device found" else "لم يُعثر على أي جهاز")}
+   page("found$end",Near(true,"one"),l){until("Willow");until(if(l=="en")"Skip" else "تخطٍّ")}
+  }
+  page("steps",Near(false)){
+   firstOpen.put("step",FirstOpen.Step.WELCOME);settle();assertEquals("Continue",focused())
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertEquals(FirstOpen.Step.CONNECT,firstOpen.step)
+   assertTrue(nav.goBack());settle();assertEquals(FirstOpen.Step.WELCOME,firstOpen.step);assertEquals("Continue",focused())
+   assertEquals("MyGS TV may exit, MyGS Launcher stays",HOME_APP,nav.goBack());assertEquals(FirstOpen.Step.WELCOME,firstOpen.step)
+  }
+  page("start-none",Near(false)){soon();assertEquals(HOME_APP,shows("Skip"));assertTrue(shows("get.mygamestation.app"))}
+  // A device that comes while Skip is selected does not take the selection, and can be reached and left.
+  val near=Near(false)
+  page("found-later",near){
+   until("No device found");assertEquals("Skip",focused())
+   near.found=true;until("Willow");settle();assertEquals("Skip",focused())
+   press(KeyEvent.KEYCODE_DPAD_UP);assertEquals("Willow",focused())
+   press(KeyEvent.KEYCODE_DPAD_UP);press(KeyEvent.KEYCODE_DPAD_UP);assertEquals("Cabin group",focused())
+   // Gone while selected: Skip has it.
+   near.found=false;until("Willow",false);settle();assertEquals("Skip",focused())
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertEquals(if(HOME_APP)FirstOpen.Step.SETTINGS else null,firstOpen.step)
+  }
+  page("start-found",Near(true)){soon();assertTrue(shows("Willow"));assertEquals(HOME_APP,shows("Skip"))}
+  // MyGS TV: the device found first keeps the selection when Skip comes, and the number's page does not take Skip away.
+  if(!HOME_APP)page("skip-later",Near(true)){
+   soon();settle();assertEquals("Cabin group",focused());until("Skip");settle();assertEquals("Cabin group",focused())
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue(shows("Cancel"));assertTrue(nav.goBack());soon();assertTrue(shows("Skip"))
+   assertEquals(FirstOpen.Step.CONNECT,firstOpen.step)
+  }
+ }
+ private fun nodes()=roots(window).flatMap{it.semanticsOwner.getAllSemanticsNodes(mergingEnabled=true)}
+ private fun SemanticsNode.words()=config.getOrNull(SemanticsProperties.Text).orEmpty().map{it.text}
+ private fun shows(text:String)=nodes().any{text in it.words()}
+ /** The first words of the selected item. */
+ private fun focused()=nodes().firstOrNull{it.config.getOrNull(SemanticsProperties.Focused)==true}?.words()?.firstOrNull()
+ private fun held()=roots(window).any{(it as View).keepScreenOn}
+
  // One test: Compose's main dispatcher outlives Robolectric's per-test looper, so a later test's effects never run.
  @Test fun shots(){
   val downloads:TvApp.()->Unit={nav.home(Tab.DOWNLOADS)}
   val about:TvApp.()->Unit={nav.home(Tab.SETTINGS);nav.settingsTarget="about" to ""}
   selectionStays()
+  firstOpen()
+  ownScreensaver()
   start()
   shot("notice"){TvNotices.update("0.60.0")}
   shot("notice-list"){TvNotices.update("0.60.0");nav.noticesOpen=true}
@@ -242,6 +329,19 @@ class UpdateShots {
    screen.setContent{LanguageRoot("en"){TvRoot(this)}};settle();settle()
    assertEquals("Game 7",libraryShelf!!.tiles[nav.libraryShelf.firstVisibleItemIndex].title.name)
    assertEquals(0,nav.libraryShelf.firstVisibleItemScrollOffset)
+  }
+  // The pressed tile goes as its card comes: the card's button has the focus, not the tab bar, and works at once.
+  shot("devices-asking"){
+   group.start();nav.home(Tab.DEVICES);settle();settle()
+   press(KeyEvent.KEYCODE_DPAD_DOWN);assertTrue("on a nearby device: ${nav.focus["devices"]}",nav.focus["devices"]!!.startsWith("n"))
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("${group.screen}",group.screen is Screen.Asking)
+   assertEquals("asking",nav.focus["group"]);assertFalse("the bar has the focus",nav.inTabs)
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("Cancel: ${group.screen}",group.screen is Screen.Alone)
+   assertFalse("back on the page, the bar has the focus",nav.inTabs)
+   press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue("the same device: ${group.screen}",group.screen is Screen.Asking)
+   // Moved to the bar by the user, it stays there as the page changes.
+   press(KeyEvent.KEYCODE_DPAD_UP);assertTrue(nav.inTabs)
+   group.cancel();settle();assertTrue("taken off the bar",nav.inTabs)
   }
   shot("downloads-empty",jobs=false,act=downloads)
   shot("downloads-ar",language="ar",act=downloads)

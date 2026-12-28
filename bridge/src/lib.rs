@@ -20,6 +20,7 @@ mod setup;
 pub mod sign_in_helper;
 pub mod single_instance;
 pub mod sound;
+pub mod tray_panel;
 pub mod tray_service;
 pub mod tray_state;
 pub mod update;

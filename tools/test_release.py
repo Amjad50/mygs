@@ -128,6 +128,24 @@ class BuildAndStage(unittest.TestCase):
         # Look at arguments, not whole paths: a checkout or target folder may contain the word.
         self.assertFalse(any(str(part) == 'tauri' or 'src-tauri' in str(part) for command in commands for part in command))
 
+    def test_the_play_bundle_is_built_without_the_updater_and_names_no_home_folder(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(release, 'run') as run, patch.dict(os.environ), \
+                patch.object(release, 'android_notices'), patch.object(release, 'signing_env', return_value={'MYGS_ANDROID_KEYSTORE': '/key'}):
+            root = Path(directory)
+            built = root / 'apps/android/phone/build/outputs/bundle/release/phone-release.aab'
+            built.parent.mkdir(parents=True)
+            with zipfile.ZipFile(built, 'w', zipfile.ZIP_DEFLATED) as bundle:
+                bundle.writestr('base/dex/classes.dex', 'clean')
+            release.build_play(root, '1.2.3', root / 'play')
+            self.assertEqual(run.call_args.args[0][2:], ['-PmygsUpdates=false', ':phone:testDebugUnitTest', '--tests',
+                                                         '*ManifestReadinessTest', ':phone:bundleRelease'])
+            self.assertEqual(run.call_args.args[2]['MYGS_ANDROID_KEYSTORE'], '/key')
+            self.assertEqual(sorted(p.name for p in (root / 'play').iterdir()), ['SHA256SUMS', 'mygs-phone-1.2.3.aab'])
+            with zipfile.ZipFile(built, 'w', zipfile.ZIP_DEFLATED) as bundle:
+                bundle.writestr('base/dex/classes.dex', f'{Path.home()}/source')
+            with self.assertRaisesRegex(SystemExit, 'phone-release.aab'):
+                release.build_play(root, '1.2.3', root / 'again')
+
     def test_stage_ships_the_app_its_helper_and_the_host_programs(self):
         from test_package_linux import layer_fixture
         with tempfile.TemporaryDirectory() as directory:

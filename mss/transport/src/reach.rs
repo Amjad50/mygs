@@ -33,7 +33,7 @@ pub struct Reached {
 
 /// How long the saved address has alone before every other hint is tried too.
 pub const SAVED_HEAD_START: Duration = Duration::from_millis(400);
-const MAX_CONNECTS: usize = 16;
+pub(crate) const MAX_CONNECTS: usize = 16;
 const LAN_SEARCH: Duration = Duration::from_millis(1500);
 
 enum Step {

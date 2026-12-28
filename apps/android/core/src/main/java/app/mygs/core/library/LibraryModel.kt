@@ -433,7 +433,7 @@ class LibraryModel(
   if(!frozen)submit{marked.forEach{c->if(feature(c.hostId,"POST",seenPath(c)!!)?.status!=204){seenGames.failed(c.hostId,c.id);update(c.hostId){it.copy(etag=null)}}}}
  }
 
- /** The typed code of the last refused install (403), read by the caller's [install] `done(false)`; null otherwise. */
+ /** The typed code of the last refused install, read by the caller's [install] `done(false)`; null otherwise. */
  @Volatile var installRefusal:String?=null
  /** What a Download waits for: how to answer the page that asked last. */
  private class Install(val body:JSONObject,val launcher:String?,val asked:(LauncherNeeded)->Unit,val done:(Boolean)->Unit)
@@ -478,7 +478,7 @@ class LibraryModel(
   val to=installs.remove(game.copyKey)?:return
   // Pressed again with another answer about the launcher as this one ended: that is a request of its own.
   if(!taken&&to.launcher!=sent.launcher)return install(game,to.launcher,to.asked,to.done)
-  installRefusal=reply?.takeIf{it.status==403}?.json()?.optString("error")
+  installRefusal=reply?.takeIf{it.status==403||it.status==409}?.json()?.optString("error")
   val question=reply?.takeIf{it.status==409}?.json()?.let{e->launcherNeeded(JSONObject().put("code",e.optString("error")).put("launcher",e.optJSONObject("launcher")))}
   if(question!=null&&to.launcher==null)ui{to.asked(question)}
   else ui{to.done(taken)}

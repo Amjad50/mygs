@@ -73,6 +73,18 @@ class LauncherSettingsTest {
   assertEquals("2h",LauncherSettings(prefs).turnOffAfter)
   assertEquals(7_200_000L,LauncherSettings.turnOffMs("2h"));assertEquals(0L,LauncherSettings.turnOffMs("off"))
  }
+ @Test fun theOwnScreensaversTimeIsARowOnlyWhereItIsUsed(){
+  val prefs=FakePrefs();val s=LauncherSettings(prefs)
+  fun rows(own:Boolean)=launcherHomeRows(s,emptyList(),{},ownScreensaver=own).single{it.id=="screensaver"}.rows
+  // Android's page for it is missing there, so its row is too.
+  assertEquals(listOf("home:saver_after","home:oled_mode","home:turn_off"),rows(true).map{it.key})
+  assertEquals(listOf("home:oled_mode","home:turn_off","home:screensaver"),rows(false).map{it.key})
+  @Suppress("UNCHECKED_CAST") val row=rows(true).first() as RowSpec.Pick<String>
+  assertEquals("5m",row.value);assertEquals(LauncherSettings.SAVER_AFTER,row.choices.map{it.value})
+  assertEquals(listOf(0L,2L,5L,10L,15L,30L),row.choices.map{LauncherSettings.saverAfterMs(it.value)/60_000})
+  row.change("10m");s.changeSaverAfter("3m")
+  assertEquals("10m",LauncherSettings(prefs).saverAfter)
+ }
  @Test fun turnOffShowsWhatItIsGiven(){
   // The TV passes Off while MyGS Launcher is not a device admin, whatever is saved.
   val s=LauncherSettings(FakePrefs());s.changeTurnOffAfter("1h")

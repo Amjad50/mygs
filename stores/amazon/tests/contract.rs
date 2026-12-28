@@ -647,6 +647,134 @@ fn a_stopped_download_ends_nile_and_keeps_its_partial_data() {
     );
 }
 
+/// Alpha as an earlier MyGS left it in `MyGS/<store>`, with a file of the player's.
+fn kept_alpha(f: &Fixture) -> (PathBuf, PathBuf) {
+    let library = f.dir.join("Games/MyGS/Store");
+    let folder = library.join("Alpha Quest");
+    fs::create_dir_all(folder.join("bin")).unwrap();
+    fs::write(folder.join("bin/Alpha.exe"), "damaged").unwrap();
+    fs::write(folder.join("fuel.json"), "{}").unwrap();
+    fs::write(folder.join("save"), "mine").unwrap();
+    (library, folder)
+}
+
+fn commands(f: &Fixture) -> Vec<String> {
+    let calls = f.nile_calls().into_iter();
+    calls
+        .map(|call| call[0].as_str().unwrap_or_default().to_owned())
+        .filter(|cmd| ["import", "install", "verify"].contains(&cmd.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_game_an_earlier_mygs_left_is_checked_instead_of_refused() {
+    let parent = tempfile::tempdir().unwrap();
+    let f = fixture(parent.path());
+    sign_in(&f.store);
+    let (library, folder) = kept_alpha(&f);
+    let plan = download(&f, &library);
+    let worker = f.store.job_worker(JobAction::Download).unwrap();
+    let go = || {
+        let input = job(&plan, plan.payload.clone(), false);
+        worker.run(&input, &RecordedProgress::default(), &StopSwitch::default())
+    };
+    // Another game that has the folder keeps it.
+    let other = f.data().join("partial").join(BETA);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, json!({"version": 1, "path": folder}).to_string()).unwrap();
+    assert_eq!(go().unwrap_err().code, codes::FOLDER_TAKEN);
+    fs::remove_file(other).unwrap();
+    // Also an empty one, just made for the other game's first file.
+    let empty = library.join("Alpha Quest");
+    let away = f.dir.join("away");
+    fs::rename(&empty, &away).unwrap();
+    fs::create_dir(&empty).unwrap();
+    fs::create_dir_all(f.data().join("partial")).unwrap();
+    let marker = f.data().join("partial").join(BETA);
+    fs::write(&marker, json!({"version": 1, "path": empty}).to_string()).unwrap();
+    assert_eq!(go().unwrap_err().code, codes::FOLDER_TAKEN);
+    fs::remove_file(marker).unwrap();
+    fs::remove_dir(&empty).unwrap();
+    fs::rename(&away, &empty).unwrap();
+    // Nor is it taken while nile's record cannot be read.
+    let records = f.data().join("nile/installed.json");
+    let readable = fs::read(&records).unwrap();
+    fs::write(&records, "[{").unwrap();
+    assert_eq!(go().unwrap_err().code, codes::FOLDER_TAKEN);
+    fs::write(&records, readable).unwrap();
+    // A crash after nile recorded the game, before the end of its check.
+    f.mark("slow");
+    let crashed = AmazonStore::new(f.data(), f.dir.join("nile"), f.vault.clone());
+    let stop = StopSwitch::default();
+    let input = job(&plan, plan.payload.clone(), false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !f.dir.join("pid").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            // What another MyGS would find on the disk now.
+            assert_eq!(
+                game(&crashed, ALPHA).unwrap().install,
+                InstallState::NotInstalled
+            );
+            stop.0.store(true, Ordering::SeqCst);
+        });
+        let ended = worker.run(&input, &RecordedProgress::default(), &stop);
+        assert!(matches!(ended.unwrap(), JobOutcome::Stopped));
+    });
+    fs::remove_file(f.dir.join("slow")).unwrap();
+    assert_eq!(
+        game(&f.store, ALPHA).unwrap().install,
+        InstallState::NotInstalled
+    );
+    // Another run of nile that writes its older records back during the check.
+    f.mark("linger");
+    let written = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !f.dir.join("recorded").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            fs::write(&records, "[]").unwrap();
+            fs::remove_file(f.dir.join("linger")).unwrap();
+        });
+        go()
+    });
+    assert!(written.is_err(), "no installed game, no success");
+    let before = commands(&f).len();
+    // A check that fails leaves the files, and no installed game.
+    f.mark("nile-fail");
+    assert!(go().is_err());
+    assert_eq!(
+        game(&f.store, ALPHA).unwrap().install,
+        InstallState::NotInstalled
+    );
+    assert!(folder.join("bin/Alpha.exe").exists());
+    fs::remove_file(f.dir.join("nile-fail")).unwrap();
+    assert!(matches!(go().unwrap(), JobOutcome::Completed(_)));
+    assert_eq!(commands(&f)[before..], ["import", "verify"].repeat(2));
+    let alpha = game(&f.store, ALPHA).unwrap();
+    assert_eq!(alpha.install, InstallState::Installed);
+    assert_eq!(alpha.installations[0].path, folder);
+    assert_eq!(fs::read(folder.join("bin/Alpha.exe")).unwrap(), b"game");
+    assert_eq!(fs::read(folder.join("save")).unwrap(), b"mine");
+}
+
+#[test]
+fn a_kept_folder_without_a_whole_game_gets_the_download() {
+    let parent = tempfile::tempdir().unwrap();
+    let f = fixture(parent.path());
+    sign_in(&f.store);
+    let (library, folder) = kept_alpha(&f);
+    fs::remove_file(folder.join("bin/Alpha.exe")).unwrap();
+    let plan = download(&f, &library);
+    let worker = f.store.job_worker(JobAction::Download).unwrap();
+    let input = job(&plan, plan.payload.clone(), false);
+    let ended = worker.run(&input, &RecordedProgress::default(), &StopSwitch::default());
+    assert!(matches!(ended.unwrap(), JobOutcome::Completed(_)));
+    assert_eq!(commands(&f).last().unwrap(), "install");
+    assert_eq!(fs::read(folder.join("save")).unwrap(), b"mine");
+}
+
 #[test]
 fn a_failed_nile_run_is_a_temporary_job_error() {
     let parent = tempfile::tempdir().unwrap();

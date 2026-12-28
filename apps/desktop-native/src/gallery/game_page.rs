@@ -107,6 +107,16 @@ pub const SCENES: &[Scene] = &[
         failed["status"] = json!("Not enough space on this disk");
         r.jobs(json!([failed]));
     }),
+    Scene("game/download-folder-taken", "as", |r| {
+        let mut game = title(3);
+        game["installed"] = json!(false);
+        game["install_capabilities"] = json!(["install"]);
+        page(r, game);
+        let mut taken = job("a", "g03", "failed", 0.);
+        taken["progress"] = json!({});
+        taken["last_error_code"] = json!("folder-taken");
+        r.jobs(json!([taken]));
+    }),
     Scene("game/download-needs-you", "", |r| {
         page(r, title(3));
         let mut waits = job("a", "g03", "needs_owner", 0.42);

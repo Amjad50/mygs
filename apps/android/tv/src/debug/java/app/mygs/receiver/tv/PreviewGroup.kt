@@ -11,7 +11,7 @@ internal class PreviewGroup(private val scene:String):GroupNative{
  private val members=arrayListOf(One(PREVIEW_DEN,"Cedar","computer",true,"192.0.2.3:48200"),One(PREVIEW_DECK,"Maple","computer",true,"192.0.2.16:48200"),
   One("e".repeat(64),"Pocket phone","phone",true),One("f".repeat(64),"A television with a rather long name","tv",false))
   .apply{if(scene=="away")add(One(PREVIEW_BIRCH,"Birch","computer",false,"192.0.2.44:48200"))}
- private var grouped=scene !in setOf("alone","nobody","name","invited","asking","refused","removed")
+ private var grouped=scene !in setOf("alone","one","nobody","name","invited","asking","refused","removed")
  private var group=if(scene=="invited")"Cabin" else "Home"
  private var me="Living room TV"
  private var incoming:JSONObject?=when(scene){
@@ -55,8 +55,13 @@ internal class PreviewGroup(private val scene:String):GroupNative{
  override fun nearby(dir:String)=JSONObject().put("rows",JSONArray(if(scene=="nobody")emptyList<JSONObject>() else listOf(
   JSONObject().put("type","device").put("device_id","1".repeat(64)).put("name","Willow").put("kind","computer"),
   JSONObject().put("type","device").put("device_id","2".repeat(64)).put("name","The tablet that lives in the kitchen").put("kind","tablet"),
-  JSONObject().put("type","group").put("group_id","g2").put("group_name","Cabin").put("devices",3)))).toString()
- override fun ask(dir:String,target:String)=change{outgoing=asking(when(target){"g2"->"Cabin";"1".repeat(64)->"Willow";else->"The tablet that lives in the kitchen"})}
+  JSONObject().put("type","group").put("group_id","g2").put("group_name","Cabin").put("devices",3)).take(if(scene=="one")1 else 3))).toString()
+ override fun ask(dir:String,target:String):String{
+  // The tablet is slow to answer.
+  if(target=="2".repeat(64))Thread.sleep(12_000)
+  return asked(target)
+ }
+ private fun asked(target:String)=change{outgoing=asking(when(target){"g2"->"Cabin";"1".repeat(64)->"Willow";else->"The tablet that lives in the kitchen"})}
  override fun cancel(dir:String,request:String):Boolean{change{outgoing=null};return true}
  override fun decide(dir:String,request:String,pick:Int,groupName:String?)=change{incoming=null;if(pick>=0&&!grouped){grouped=true;groupName?.let{group=it}}}
  override fun leave(dir:String)=change{grouped=false}
