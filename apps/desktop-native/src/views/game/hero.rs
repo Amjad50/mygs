@@ -41,13 +41,13 @@ pub(crate) fn hero_button<'a>(app: &'a App, hero: &Hero, palette: Palette) -> El
         Hero::Choice(_, label, primary) => (label.clone(), None, main(*primary), free),
         Hero::Download { enabled } => {
             let asked = |g: &Game| app.game.asked_for(&g.key()).is_some();
+            let (label, icon) = current(app).map_or((tr("Download"), "download"), fetch_words);
             let icon = if current(app).is_some_and(asked) {
                 "loader-circle"
             } else {
-                "download"
+                icon
             };
-            let label = tr("Download").into();
-            (label, Some(icon), Look::Primary, on(*enabled))
+            (label.into(), Some(icon), Look::Primary, on(*enabled))
         }
         Hero::Needs(label) => (label.clone(), Some("circle-alert"), Look::Primary, None),
         Hero::Choose => {
