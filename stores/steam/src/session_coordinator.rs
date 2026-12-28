@@ -328,6 +328,10 @@ trait Starter: Send + Sync {
         );
         Ok(None)
     }
+    /// Whether the core's app list now holds the game's Cloud rules, which `reference_plan` needs.
+    fn rules_cached(&self, _app: &str, _account: &str) -> bool {
+        false
+    }
     fn start_reference<'a>(
         &'a self,
         app: &'a str,
@@ -347,6 +351,15 @@ trait Starter: Send + Sync {
         target: &'a mut Option<Runtime>,
     ) -> Starting<'a>;
 }
+fn rules_cached(config: &crate::standalone::RuntimeConfig, id: u32) -> bool {
+    let cached = crate::appinfo::read_apps(&config.root, &std::collections::BTreeSet::from([id]));
+    cached.is_ok_and(|apps| {
+        apps.get(&id)
+            .and_then(|app| app.get("ufs"))
+            .and_then(Value::as_object)
+            .is_some_and(|ufs| !ufs.is_empty())
+    })
+}
 fn plan_reference(
     root: &Path,
     config: &crate::standalone::RuntimeConfig,
@@ -355,17 +368,10 @@ fn plan_reference(
     mapping: &crate::core_reference::ReferenceMapping,
     launch: bool,
 ) -> Result<Option<crate::core_reference::ReferencePlan>> {
-    let id = app.parse()?;
-    let cached = crate::appinfo::read_apps(&config.root, &std::collections::BTreeSet::from([id]));
-    let has_rules = cached.is_ok_and(|apps| {
-        apps.get(&id)
-            .and_then(|app| app.get("ufs"))
-            .and_then(Value::as_object)
-            .is_some_and(|ufs| !ufs.is_empty())
-    });
-    if !has_rules {
-        // A cold cache may be filled by sign-in. Only the authenticated core can
-        // confirm Cloud is disabled. If enabled, Retry can use the refreshed rules.
+    if !rules_cached(config, app.parse()?) {
+        // A cold cache may be filled by sign-in. Only the authenticated core can confirm Cloud
+        // is disabled. If enabled, the launch is told so (`reference_rules`) and tries once more
+        // with the refreshed rules.
         return Ok(None);
     }
     if launch {
@@ -439,6 +445,11 @@ impl Starter for AccountStarter {
         let config =
             crate::standalone::RuntimeConfig::from_env()?.for_account_for_app(account, app)?;
         plan_reference(&self.0, &config, app, account, mapping, true)
+    }
+    fn rules_cached(&self, app: &str, account: &str) -> bool {
+        let config = crate::standalone::RuntimeConfig::from_env()
+            .and_then(|config| config.for_account_for_app(account, app));
+        config.is_ok_and(|config| app.parse().is_ok_and(|id| rules_cached(&config, id)))
     }
     fn start_reference<'a>(
         &'a self,
@@ -2246,13 +2257,18 @@ async fn serve_lease(
                     },
                     mapping.compat_data_path.clone(),
                 )?;
-                let capability = runtime
-                    .cloud_capability(&binding)
-                    .await
-                    .map_err(|_| crate::standalone::cloud::setup_at("reference_plan"))?;
-                if capability.state != crate::standalone::cloud::CloudState::Disabled {
-                    return Err(crate::standalone::cloud::setup_at("reference_plan"));
-                }
+                let capability = runtime.cloud_capability(&binding).await;
+                let capability = capability
+                    .ok()
+                    .filter(|c| c.state == crate::standalone::cloud::CloudState::Disabled)
+                    .ok_or_else(|| {
+                        let arrived = state.starter.rules_cached(app, account);
+                        crate::standalone::cloud::setup_at(if arrived {
+                            "reference_rules"
+                        } else {
+                            "reference_plan"
+                        })
+                    })?;
                 status["cloud_disabled"] = json!(true);
                 status["cloud_unsupported"] =
                     json!(capability.reason.as_deref() == Some("cloud_unsupported"));
