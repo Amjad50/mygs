@@ -109,7 +109,7 @@ moves in [design](design.md).
 - MyGS TV is an app for Android TV. MyGS Launcher is the same app as the TV's home screen, with your apps and inputs above your games. Holding Menu on the remote opens Android's settings.
   When a selected button goes away by itself, as Play does while its host is offline, the selection stays on the page and returns to the button with it.
   Where Android has no page to choose a screensaver, as on Google TV, MyGS Launcher starts its own after a time without input, set in Settings › Home. Any button ends it and does nothing else.
-  The screensaver dims after 5 minutes and is black after 10, with only the clock. With OLED mode the clock then moves slowly across the screen from its centre.
+  The screensaver dims after 5 minutes and is black after 10, with only the clock. With OLED mode the clock then moves slowly across the screen from its centre, turns where its text touches an edge, and now and then goes right into a corner.
 - The first time a TV app opens it welcomes you, then shows the groups and devices nearby beside the code to download MyGS.
   Connecting is recommended, not required: MyGS Launcher can skip it at once, MyGS TV after 5 seconds, and a device can be added later in Devices.
   MyGS Launcher then offers four of its settings: the Home button, the screensaver, OLED mode and turning the TV off. Every step can be skipped, and an update never shows them.

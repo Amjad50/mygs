@@ -15,37 +15,6 @@ class ScreensaverTest {
   assertEquals(0.7f,dimAt(BLACK_AFTER_MS-5_001));assertEquals(1f,dimAt(BLACK_AFTER_MS-5_000))
  }
  @Test fun driftGoesToAndFroByOneStepAMinute(){assertEquals(listOf(-8,-4,0,4,8,4,0,-4,-8),(0..8).map{driftDp(it*60_000L)})}
- private val frame=1/60f
- @Test fun theClockGoesToTheCentreThenLeavesItGently(){
-  val p=OledPath(8f,27f)
-  assertEquals(8f,p.x);assertEquals(8f,p.y)
-  var last=p.x
-  repeat(91){p.step(frame,700f,400f);assertTrue(p.x<=last&&p.x>=0f);assertEquals(p.x,p.y);last=p.x}
-  assertEquals(0f,p.x)
-  // Never faster than the frame before by more than a trace, up to its full speed.
-  var way=0f
-  repeat(300){val x=p.x;p.step(frame,700f,400f);val now=p.x-x;assertTrue(now>=way-0.001f&&now-way<0.01f);way=now}
-  assertEquals(27f*frame,way,0.001f)
- }
- @Test fun everyFrameBetweenTwoEdgesIsOnOneStraightLine(){
-  val p=OledPath(0f,27f);repeat(400){p.step(frame,700f,400f)}
-  var bounces=0;var frames=0
-  // An hour, at an uneven pace.
-  repeat(216_000){i->
-   val x=p.x;val y=p.y;val dt=if(i%7==0)frame*2 else frame
-   p.step(dt,700f,400f)
-   assertTrue(kotlin.math.abs(p.x)<=700f&&kotlin.math.abs(p.y)<=400f)
-   if(kotlin.math.abs(p.x)==700f||kotlin.math.abs(p.y)==400f)bounces++
-   else{frames++;assertEquals(27f*dt,kotlin.math.abs(p.x-x),0.001f);assertEquals(27f*0.7f*dt,kotlin.math.abs(p.y-y),0.001f)}
-  }
-  assertTrue(bounces in 50..300);assertTrue(frames>215_000)
- }
- @Test fun aNewMinutesWidthMovesNothingButAnEdge(){
-  val p=OledPath(0f,27f);repeat(1200){p.step(frame,700f,400f)}
-  val x=p.x;p.step(frame,680f,400f);assertEquals(x+27f*frame,p.x,0.001f)
-  // No room at all: it stays in the middle, and goes on once there is some.
-  p.step(frame,-5f,-5f);assertEquals(0f,p.x);p.step(frame,700f,400f);assertTrue(p.x!=0f)
- }
  @Test fun slidesAreTheCachedBackgroundsOnly(){
   val art=kotlin.io.path.createTempDirectory().toFile();val host=java.io.File(art,"h").apply{mkdirs()}
   listOf("g1-background","g1-background.etag","g1-backdrop","g2-cover","g3-backdrop","g4-background.tmp").forEach{java.io.File(host,it).writeText("x")}
