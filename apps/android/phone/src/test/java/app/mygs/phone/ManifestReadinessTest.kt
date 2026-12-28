@@ -4,16 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 
-/** A Chromebook or a tablet without a touchscreen or Wi-Fi must be able to install the phone APK and resize it. */
+/** A Chromebook or a tablet without a touchscreen or Wi-Fi must be able to install our own APK and resize it; a store's build needs the touchscreen. */
 class ManifestReadinessTest {
- private val root=File(System.getProperty("user.dir"))
- // The manifests that merge into the APK (:core and :ui-common are empty).
- private val app=File(root,"src/main/AndroidManifest.xml").readText()
- private val merged=app+File(root,"../receiver/src/main/AndroidManifest.xml").readText()
+ private val app=File(System.getProperty("user.dir"),"src/main/AndroidManifest.xml").readText()
+ // What the build made of every manifest, the libraries' too.
+ private val merged=File(System.getProperty("mergedManifest")!!).readText()
 
- @Test fun no_hardware_feature_is_required() {
+ @Test fun only_a_stores_build_requires_a_feature_and_it_keeps_tvs_out() {
   val features=Regex("<uses-feature[^>]*>").findAll(merged).map{it.value}.toList()
-  for(f in features) assertTrue("required: $f",f.contains("android:required=\"false\""))
+  fun name(f:String)=Regex("android:name=\"([^\"]*)\"").find(f)?.groupValues?.get(1)?:f
+  // A feature without android:required is required.
+  val required=features.filterNot{it.contains("android:required=\"false\"")}.map(::name)
+  assertEquals(if(BuildConfig.UPDATES)emptyList<String>() else listOf("android.hardware.touchscreen"),required)
   // Features a permission or the landscape activity would otherwise imply as required.
   for(name in listOf("touchscreen","wifi","bluetooth","usb.host","screen.landscape"))
    assertTrue("android.hardware.$name is not declared",features.any{it.contains("\"android.hardware.$name\"")})

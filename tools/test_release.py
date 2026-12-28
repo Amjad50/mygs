@@ -137,7 +137,8 @@ class BuildAndStage(unittest.TestCase):
             with zipfile.ZipFile(built, 'w', zipfile.ZIP_DEFLATED) as bundle:
                 bundle.writestr('base/dex/classes.dex', 'clean')
             release.build_play(root, '1.2.3', root / 'play')
-            self.assertEqual(run.call_args.args[0][-2:], ['-PmygsUpdates=false', ':phone:bundleRelease'])
+            self.assertEqual(run.call_args.args[0][2:], ['-PmygsUpdates=false', ':phone:testDebugUnitTest', '--tests',
+                                                         '*ManifestReadinessTest', ':phone:bundleRelease'])
             self.assertEqual(run.call_args.args[2]['MYGS_ANDROID_KEYSTORE'], '/key')
             self.assertEqual(sorted(p.name for p in (root / 'play').iterdir()), ['SHA256SUMS', 'mygs-phone-1.2.3.aab'])
             with zipfile.ZipFile(built, 'w', zipfile.ZIP_DEFLATED) as bundle:

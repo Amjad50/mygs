@@ -32,6 +32,8 @@ rustup target add aarch64-linux-android armv7-linux-androideabi
   reads the release list and files from a server on this PC, each under its host's name; debug builds have no public updates.
 - `tools/release.py --play` builds the phone app's bundle for Google Play into `local/dist/play-<version>/`: without the updater, and
   without the permission and lookups with which game mode stops other apps up to Android 13 (`phone/src/direct/AndroidManifest.xml`).
+  Its own rule (`phone/src/store/AndroidManifest.xml`) keeps the store from offering it to TVs; the command tests that first.
+  The names of the native functions go beside the app in the bundle, for readable crash reports. It needs NDK 29.0.14206865 like every build.
 - Icons and store marks come from `tools/generate_icons.py`.
 
 ## Rules
