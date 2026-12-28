@@ -96,6 +96,19 @@ pub const SCENES: &[Scene] = &[
             ],
         )
     }),
+    Scene("downloads/two-devices", "as", |r| {
+        let proton = |id: &str| {
+            let tool = json!({"kind": "tool_install", "store": "", "game_id": null,
+                "payload": {"release": {"kind": "proton", "version": "10-34"}},
+                "title": "GE-Proton 10-34"});
+            one(id, 0, "completed", tool)
+        };
+        list(r, vec![proton("a"), one("b", 1, "completed", json!({}))]);
+        let there = json!({"jobs": [proton("c"), one("d", 2, "running", json!({}))]});
+        let then = Jobs::Listed("den".into());
+        r.send(Message::Downloads(downloads::Msg::Reply(then, Ok(there))));
+        r.land();
+    }),
     Scene("downloads/long-and-missing", "as", |r| {
         let title = |job: Value| {
             let mut job = job;

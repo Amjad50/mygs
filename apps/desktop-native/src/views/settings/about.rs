@@ -86,7 +86,13 @@ fn lit(app: &App, key: &str) -> bool {
 /// The update's button under the version, where the view draws it.
 pub fn update_items(app: &App, x: f32, top: f32, room: f32) -> Vec<(String, Rect, &'static str)> {
     let buttons = app_update::buttons(app, true);
-    let gaps = (buttons.len() - 1) as f32 * t::SPACE_2;
+    // Only the line stands there while there is nothing to press.
+    let none = if buttons.is_empty() {
+        t::BUTTON_HEIGHT + t::SPACE_2
+    } else {
+        0.
+    };
+    let gaps = buttons.len().saturating_sub(1) as f32 * t::SPACE_2;
     let wide = buttons.iter().map(|b| b.2).sum::<f32>() + gaps;
     let left = x;
     let mut x = x + (room - wide) / 2.;
@@ -99,7 +105,7 @@ pub fn update_items(app: &App, x: f32, top: f32, room: f32) -> Vec<(String, Rect
     let wide = room.min(t::SETUP_WIDTH);
     let rect = Rect::new(
         left + (room - wide) / 2.,
-        top + HERO + UNDER,
+        top + HERO + UNDER - none,
         wide,
         t::ROW_HEIGHT,
     );
@@ -159,6 +165,8 @@ fn set_up(app: &App, p: Palette) -> Element<'_, Message> {
     super::hot(row.view(p, Some(super::press(SET_UP))), SET_UP)
 }
 
+/// A single line is centred by what holds it: iced draws a centred Arabic one outside its box
+/// (`ui::start`).
 pub fn view(app: &App, p: Palette) -> Element<'_, Message> {
     let widths = credits::widths();
     let word = |key: &str| i18n::t(app.language, key);
@@ -200,8 +208,7 @@ pub fn view(app: &App, p: Palette) -> Element<'_, Message> {
         text(word("about.tagline"))
             .size(t::TYPE_20)
             .line_height(text::LineHeight::Relative(1.65))
-            .font(t::FONT_SEMIBOLD)
-            .center(),
+            .font(t::FONT_SEMIBOLD),
         container(
             row![
                 container(
@@ -264,10 +271,10 @@ pub fn view(app: &App, p: Palette) -> Element<'_, Message> {
                             .shaping(text::Shaping::Advanced)
                             .line_height(text::LineHeight::Relative(1.45))
                             .size(t::TYPE_16)
-                            .font(t::FONT_BOLD)
-                            .center(),
+                            .font(t::FONT_BOLD),
                         -t::LINE
                     ))
+                    .center_x(Length::Fill)
                     .padding(iced::Padding::ZERO.top(t::SPACE_2)),
                     text(word(&format!("about.{id}.text")))
                         .width(Length::Fill)
@@ -336,7 +343,7 @@ pub fn view(app: &App, p: Palette) -> Element<'_, Message> {
         let width = (heading + sizes.iter().sum::<f32>() + sizes.len() as f32 * t::SPACE_6)
             .min(available)
             .min(WIDTH);
-        let mut group = column![label("about.sources").width(Length::Fill).center()]
+        let mut group = column![container(label("about.sources")).center_x(Length::Fill)]
             .width(width)
             .spacing(t::SPACE_3)
             .align_x(Center);

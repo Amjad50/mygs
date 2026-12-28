@@ -858,3 +858,39 @@ async fn a_write_refused_for_another_row_goes_again_and_gives_up_in_words() {
     assert_eq!(page.find(key, &d).unwrap().value, 2, "no half state");
     assert!(!page.saves.flush().await, "exit asks");
 }
+
+#[test]
+fn the_flatpak_has_no_rows_about_updates() {
+    let (mut page, d, _) = open("Appearance");
+    let has = |page: &SettingsPage| {
+        let rows = page.rows("Appearance", &d);
+        rows.iter().any(|r| r.key.starts_with("app.update_"))
+    };
+    assert!(has(&page));
+    page.flatpak = true;
+    assert!(!has(&page));
+    let hits = page.search("update channel", &d, true, |g| g.to_owned());
+    assert!(!hits.iter().any(|h| h.key.starts_with("app.update_")));
+}
+
+#[test]
+fn a_desktop_that_does_not_allow_start_at_login_is_named_on_the_row() {
+    let (mut page, mut d, mut host) = open("Appearance");
+    let saved = || Then::Saved(START_AT_LOGIN.into());
+    // It was switched on, and the page shows it so.
+    let (_, next) = page.answer(Then::Autostart, Ok(json!({"enabled": true})), &mut d);
+    serve(&mut page, &mut host, next, &mut d);
+    let refused = Err(json!({"message": "autostart_not_allowed"}));
+    let read = login_stands(&saved(), &refused).expect("it is read again");
+    assert_eq!((read.op, read.payload), ("app.autostart", json!({})));
+    page.reply(saved(), refused);
+    let (_, next) = page.answer(read.then, Ok(json!({"enabled": false})), &mut d);
+    serve(&mut page, &mut host, next, &mut d);
+    assert_eq!(page.find(START_AT_LOGIN, &d).unwrap().value, false);
+    assert_eq!(
+        page.errors[START_AT_LOGIN],
+        "Your desktop did not allow this"
+    );
+    page.reply(saved(), Err(json!({"message": "disk"})));
+    assert_eq!(page.errors[START_AT_LOGIN], save_failed());
+}

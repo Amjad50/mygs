@@ -351,14 +351,16 @@ pub fn about_view<'a>(
     palette: Palette,
 ) -> Element<'a, Message> {
     let line = state_line(app, palette);
+    let button = !buttons(app, true).is_empty();
     let words = text(line.words)
         .size(line.size)
         .line_height(iced::Pixels(line.height))
         .shaping(text::Shaping::Advanced)
-        .color_maybe(line.ink)
-        .width(Length::Fill)
-        .center();
-    column![row_of(app, true, prefix, lit, press, palette), words]
+        .color_maybe(line.ink);
+    let button = button.then(|| row_of(app, true, prefix, lit, press, palette));
+    column![]
+        .extend(button)
+        .push(words)
         .spacing(tokens::SPACE_2)
         .align_x(iced::Alignment::Center)
         .into()

@@ -802,6 +802,7 @@ fn row_of(app: &App, job: Job, now: f64) -> JobRowView<'_> {
     JobRowView {
         art: game.and_then(|g| app.covers.art.get(&g.key())),
         game_title: game.map(|g| g.title.clone()),
+        device: (job.host_id.as_ref()).map(|host| app.library.host_name(host)),
         job: downloads::worded(job, app.language),
         now,
         language: app.language,

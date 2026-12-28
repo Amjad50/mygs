@@ -199,6 +199,29 @@ fn an_install_it_does_not_know_opens_the_page_and_stays_where_it_is() {
     assert_eq!(app.update.step, Step::Idle);
 }
 
+/// Flatpak updates its own packages.
+#[test]
+fn a_package_that_is_updated_elsewhere_neither_looks_nor_offers_to() {
+    let mut app = started(json!({}));
+    app.update.elsewhere = true;
+    let _ = send(&mut app, Msg::Due);
+    let _ = app.update(Message::WindowFocused(true));
+    assert!(!app.update.checking);
+    assert!(buttons(&app, true).is_empty());
+    app.go(Section::Settings);
+    let _ = app.update(Message::Unhover(String::new()));
+    app.settings_page.category = Some("About");
+    let words = texts(app.view());
+    let has = |line: &str| words.iter().any(|w| w == line);
+    assert!(has("Updates come through Flatpak"), "{words:?}");
+    assert!(!has("Check for updates") && !has("Up to date"));
+    let items = prefs::about::update_items(&app, 0., 0., 760.);
+    assert_eq!(items.len(), 1, "only Set up MyGS is there to press");
+    // The new version is there and its old host still runs: the restart is offered.
+    let _ = send(&mut app, Msg::Progress(Ok(json!({"step": "restart"}))));
+    assert_eq!(buttons(&app, true).len(), 1);
+}
+
 /// A package was updated under the open window: the restart is what Downloads opens on, also
 /// when the answer comes after the page and a failed download had the focus before.
 #[test]

@@ -141,11 +141,12 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             run(next)
         }
         Msg::Reply(then, result) => {
+            let back = settings::login_stands(&then, &result);
             if let Some(cause) = app.settings_page.reply(then, result) {
                 // The row shows a fixed word; the cause goes to the log (ENGINEERING.md).
                 mygs_library::log::line("native", &format!("settings: {cause}"));
             }
-            Task::none()
+            run(back.into_iter().collect())
         }
         Msg::Press(key) => {
             app.settings_page.about_focus_visible = false;
