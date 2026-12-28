@@ -28,6 +28,7 @@ moves in [design](design.md).
   An edition or a remaster is a game of its own and stands beside the original.
 - Sorts: For you (the default), title, last played, play time and rating. For you puts the game played last first, then
   scores what you played recently and most. Playable first, on by default, keeps ready games ahead of the rest.
+  While you look at the Library no game changes its place: it moves when you come back to it, sort or filter, or refresh.
 - Filters by source, device, status and play status, with favorites, hidden games, and demos and test versions.
 - Covers, backgrounds and logos come from the stores and, if you add a key, from SteamGridDB and IGDB. You can pick others.
 - The host keeps a play record for each game: play time, last played, your status and rating.

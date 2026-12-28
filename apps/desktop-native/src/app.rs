@@ -535,12 +535,22 @@ impl App {
         let device_action = devices_view::destination(self, &message);
         let back = library_view::host_back(self, &message);
         let page = self.route.selected.is_some() && !library_view::embedded(self);
+        let shelf = self.route.on_shelf() || library_view::embedded(self);
         let before = self.open_window();
         let pressed = windows::pressed(&message);
         let task = self.handle(message);
         // What opens after this line came by itself.
         let opened = pressed && self.window_open();
         library_view::sync_route(self);
+        if !shelf && self.route.on_shelf() {
+            self.library.open();
+        }
+        let read = self.load == Load::Ready
+            && self.downloads.loaded
+            && self.library.members_settled()
+            && !self.library.loading
+            && !self.library.starting;
+        self.library.rests = !self.refreshing && (self.library.rests || read);
         if page && self.route.on_shelf() && !std::mem::take(&mut self.scroll_told) {
             // The list is drawn anew, from its start, and nothing takes it to where it was.
             self.shelf_scroll.remove(&self.route.section.focus_key());
