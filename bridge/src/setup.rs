@@ -1,7 +1,7 @@
 //! What an install leaves to set up: `setup.needs` lists it and `setup.apply` does it. The
 //! AppImage goes to a fixed place and into the app menu; it and the tar add the controller rule;
 //! these and the packages open the firewall, all with one question for the password. A Flatpak cannot do any of this: its host lists commands to copy.
-use crate::bridge::{home, quote, repoint_entries, write_entry};
+use crate::bridge::{exec_program, home, quote, repoint_entries, write_entry};
 use crate::update::{Kind, current_kind, exclusive};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -12,7 +12,8 @@ use std::process::{Command, Stdio};
 /// The rule goes to root as these bytes, so no file that others can change is trusted.
 const RULE: &str = include_str!("../../packaging/udev/70-mygs-controllers.rules");
 const ENTRY: &str = "app.mygs.desktop.desktop";
-/// Runs as root: the rule on its input when `$1` is `rule`, then the ports for the firewall `$2`.
+/// Runs as root: the rule on its input when `$1` is `rule`, then the ports for the firewall
+/// `$2`, and the zones that take them beside firewalld's default one.
 const AS_ROOT: &str = r#"
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -33,8 +34,13 @@ if [ "$1" = rule ]; then
 fi
 case $2 in
 	firewalld)
-		firewall-cmd --quiet --permanent --add-port="$3/udp" --add-port="$4/udp" &&
-			firewall-cmd --quiet --reload || failed=1
+		port=$3 media=$4
+		shift 4
+		for zone in "" "$@"; do
+			firewall-cmd --quiet --permanent ${zone:+"--zone=$zone"} \
+				--add-port="$port/udp" --add-port="$media/udp" || failed=1
+		done
+		firewall-cmd --quiet --reload || failed=1
 		;;
 	ufw)
 		ufw allow "$3/udp" comment MyGS >/dev/null &&
@@ -57,6 +63,8 @@ struct Seen {
     controllers: bool,
     /// The firewall, and whether it lets the ports in, if it tells that without a question.
     wall: Option<(Wall, Option<bool>)>,
+    /// The zones of the connections in use that are not firewalld's default one.
+    zones: Vec<String>,
     ports: [u16; 2],
 }
 
@@ -79,25 +87,73 @@ fn opens(device: &str) -> bool {
         .is_ok()
 }
 
-fn wall(ports: [u16; 2]) -> Option<(Wall, Option<bool>)> {
+/// The network devices that lead out, from the kernel's list of routes.
+fn leading_out(routes: &str) -> Vec<&str> {
+    let fields = routes.lines().map(|line| line.split_whitespace());
+    fields
+        .filter_map(|mut fields| Some((fields.next()?, fields.next()?)))
+        .filter(|(_, destination)| *destination == "00000000")
+        .map(|(device, _)| device)
+        .collect()
+}
+
+/// The zones of the connections in use, without the default one.
+fn zones() -> Vec<String> {
+    let ask = |question: &str| {
+        let out = Command::new("firewall-cmd").arg(question).output().ok()?;
+        let zone = String::from_utf8(out.stdout).ok()?.trim().to_owned();
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_/".contains(c);
+        (out.status.success() && !zone.is_empty() && zone.chars().all(plain)).then_some(zone)
+    };
+    let default = ask("--get-default-zone");
+    let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+    let mut zones: Vec<_> = leading_out(&routes)
+        .into_iter()
+        .filter_map(|device| ask(&format!("--get-zone-of-interface={device}")))
+        .filter(|zone| Some(zone) != default.as_ref())
+        .collect();
+    zones.sort();
+    zones.dedup();
+    zones
+}
+
+fn zone_option(zone: &str) -> String {
+    match zone {
+        "" => String::new(),
+        zone => format!(" --zone={zone}"),
+    }
+}
+
+fn wall(ports: [u16; 2]) -> (Option<(Wall, Option<bool>)>, Vec<String>) {
     let runs = |unit| succeeds(&["systemctl", "--quiet", "is-active", unit]) == Some(true);
     if runs("firewalld") {
         // Where it would ask for a password to tell, it is not asked.
         let me = std::process::id().to_string();
-        let action = "org.fedoraproject.FirewallD1.config.info";
-        let tells = succeeds(&["pkcheck", "--action-id", action, "--process", &me]);
-        let open = (tells == Some(true)).then(|| {
-            ports.iter().all(|port| {
-                let query = format!("--query-port={port}/udp");
-                succeeds(&["firewall-cmd", "--quiet", &query]) == Some(true)
-            }) || succeeds(&["firewall-cmd", "--quiet", "--query-service=mygs"]) == Some(true)
+        let tells = |action: &str| {
+            let action = format!("org.fedoraproject.FirewallD1.{action}");
+            succeeds(&["pkcheck", "--action-id", &action, "--process", &me]) == Some(true)
+        };
+        let zones = if tells("info") { zones() } else { Vec::new() };
+        let has = |zone: &str, query: &str| {
+            let zone = format!("--zone={zone}");
+            let mut command = vec!["firewall-cmd", "--quiet", query];
+            command.extend((zone != "--zone=").then_some(zone.as_str()));
+            succeeds(&command) == Some(true)
+        };
+        let open = tells("config.info").then(|| {
+            std::iter::once("")
+                .chain(zones.iter().map(String::as_str))
+                .all(|zone| {
+                    let port = |port| has(zone, &format!("--query-port={port}/udp"));
+                    ports.iter().all(port) || has(zone, "--query-service=mygs")
+                })
         });
-        return Some((Wall::Firewalld, open));
+        return (Some((Wall::Firewalld, open)), zones);
     }
     // Its service also runs while ufw is off, and only root reads its rules.
     let on = std::fs::read_to_string("/etc/ufw/ufw.conf")
         .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes"));
-    (on && runs("ufw")).then_some((Wall::Ufw, None))
+    ((on && runs("ufw")).then_some((Wall::Ufw, None)), Vec::new())
 }
 
 async fn ports() -> [u16; 2] {
@@ -112,10 +168,14 @@ async fn ports() -> [u16; 2] {
 
 async fn seen() -> Result<Seen> {
     let ports = ports().await;
-    Ok(tokio::task::spawn_blocking(move || Seen {
-        controllers: opens("/dev/uinput") && opens("/dev/uhid"),
-        wall: wall(ports),
-        ports,
+    Ok(tokio::task::spawn_blocking(move || {
+        let (wall, zones) = wall(ports);
+        Seen {
+            controllers: opens("/dev/uinput") && opens("/dev/uhid"),
+            wall,
+            zones,
+            ports,
+        }
     })
     .await?)
 }
@@ -129,17 +189,33 @@ fn entry() -> PathBuf {
     crate::bridge::applications().join(ENTRY)
 }
 
-/// Whether the menu starts `image` at its place. An entry that starts another kind of install is
-/// not ours to replace.
-fn in_menu(image: &Path, home: &Path) -> bool {
-    let Ok(entry) = std::fs::read_to_string(entry()) else {
-        return false;
+/// Whether the menu starts `image`, by our entry or by one the person made. An entry of ours that
+/// starts another kind of install is not ours to replace.
+fn in_menu(image: &Path) -> bool {
+    let other = std::fs::read_to_string(entry()).is_ok_and(|entry| {
+        !entry
+            .lines()
+            .any(|line| line.starts_with("Exec=") && line.contains(".AppImage"))
+    });
+    let real = |path: &Path| path.canonicalize().ok();
+    let starts = |entry: &str| {
+        let exec = entry.lines().find_map(|line| line.strip_prefix("Exec="));
+        let program = exec.and_then(exec_program).map(|(program, _)| program);
+        let shown = |line| !matches!(line, "NoDisplay=true" | "Hidden=true");
+        program.is_some_and(|p| {
+            p == image || (p.is_absolute() && real(&p).is_some_and(|p| Some(p) == real(image)))
+        }) && entry.lines().all(shown)
     };
-    let exec = format!("Exec={}", quote(&image.to_string_lossy()));
-    let ours = entry
-        .lines()
-        .any(|line| line.starts_with("Exec=") && line.contains(".AppImage"));
-    !ours || (image == place(home) && entry.lines().any(|line| line == exec))
+    let entries = std::fs::read_dir(crate::bridge::applications());
+    other
+        || entries.into_iter().flatten().flatten().any(|file| {
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            // The shortcuts of games start it too.
+            name.ends_with(".desktop")
+                && !name.starts_with("mygs-play-")
+                && std::fs::read_to_string(file.path()).is_ok_and(|entry| starts(&entry))
+        })
 }
 
 /// The installed tree: `share` has the rule and the menu entry, and the icon is beside it.
@@ -157,11 +233,11 @@ fn item(id: &str, state: &str, commands: &[(&str, String)], after: &str) -> Valu
 }
 
 /// The items of an install of `kind`, in the order they are shown.
-fn items(kind: &Kind, seen: &Seen, home: &Path, tree: &Path) -> Vec<Value> {
+fn items(kind: &Kind, seen: &Seen, tree: &Path) -> Vec<Value> {
     let state = |done: bool| if done { "done" } else { "needed" };
     let mut items = Vec::new();
     match kind {
-        Kind::AppImage(image) => items.push(item("menu", state(in_menu(image, home)), &[], "none")),
+        Kind::AppImage(image) => items.push(item("menu", state(in_menu(image)), &[], "none")),
         Kind::Tar(_) | Kind::Package(_) => {}
         Kind::Other => return items,
     }
@@ -185,10 +261,17 @@ fn items(kind: &Kind, seen: &Seen, home: &Path, tree: &Path) -> Vec<Value> {
     let [port, media] = seen.ports;
     if let Some((wall, open)) = seen.wall {
         let command = match wall {
-            Wall::Firewalld => format!(
-                "sudo firewall-cmd --permanent --add-port={port}/udp --add-port={media}/udp && \
-                 sudo firewall-cmd --reload"
-            ),
+            Wall::Firewalld => std::iter::once("")
+                .chain(seen.zones.iter().map(String::as_str))
+                .map(|zone| {
+                    let zone = zone_option(zone);
+                    format!(
+                        "sudo firewall-cmd --permanent{zone} --add-port={port}/udp \
+                         --add-port={media}/udp && "
+                    )
+                })
+                .chain(["sudo firewall-cmd --reload".into()])
+                .collect(),
             Wall::Ufw => format!("sudo ufw allow {port}/udp && sudo ufw allow {media}/udp"),
         };
         let label = match wall {
@@ -203,7 +286,7 @@ fn items(kind: &Kind, seen: &Seen, home: &Path, tree: &Path) -> Vec<Value> {
 
 async fn read() -> Result<Vec<Value>> {
     let (kind, seen) = (current_kind(), seen().await?);
-    Ok(items(&kind, &seen, &home(), &tree()?))
+    Ok(items(&kind, &seen, &tree()?))
 }
 
 /// `{ok, apply, items: [{id, state, commands, after}]}`. `apply`: `setup.apply` does them here.
@@ -231,7 +314,7 @@ pub(crate) async fn apply(payload: &Value) -> Result<Value> {
         "Unknown set-up item"
     );
     let (kind, seen) = (current_kind(), seen().await?);
-    let listed = items(&kind, &seen, &home(), &tree()?);
+    let listed = items(&kind, &seen, &tree()?);
     let wants = |id: &str| {
         asked.iter().any(|asked| asked == id)
             && listed
@@ -243,7 +326,7 @@ pub(crate) async fn apply(payload: &Value) -> Result<Value> {
         .wall
         .filter(|_| wants("firewall"))
         .map(|(wall, _)| wall);
-    let ports = seen.ports;
+    let (ports, zones) = (seen.ports, seen.zones);
     let done = tokio::task::spawn_blocking(move || -> Result<()> {
         if let Kind::AppImage(image) = &kind
             && menu
@@ -251,7 +334,7 @@ pub(crate) async fn apply(payload: &Value) -> Result<Value> {
             install(image, &home(), &tree()?).context("setup-failed")?;
         }
         if rule || wall.is_some() {
-            as_root(Path::new("pkexec"), rule, wall, ports)?;
+            as_root(Path::new("pkexec"), rule, wall, ports, &zones)?;
         }
         Ok(())
     })
@@ -285,7 +368,10 @@ fn install(image: &Path, home: &Path, tree: &Path) -> Result<()> {
         if std::fs::rename(image, &place).is_err() {
             // On another disk: a whole copy first, then the old one goes.
             let mut copy = tempfile::NamedTempFile::new_in(folder)?;
-            std::io::copy(&mut std::fs::File::open(image)?, &mut copy)?;
+            let mut old = std::fs::File::open(image)?;
+            std::io::copy(&mut old, &mut copy)?;
+            // By its size and time an old file that stays is known as this one.
+            copy.as_file().set_modified(old.metadata()?.modified()?)?;
             copy.as_file().sync_all()?;
             copy.persist(&place)?;
             if let Err(error) = std::fs::remove_file(image) {
@@ -322,7 +408,13 @@ fn install(image: &Path, home: &Path, tree: &Path) -> Result<()> {
 }
 
 /// The system asks the person for the password and runs `AS_ROOT`.
-fn as_root(pkexec: &Path, rule: bool, wall: Option<Wall>, ports: [u16; 2]) -> Result<()> {
+fn as_root(
+    pkexec: &Path,
+    rule: bool,
+    wall: Option<Wall>,
+    ports: [u16; 2],
+    zones: &[String],
+) -> Result<()> {
     let wall = match wall {
         Some(Wall::Firewalld) => "firewalld",
         Some(Wall::Ufw) => "ufw",
@@ -332,6 +424,7 @@ fn as_root(pkexec: &Path, rule: bool, wall: Option<Wall>, ports: [u16; 2]) -> Re
         .args(["--disable-internal-agent", "/bin/sh", "-c", AS_ROOT])
         .args(["mygs-setup", if rule { "rule" } else { "none" }, wall])
         .args(ports.map(|port| port.to_string()))
+        .args(zones)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -373,16 +466,16 @@ mod tests {
 
     #[test]
     fn each_install_lists_only_what_it_leaves_open() {
-        let home = tempfile::tempdir().unwrap();
         let tree = Path::new("/home/x/it's/build");
         let mut seen = Seen {
             controllers: false,
             wall: Some((Wall::Ufw, None)),
+            zones: Vec::new(),
             ports: [5000, 5007],
         };
-        let image = Kind::AppImage(home.path().join("Downloads/MyGS.AppImage"));
+        let image = Kind::AppImage("/nowhere/MyGS.AppImage".into());
         let tar = Kind::Tar("/x".into());
-        let list = |kind: &Kind, seen: &Seen| items(kind, seen, home.path(), tree);
+        let list = |kind: &Kind, seen: &Seen| items(kind, seen, tree);
         assert_eq!(
             states(&list(&image, &seen))[1..],
             ["controller-rule needed", "firewall unknown"]
@@ -406,7 +499,24 @@ mod tests {
         let package = Kind::Package(Package::Deb);
         assert_eq!(list(&package, &seen), [] as [Value; 0]);
         (seen.controllers, seen.wall) = (false, Some((Wall::Firewalld, Some(false))));
-        assert_eq!(states(&list(&package, &seen)), ["firewall needed"]);
+        let closed = list(&package, &seen);
+        assert_eq!(states(&closed), ["firewall needed"]);
+        let command = |items: &[Value]| items[0]["commands"][0]["command"].to_string();
+        assert!(!command(&closed).contains("--zone"));
+        seen.zones = vec!["home".into()];
+        let both = command(&list(&package, &seen));
+        assert!(both.contains("--permanent --add-port=5000/udp"), "{both}");
+        assert!(both.contains("--zone=home --add-port=5000/udp"), "{both}");
+    }
+
+    #[test]
+    fn the_connections_that_lead_out_come_from_the_routes() {
+        let routes = "Iface\tDestination\tGateway\tFlags\n\
+                      wlan0\t00000000\t0101A8C0\t0003\n\
+                      docker0\t000011AC\t00000000\t0001\n\
+                      eth0\t00000000\t0101A8C0\t0003\n";
+        assert_eq!(leading_out(routes), ["wlan0", "eth0"]);
+        assert_eq!(leading_out(""), [""; 0]);
     }
 
     /// `body` as pkexec, with `$0`'s folder to write to.
@@ -426,10 +536,10 @@ mod tests {
             ("cat >/dev/null; exit 1", "setup-failed"),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let error = as_root(&fake(dir.path(), body), true, None, [1, 2]).unwrap_err();
+            let error = as_root(&fake(dir.path(), body), true, None, [1, 2], &[]).unwrap_err();
             assert_eq!(error.to_string(), code, "{error:#}");
         }
-        let gone = as_root(Path::new("/nowhere/pkexec"), true, None, [1, 2]).unwrap_err();
+        let gone = as_root(Path::new("/nowhere/pkexec"), true, None, [1, 2], &[]).unwrap_err();
         assert_eq!(gone.to_string(), "setup-no-permission");
     }
 
@@ -438,9 +548,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let body = r#"here=$(dirname "$0"); cat >"$here/rule"; shift 4; echo "$@" >"$here/said""#;
         let pkexec = fake(dir.path(), body);
-        as_root(&pkexec, true, Some(Wall::Firewalld), [5000, 5007]).unwrap();
+        let zones = ["home".to_owned()];
+        as_root(&pkexec, true, Some(Wall::Firewalld), [5000, 5007], &zones).unwrap();
         let read = |file: &str| std::fs::read_to_string(dir.path().join(file)).unwrap();
         assert_eq!(read("rule"), RULE);
-        assert_eq!(read("said"), "mygs-setup rule firewalld 5000 5007\n");
+        assert_eq!(read("said"), "mygs-setup rule firewalld 5000 5007 home\n");
     }
 }
