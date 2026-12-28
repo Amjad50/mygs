@@ -6,13 +6,15 @@ import { detectPlayingAccount } from "./identity";
 import { randomInt } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { appId, toGame, type AppInfo } from "./metadata";
+import { appId, depotLenders, toGame, type AppInfo } from "./metadata";
 import { SafeError, StateStore, type Session } from "./storage";
 import type { ContentSource } from "./installer";
 import { reconcileRegistration } from "./registration";
 import { Consent } from "./consent";
 import { bounded, RequestBudget, requestError } from "./request-budget";
 export { bounded } from "./request-budget";
+const NO_METADATA = "Steam app metadata is unavailable";
+
 export class SteamNetwork implements ContentSource {
   private user: any;
   private session?: Session;
@@ -448,7 +450,27 @@ export class SteamNetwork implements ContentSource {
     await this.ensure(signal);
     return this.user.getOwnedDepots().map(String) as string[];
   }
+  /** An app's public metadata. One without a build of its own has the build of the app that its
+   * depots come from (a demo made of the full game's files), so it is installed, checked and
+   * updated like any other. */
   async appInfo(id: string, signal?: AbortSignal): Promise<AppInfo> {
+    const info = await this.ownInfo(id, signal);
+    if (info.depots?.branches?.public?.buildid) return info;
+    const builds: number[] = [];
+    for (const lender of depotLenders(info)) {
+      const lent = await this.ownInfo(lender, signal).catch((error) => {
+        if (error instanceof SafeError && error.message === NO_METADATA) return undefined;
+        throw error;
+      });
+      builds.push(Number(lent?.depots?.branches?.public?.buildid) || 0);
+    }
+    // shortcut: of several lenders only the newest build counts; compare manifests if one needs more.
+    const build = Math.max(0, ...builds);
+    if (!build) return info;
+    const branches = { ...info.depots.branches, public: { buildid: String(build) } };
+    return { ...info, depots: { ...info.depots, branches } };
+  }
+  private async ownInfo(id: string, signal?: AbortSignal): Promise<AppInfo> {
     await this.ensure(signal);
     id = appId(id);
     const cached = this.user.picsCache.apps[id]?.appinfo;
@@ -458,7 +480,7 @@ export class SteamNetwork implements ContentSource {
       { signal: this.requestSignal(signal) },
     );
     const info = response.apps[id]?.appinfo;
-    if (!info) throw new SafeError("Steam app metadata is unavailable");
+    if (!info) throw new SafeError(NO_METADATA);
     return info;
   }
   async manifest(

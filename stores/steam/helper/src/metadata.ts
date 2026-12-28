@@ -98,6 +98,16 @@ export function sharedDepotReferences(
       supports(depot.config, platform, arch, language),
   );
 }
+/** The apps whose manifests an app's own depots use. Shared redistributables do not count. */
+export function depotLenders(info: AppInfo) {
+  const lenders = (Object.values(info.depots || {}) as AppInfo[])
+    .filter(
+      (depot) =>
+        depot?.depotfromapp && !depot.manifests?.public && Number(depot.sharedinstall || 0) !== 1,
+    )
+    .map((depot) => appId(String(depot.depotfromapp)));
+  return [...new Set(lenders)];
+}
 export async function resolveDepots(
   id: string,
   info: AppInfo,

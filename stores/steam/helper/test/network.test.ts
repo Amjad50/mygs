@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import SteamUser from "steam-user";
 import { SteamNetwork } from "../src/network";
 import { SafeError } from "../src/errors";
+import { toGame } from "../src/metadata";
 import { StateStore, eventually } from "./state-fixture";
 const require = createRequire(import.meta.url);
 const SteamCrypto = require("@doctormckay/steam-crypto");
@@ -697,6 +698,56 @@ test("a resume that Steam never answers gives up before the host's call limit an
     });
   } finally {
     await f.close();
+  }
+});
+
+test("a demo made of another game's depots has that game's build", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mygs-steam-lent-"));
+  try {
+    const network = new SteamNetwork(await StateStore.open(root));
+    network.ensure = async () => {};
+    const lent = (from: string) => ({ config: {}, depotfromapp: from });
+    const app = (depots: any) => ({
+      appinfo: { common: { type: "demo", name: "Fixture" }, depots },
+    });
+    const own = (gid: string) => ({ manifests: { public: { gid } } });
+    const build = (id: string) => ({ public: { buildid: id } });
+    const apps: any = {
+      "219": app({ "221": lent("220"), "389": lent("380") }),
+      "220": app({ "221": own("11"), branches: build("700") }),
+      "380": app({ "389": own("12"), branches: build("650") }),
+      // Its own build stands, also beside a borrowed depot.
+      "300": app({ "221": lent("220"), branches: build("5") }),
+      // Redistributables are no part of a game's version.
+      "400": app({ "228981": { ...lent("228980"), sharedinstall: "1" } }),
+      // Steam does not describe the app it borrows from.
+      "500": app({ "999": lent("998") }),
+    };
+    const asked: number[] = [];
+    Object.assign(network, {
+      user: {
+        picsCache: { changenumber: 1, apps },
+        getProductInfo: async (ids: number[]) => {
+          asked.push(...ids);
+          return { apps: {} };
+        },
+        logOff() {},
+      },
+    });
+    const version = async (id: string) =>
+      toGame(id, await network.appInfo(id))!.available_version;
+    expect(await version("219")).toBe("700");
+    expect(await version("300")).toBe("5");
+    expect(await version("400")).toBe("");
+    expect(await version("500")).toBe("");
+    expect(asked).toEqual([998]);
+    // Steam's own cached answer is not changed.
+    expect(apps["219"].appinfo.depots.branches).toBeUndefined();
+    // The game it borrows from is updated, so the demo is too.
+    apps["220"] = app({ branches: build("701") });
+    expect(await version("219")).toBe("701");
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
