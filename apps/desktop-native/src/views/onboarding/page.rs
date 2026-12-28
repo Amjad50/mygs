@@ -411,11 +411,21 @@ fn games(app: &App, p: Palette) -> Shown<'_> {
     let o = &app.onboarding;
     let here = here(app).into_iter().map(|at| &app.library.games[at]);
     let here: Vec<_> = here.collect();
-    let count = here.len();
     let mut sources: Vec<String> = Vec::new();
     for game in &here {
         let name = game.source_name().to_owned();
         if !sources.contains(&name) {
+            sources.push(name);
+        }
+    }
+    let mut count = here.len();
+    // Once signed in, the library lists them.
+    let views = accounts::views(app);
+    let signed_in = |store: &str| views.iter().any(|v| v.store == store && v.signed_in);
+    for (store, games) in o.unnamed().filter(|(store, _)| !signed_in(store)) {
+        count += games;
+        let name = crate::state::titles::source_name(store).to_owned();
+        if games > 0 && !sources.contains(&name) {
             sources.push(name);
         }
     }
@@ -425,7 +435,7 @@ fn games(app: &App, p: Palette) -> Shown<'_> {
             "Looking in {folder}",
             &[("folder", folder)],
         ))
-    } else if count == 0 && library::waiting(app) {
+    } else if count == 0 && (o.seeks || library::waiting(app)) {
         wait(tr("Looking for games").into())
     } else if count == 0 {
         (Some(Space::new().into()), tr("No games yet").to_owned())
@@ -535,6 +545,9 @@ fn store_cards(app: &App, p: Palette) -> Element<'_, Message> {
     let gaps = tokens::SPACE_4 * (stores.len() - 1) as f32;
     let room = app.window_size.width - 2. * tokens::SPACE_6 - gaps;
     let width = (room / stores.len() as f32).min(tokens::SETUP_STORE);
+    let left = |store: &AccountView| app.onboarding.waits_for(&store.store);
+    // The cards stay equally high, also after a sign-in.
+    let any = stores.iter().any(|store| left(&store.view) > 0);
     let cards = stores.into_iter().map(|Store { key, view }| {
         let state: Element<'_, Message> = if view.signed_in {
             row![
@@ -557,9 +570,21 @@ fn store_cards(app: &App, p: Palette) -> Element<'_, Message> {
                 None => button,
             }
         };
+        let name = words(view.store_name.clone(), tokens::TYPE_14, p.fg).font(tokens::FONT_BOLD);
+        let mut name = column![name]
+            .spacing(tokens::SPACE_1)
+            .align_x(Alignment::Center);
+        if any {
+            let games = Some(left(&view)).filter(|n| *n > 0 && !view.signed_in);
+            let line =
+                games.map(|n| crate::i18n::count(n, "1 game on this PC", "{n} games on this PC"));
+            // An empty line has no height of its own.
+            let line = line.unwrap_or_else(|| "\u{a0}".into());
+            name = name.push(words(line, tokens::TYPE_12, p.muted));
+        }
         let card = column![
             cover::source_mark(&view.logo, tokens::SETUP_MARK),
-            words(view.store_name.clone(), tokens::TYPE_14, p.fg).font(tokens::FONT_BOLD),
+            name,
             container(state).center_y(tokens::BUTTON_HEIGHT)
         ]
         .spacing(tokens::SPACE_4)
