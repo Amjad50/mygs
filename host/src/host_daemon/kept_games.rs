@@ -170,7 +170,9 @@ fn search(shared: &Arc<Shared>, changed: bool) {
     // Waits for the reload: never call it on one of the runtime's own threads.
     let reload = Arc::new(move || {
         if let Some(shared) = weak.upgrade() {
-            runtime.block_on(super::stores::reload_library(&shared, "kept-games"));
+            wait_for(&runtime, LIMIT, async move {
+                super::stores::reload_library(&shared, "kept-games").await;
+            });
         }
     });
     std::thread::spawn(move || {
@@ -189,6 +191,17 @@ fn search(shared: &Arc<Shared>, changed: bool) {
         }
         drop(search);
     });
+}
+
+/// Runs `work` to its end, but waits for it no longer than `limit`: the library also reads the
+/// drives. Never for one of the runtime's own threads.
+fn wait_for(
+    runtime: &tokio::runtime::Handle,
+    limit: Duration,
+    work: impl Future<Output = ()> + Send + 'static,
+) {
+    let work = runtime.spawn(work);
+    let _ = runtime.block_on(async { tokio::time::timeout(limit, work).await });
 }
 
 struct Running(Arc<StoreRegistry>);
@@ -284,19 +297,18 @@ fn places(inputs: &LibraryInputs, registry: &StoreRegistry) -> Vec<Place> {
         .collect();
     roots.extend(locations.entries.iter().map(|entry| entry.path.clone()));
     roots.push(default);
-    // A drive the owner has listed is theirs down to its last folder.
-    let owned = |root: &Path| roots.iter().any(|listed| root.starts_with(listed));
     let mut places: Vec<Place> = Vec::new();
     for (store, folder) in builtin_games_folders() {
         let own = locations.sources.get(store).cloned();
         let listed = own
             .into_iter()
             .chain(roots.iter().map(|root| root.join(folder)));
-        let drives = drives(&mounts).map(|drive| drive.join("Games/MyGS"));
-        let all = listed.map(|path| (path, None));
-        for (path, unlisted) in all
-            .chain(drives.map(|root| (root.join(folder), Some(root).filter(|root| !owned(root)))))
-        {
+        let drives = drives(&mounts).map(|drive| {
+            let root = drive.join("Games/MyGS");
+            let unlisted = (!listed_on(&roots, &drive, &root)).then(|| root.clone());
+            (root.join(folder), unlisted)
+        });
+        for (path, unlisted) in listed.map(|path| (path, None)).chain(drives) {
             if !places
                 .iter()
                 .any(|place| place.store == store && place.folder == path)
@@ -310,6 +322,13 @@ fn places(inputs: &LibraryInputs, registry: &StoreRegistry) -> Vec<Place> {
         }
     }
     places
+}
+
+/// Whether `root` on `drive` lies in a listed location that is on that drive itself. A location
+/// above the mount point says nothing about a drive somebody plugs in below it.
+fn listed_on(listed: &[PathBuf], drive: &Path, root: &Path) -> bool {
+    let mut listed = listed.iter();
+    listed.any(|listed| listed.starts_with(drive) && root.starts_with(listed))
 }
 
 /// The mount points of real drives. Network shares and images are left out.
@@ -438,6 +457,37 @@ mod tests {
         assert!(begun.elapsed() < Duration::from_secs(5));
         drop(search);
         assert!(!stores.kept().searching());
+    }
+
+    #[test]
+    fn a_library_that_hangs_on_a_drive_does_not_hold_the_search() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (go, gate) = tokio::sync::oneshot::channel::<()>();
+        let (tx, done) = mpsc::channel();
+        let begun = Instant::now();
+        wait_for(runtime.handle(), Duration::from_millis(50), async move {
+            let _ = gate.await;
+            tx.send(()).unwrap();
+        });
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        assert!(done.try_recv().is_err());
+        // The reload itself goes on.
+        go.send(()).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_for(runtime.handle(), Duration::from_secs(5), async {});
+    }
+
+    #[test]
+    fn a_location_covers_its_own_drive_and_none_mounted_below_it() {
+        let on = |listed: &str, drive: &str| {
+            let drive = Path::new(drive);
+            listed_on(&[listed.into()], drive, &drive.join("Games/MyGS"))
+        };
+        assert!(on("/mnt/disk", "/mnt/disk"));
+        assert!(on("/mnt/disk/Games", "/mnt/disk"));
+        assert!(!on("/mnt", "/mnt/usb"));
+        assert!(!on("/mnt/disk/Other", "/mnt/disk"));
+        assert!(!on("/mnt/disk", "/mnt/disk2"));
     }
 
     #[test]
