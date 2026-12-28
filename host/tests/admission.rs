@@ -654,7 +654,9 @@ fn sleeper(executable: &Path) -> Child {
 fn legacy_emulator_process_blocks_admission() {
     let fixture = Fixture::new();
     let probe = fixture.xdg.parent().unwrap().join("mygslegacyprobe");
-    std::fs::copy("/bin/sleep", &probe).unwrap();
+    // `cp` writes the file, not this process: a child forked by another test would keep it busy.
+    let copied = Command::new("cp").arg("/bin/sleep").arg(&probe).status();
+    assert!(copied.unwrap().success());
     let mut config = fixture.config();
     config.legacy_process_prefix = "mygslegacyprobe".into();
     let mut admission = Admission::new(config).unwrap();
