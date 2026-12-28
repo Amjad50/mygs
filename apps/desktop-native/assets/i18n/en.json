@@ -196,6 +196,7 @@
   "extstore.type.store": "Store",
   "extstore.updated": "Updated",
   "failure.connectionTestBusy": "The host is testing a connection. Try again soon.",
+  "failure.folderTaken": "The game's folder has files that MyGS did not put there. Choose another location in Settings",
   "failure.remoteInstallOff": "Installing from other devices is off on this host",
   "failure.remoteUninstallOff": "Removing from other devices is off on this host",
   "footer.appMenu": "App menu",

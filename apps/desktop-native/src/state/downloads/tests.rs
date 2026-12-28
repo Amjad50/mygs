@@ -940,6 +940,21 @@ fn a_package_refused_after_the_download_is_worded_on_its_job() {
         finished_parts(Language::En, &short, 0.).detail(),
         "Update required"
     );
+    let mut taken = refused("failed", "folder-taken");
+    taken.kind = "download".into();
+    for (language, words) in [
+        (
+            Language::En,
+            "The game's folder has files that MyGS did not put there. Choose another location in Settings",
+        ),
+        (
+            Language::Ar,
+            "في مجلد اللعبة ملفات لم يضعها MyGS. اختر موقعًا آخر من الإعدادات",
+        ),
+    ] {
+        let shown = finished_parts(language, &worded(taken.clone(), language), 0.);
+        assert_eq!(shown.detail(), words);
+    }
     let mut other_kind = refused("failed", "recomp-file-missing");
     other_kind.kind = "download".into();
     assert_eq!(worded(other_kind, Language::En).status, "raw");
