@@ -8,7 +8,7 @@ use crate::store::{Inner, error, not_installed};
 use mygs_store_contract::codes::*;
 use mygs_store_contract::*;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) struct Worker {
@@ -91,6 +91,78 @@ impl Worker {
         }
     }
 
+    /// nile's `update` or `verify` of an installed game.
+    fn change(
+        &self,
+        action: &str,
+        game: &str,
+        bytes: Option<u64>,
+        progress: &dyn ProgressSink,
+        stop: &dyn StopSignal,
+    ) -> StoreResult<JobOutcome> {
+        let data = &self.inner.data;
+        data.note_own_files(game, data.uninstall_begun(game))
+            .map_err(failed("The job could not start"))?;
+        match self.nile(&[action, game], true, bytes, progress, stop)? {
+            None => Ok(JobOutcome::Stopped),
+            Some(true) => {
+                data.note_own_files(game, false)
+                    .map_err(failed("The job could not finish"))?;
+                Ok(JobOutcome::Completed(Value::Null))
+            }
+            Some(false) => Err(again()),
+        }
+    }
+
+    /// Has nile record the game in `folder`. `None` when stopped, false when it does not find the
+    /// game there. The caller holds `installing`.
+    fn import(
+        &self,
+        game: &str,
+        folder: &Path,
+        progress: &dyn ProgressSink,
+        stop: &dyn StopSignal,
+    ) -> StoreResult<Option<bool>> {
+        let data = &self.inner.data;
+        let path = folder.to_string_lossy();
+        let args = ["import", "--path", &path, game];
+        if self.nile(&args, false, None, progress, stop)?.is_none() {
+            return Ok(None);
+        }
+        data.forget_saved_list(game);
+        Ok(Some(data.nile_records(game, folder)))
+    }
+
+    /// A game an earlier MyGS left in its own folder: recorded, then checked, so that only what
+    /// is missing or changed is fetched. The mark of an uninstalled game stands until the whole
+    /// check has passed, so a stop or a crash before leaves no installed game.
+    /// `None` when nile cannot record it; a download then writes the game over what is there.
+    fn take_over(
+        &self,
+        game: &str,
+        folder: &Path,
+        bytes: Option<u64>,
+        progress: &dyn ProgressSink,
+        stop: &dyn StopSignal,
+    ) -> StoreResult<Option<JobOutcome>> {
+        let data = &self.inner.data;
+        data.forget_game(game)
+            .map_err(failed("The download could not start"))?;
+        let installing = self.inner.installing(game);
+        let ended = match self.import(game, folder, progress, stop) {
+            Ok(Some(true)) => self.change("verify", game, bytes, progress, stop).map(Some),
+            Ok(Some(false)) => Ok(None),
+            Ok(None) => Ok(Some(JobOutcome::Stopped)),
+            Err(error) => Err(error),
+        };
+        if matches!(ended, Ok(Some(JobOutcome::Completed(_)))) {
+            data.remember_game(game, folder);
+        }
+        drop(installing);
+        self.inner.drop_forgotten();
+        ended
+    }
+
     fn run_job(
         &self,
         job: &JobInput,
@@ -121,6 +193,14 @@ impl Worker {
                 // uninstall left with the player's files.
                 if !data.may_fill(game, &dir) {
                     return Err(crate::store::folder_there());
+                }
+                if data.left_by_earlier(game, &dir)
+                    && dir.join("fuel.json").is_file()
+                    && !data.partial(game).exists()
+                    && let Some(ended) =
+                        self.take_over(game, &dir, payload.bytes, progress, stop)?
+                {
+                    return Ok(ended);
                 }
                 // A cleanup that stopped halfway: only this marker still names what it left.
                 if data
@@ -176,17 +256,7 @@ impl Worker {
                 } else {
                     "verify"
                 };
-                data.note_own_files(game, data.uninstall_begun(game))
-                    .map_err(failed("The job could not start"))?;
-                match self.nile(&[action, game], true, payload.bytes, progress, stop)? {
-                    None => Ok(JobOutcome::Stopped),
-                    Some(true) => {
-                        data.note_own_files(game, false)
-                            .map_err(failed("The job could not finish"))?;
-                        done()
-                    }
-                    Some(false) => Err(again()),
-                }
+                self.change(action, game, payload.bytes, progress, stop)
             }
             JobAction::Uninstall => {
                 let record = data.record(game).ok_or_else(not_installed)?;
@@ -253,17 +323,14 @@ impl Worker {
                         "Choose the folder of the game",
                     )
                 })?;
-                let path = source.to_string_lossy();
-                let args = ["import", "--path", &path, game];
                 let _installing = self.inner.installing(game);
-                if self.nile(&args, false, None, progress, stop)?.is_none() {
-                    return Ok(JobOutcome::Stopped);
-                }
-                data.remember_game(game, &source);
-                data.forget_saved_list(game);
-                match data.record(game) {
-                    Some(r) if r["path"] == json!(source) => done(),
-                    _ => Err(error(
+                match self.import(game, &source, progress, stop)? {
+                    None => Ok(JobOutcome::Stopped),
+                    Some(true) => {
+                        data.remember_game(game, &source);
+                        done()
+                    }
+                    Some(false) => Err(error(
                         ErrorCategory::Integrity,
                         INTEGRITY,
                         "This folder does not hold this game",

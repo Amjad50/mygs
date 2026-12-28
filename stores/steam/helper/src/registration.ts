@@ -2,6 +2,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
+import { steamManifest } from "./metadata";
 import { noSymlinks, StateStore, type Install } from "./storage";
 export function parseAcf(text: string): Record<string, any> | null {
   const lexer = /\s+|\/\/[^\n]*(?:\n|$)|"(?:\\.|[^"\\])*"|[{}]/gy,
@@ -36,6 +37,48 @@ export function parseAcf(text: string): Record<string, any> | null {
     if (value() !== "AppState") return null;
     const result = object(0);
     return index === tokens.length ? result : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * The state in a manifest an earlier MyGS wrote for the game in `path` and nothing changed since.
+ * The proof is its whole text: Steam writes more fields in another order, so a manifest that
+ * Steam or another program wrote or touched never matches.
+ */
+export function mygsManifestState(
+  content: string,
+  id: string,
+  path: string,
+  shared = false,
+) {
+  const state = parseAcf(content);
+  if (!state || state.appid !== id || state.installdir !== basename(path))
+    return null;
+  const installed = state.InstalledDepots ?? {};
+  // parseAcf sorts numeric keys, so the order comes from the text.
+  const depots = [...content.matchAll(/^\t\t"(\d+)"\n\t\t\{$/gm)].map(
+    ([, depotId]) => ({
+      appId: id,
+      depotId: depotId!,
+      manifestId: installed[depotId!]?.manifest,
+      size: installed[depotId!]?.size,
+    }),
+  );
+  try {
+    const written = steamManifest(
+      id,
+      state.name,
+      path,
+      state.buildid,
+      state.SizeOnDisk,
+      state.LastOwner,
+      depots,
+      state.UserConfig?.language,
+      state.UserConfig?.platform_override_source,
+      shared,
+    );
+    return depots.length && written === content ? state : null;
   } catch {
     return null;
   }

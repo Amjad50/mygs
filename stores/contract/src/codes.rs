@@ -93,6 +93,7 @@
 //! | `recomp-file-changed` | integrity | The release's recomplauncher.json differs from the inspected one. |
 //! | `recomp-appimage-refused` | integrity | The release's AppImage is damaged, unsafe or of an unsupported type. |
 //! | `recomp-files-kept` | conflict | A removed recomp's files are here and not certainly this one's; the install is refused to protect them. |
+//! | `folder-taken` | conflict | The game's folder holds files MyGS did not put there; choose another location. |
 //! | `recomp-folder-taken` | conflict | The recomp's game folder belongs to something else or is a link. |
 //! | `recomp-rollback-unsupported` | unsupported | Rolling back a recomp is not supported yet. |
 //! | `saves-not-found` | conflict | The picked folder holds no saves of this game. |
@@ -257,6 +258,7 @@ codes! {
     RECOMP_FILE_CHANGED = "recomp-file-changed", Integrity;
     RECOMP_APPIMAGE_REFUSED = "recomp-appimage-refused", Integrity;
     RECOMP_FILES_KEPT = "recomp-files-kept", Conflict;
+    FOLDER_TAKEN = "folder-taken", Conflict;
     RECOMP_FOLDER_TAKEN = "recomp-folder-taken", Conflict;
     RECOMP_ROLLBACK_UNSUPPORTED = "recomp-rollback-unsupported", Unsupported;
     SAVES_NOT_FOUND = "saves-not-found", Conflict;

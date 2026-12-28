@@ -2,7 +2,6 @@ use super::*;
 use crate::testing::StopSwitch;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn sha1_of(bytes: &[u8]) -> Sum {
@@ -469,4 +468,58 @@ fn an_identity_is_the_inode_and_its_time_and_there_is_none_without_one() {
     assert!(!is_marked(&none, &game));
     // The run ended before its first file: the marker goes, the folder may not be its own.
     assert!(brought_nothing(&none, &game) && game.exists());
+}
+
+#[test]
+fn a_folder_of_an_earlier_mygs_is_free_only_when_no_other_game_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Games/MyGS/Store/Game");
+    put(&folder, "save", b"mine");
+    let notes = [dir.path().join("partial"), dir.path().join("kept")];
+    let free = |folder: &Path, installed: Option<&Path>| {
+        left_by_earlier(folder, "1", installed.map(Path::to_path_buf), &notes)
+    };
+    assert!(free(&folder, None));
+    assert!(free(&folder, Some(&dir.path().join("else"))));
+    assert!(!free(&folder, Some(&folder)));
+    // Another spelling of the same place.
+    symlink(dir.path().join("Games"), dir.path().join("link")).unwrap();
+    assert!(!free(
+        &folder,
+        Some(&dir.path().join("link/MyGS/Store/Game"))
+    ));
+    for (name, note) in [
+        ("partial/2", serde_json::json!({"path": folder})),
+        ("kept/2.json", serde_json::json!({"paths": [folder]})),
+        (
+            "kept/2.json",
+            serde_json::json!({"left_alone": [{"path": folder}]}),
+        ),
+        ("kept/2.json", serde_json::json!("damaged")),
+    ] {
+        let own = name.replace('2', "1");
+        put(dir.path(), &own, note.to_string().as_bytes());
+        assert!(free(&folder, None), "its own note {note}");
+        fs::remove_file(dir.path().join(own)).unwrap();
+        put(dir.path(), name, note.to_string().as_bytes());
+        assert_eq!(free(&folder, None), note.is_string(), "{note}");
+        fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    put(dir.path(), "partial/2", b"{torn");
+    assert!(!free(&folder, None));
+    fs::remove_file(dir.path().join("partial/2")).unwrap();
+    // Not MyGS's own games folder, a link, and the store's folder itself.
+    let other = dir.path().join("Games/Store/Game");
+    put(&other, "save", b"mine");
+    assert!(!free(&other, None));
+    let link = dir.path().join("Games/MyGS/Store/Link");
+    symlink(&other, &link).unwrap();
+    assert!(!free(&link, None));
+    assert!(!free(&dir.path().join("Games/MyGS/Store"), None));
+    symlink(
+        dir.path().join("Games/Store"),
+        dir.path().join("Games/MyGS/Linked"),
+    )
+    .unwrap();
+    assert!(!free(&dir.path().join("Games/MyGS/Linked/Game"), None));
 }

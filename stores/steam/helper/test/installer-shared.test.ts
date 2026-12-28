@@ -479,3 +479,53 @@ for (const action of ["retry", "uninstall"] as const) {
     expect(await f.sharedRecord()).toBeUndefined();
   });
 }
+
+test("the second game of a shared app an earlier MyGS left gets its files too", async () => {
+  const f = await fixture();
+  await f.installGame("1");
+  await f.installGame("2", true, { "32": { sharedinstall: "1", depotfromapp: "3" } });
+  await f.install("1");
+  await f.install("2");
+  for (const [key, record] of Object.entries(await f.store.installs()))
+    if (record.shared) await f.store.deleteInstall(key);
+  f.chunks.length = 0;
+  await f.install("1");
+  await f.install("2");
+  expect(f.chunks).toEqual([]);
+  await f.installer.uninstall("1");
+  await f.installer.uninstall("2");
+  expect(await exists(f.sharedDir)).toBe(false);
+});
+
+test("a failed take-over of a shared app records nothing, and it can be taken later", async () => {
+  const f = await fixture();
+  await f.installGame("1");
+  await f.install("1");
+  for (const [key, record] of Object.entries(await f.store.installs()))
+    if (record.shared) await f.store.deleteInstall(key);
+  const manifest = f.source.manifest;
+  f.source.manifest = async () => {
+    throw new SafeError("offline", "request_failed");
+  };
+  await expect(f.install("1")).rejects.toThrow();
+  expect(await f.sharedRecord()).toBeUndefined();
+  f.source.manifest = manifest;
+  await f.install("1");
+  expect((await f.sharedRecord())?.pending).toBe(false);
+});
+
+test("a shared app an earlier MyGS left is checked and recorded, not refused", async () => {
+  const f = await fixture();
+  await f.installGame("1");
+  await f.install("1");
+  // A new MyGS has no record of it.
+  for (const [key, record] of Object.entries(await f.store.installs()))
+    if (record.shared) await f.store.deleteInstall(key);
+  f.chunks.length = 0;
+  await f.install("1");
+  expect(f.chunks).toEqual([]);
+  const record = await f.sharedRecord();
+  expect(record?.pending).toBe(false);
+  expect(record?.usedBy).toEqual(["1"]);
+  expect(record?.files.length).toBeGreaterThan(0);
+});

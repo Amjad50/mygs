@@ -253,6 +253,7 @@ fn helper_code(code: &str) -> Option<&'static str> {
         "rate_limited" => codes::RATE_LIMITED,
         "state_busy" | "signin_in_progress" => codes::BUSY,
         "signin_rejected" => codes::SIGNIN_REJECTED,
+        "folder_taken" => codes::FOLDER_TAKEN,
         _ => return None,
     })
 }

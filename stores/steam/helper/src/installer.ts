@@ -46,7 +46,7 @@ import {
 } from "./storage";
 import type { ReportProgress } from "./protocol";
 import { bounded, requestError } from "./request-budget";
-import { parseAcf } from "./registration";
+import { mygsManifestState, parseAcf } from "./registration";
 export interface ContentSource {
   owned(signal?: AbortSignal): Promise<string[]>;
   ownedDepots?(signal?: AbortSignal): Promise<string[]>;
@@ -673,12 +673,24 @@ export class Installer {
         };
       } else {
         const present = await exists(path);
+        const acfPath = this.manifestPath(path, id);
+        await noSymlinks(acfPath);
+        const content = (await exists(acfPath))
+          ? await readFile(acfPath, "utf8")
+          : undefined;
+        const kept =
+          content === undefined
+            ? null
+            : mygsManifestState(content, id, path, !!shared);
         if (
-          (await exists(this.manifestPath(path, id))) ||
-          (present && (basename(path) !== id || !(await lstat(path)).isDirectory()))
+          (content !== undefined && !kept) ||
+          (present &&
+            ((!kept && !shared && basename(path) !== id) ||
+              !(await lstat(path)).isDirectory()))
         )
           throw new SafeError(
             "This folder or Steam installation is not managed by MyGS",
+            "folder_taken",
           );
         if (!present) {
           await mkdir(dirname(path), { recursive: true });
@@ -698,7 +710,27 @@ export class Installer {
             recordVersion: 1,
           }),
         };
-        await this.store.saveInstall(record);
+        if (kept) {
+          // A game an earlier MyGS installed: its build and language stay, its files are checked
+          // like an update's. Nothing is recorded before they are, so a stop changes nothing.
+          record = {
+            ...record,
+            ...(!shared && {
+              platform:
+                kept.UserConfig?.platform_override_source === "windows"
+                  ? ("windows" as const)
+                  : ("linux" as const),
+              language: kept.UserConfig?.language || requestedLanguage,
+            }),
+            kept: true,
+            manifestHash: sha1(content!),
+          };
+        } else await this.store.saveInstall(record);
+      }
+      if (record.kept && !shared) {
+        // Also on a retry after a crash while it was published.
+        platform = record.platform;
+        requestedLanguage = record.language || requestedLanguage;
       }
       if (checking) platform = record.platform;
       const updating = !!record.manifestHash;
@@ -780,8 +812,10 @@ export class Installer {
             "Close Steam before updating or verifying this MyGS installation",
           );
         record = { ...record, usedBy };
-        // Keep partial content attributable to every game using this copy.
-        await this.store.saveInstall(record);
+        // Keep partial content attributable to every game using this copy. One that is being
+        // taken over is recorded only with its files: without them an uninstall could not remove
+        // them, and its Steam manifest would be gone.
+        if (!(record.kept && record.pending)) await this.store.saveInstall(record);
       }
       const launchInfo = checking ? record.launchInfo || info : info;
       const nativeExecutables =
@@ -890,12 +924,15 @@ export class Installer {
           });
         }
       }
-      // Every file the new build lists may already be in the Steam app's copy: each is
-      // checked by its checksum and replaced only when it differs.
-      if (record.steamApp)
+      // Every file the new build lists may already be in the Steam app's copy, or in one an
+      // earlier MyGS left: each is checked by its checksum and replaced only when it differs.
+      if (record.steamApp || record.kept)
         record = {
           ...record,
-          files: planned.map((p) => ({ path: p.file.filename, sha1: "" })),
+          files: [
+            ...planned.map((p) => ({ path: p.file.filename, sha1: "" })),
+            ...record.files.filter((f) => !outputs.has(f.path)),
+          ],
         };
       const total = planned.reduce((sum, p) => sum + p.size, 0);
       progress(0, "Checking storage and existing files", {
@@ -1028,9 +1065,12 @@ export class Installer {
           const { file, target, stagePath, size } = item;
           if (await exists(target)) {
             const owned = record!.files.find((f) => f.path === file.filename);
-            if (!owned)
+            // The very file this depot brings is no one else's: an earlier MyGS put it there for
+            // another game of a shared app, or for a DLC of another account.
+            if (!owned && (await fileHash(target, jobSignal)) !== file.sha_content)
               throw new SafeError(
                 "An unrelated file occupies the Steam installation path",
+                "folder_taken",
               );
             const mutable = Number(file.flags || 0) & 3;
             if (

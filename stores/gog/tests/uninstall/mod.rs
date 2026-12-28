@@ -290,11 +290,11 @@ impl Partial {
     }
 }
 
-/// The player's own copy is there: Download asks to import it and changes nothing.
+/// The player's own copy is there: Download says so and changes nothing.
 fn refused(p: &Partial) {
     let refused = plan_download(&p.f).unwrap_err();
-    assert_eq!(refused.code, codes::ALREADY_INSTALLED);
-    assert!(refused.message.contains("Import it instead"));
+    assert_eq!(refused.code, codes::FOLDER_TAKEN);
+    assert!(refused.message.contains("Choose another location"));
     let resumed = p.go(false).unwrap_err();
     assert_eq!(
         (resumed.code, resumed.message),
@@ -566,8 +566,8 @@ fn only_the_folder_an_uninstall_left_is_filled_again() {
                 put(&folder, PLAYERS);
                 let before = names(&folder);
                 for refused in [plan().unwrap_err(), download().unwrap_err()] {
-                    assert_eq!(refused.code, codes::ALREADY_INSTALLED);
-                    assert!(refused.message.contains("Import it instead"));
+                    assert_eq!(refused.code, codes::FOLDER_TAKEN);
+                    assert!(refused.message.contains("Choose another location"));
                 }
                 assert_eq!(names(&folder), before);
                 assert_eq!(fs::read(folder.join("video.ini")).unwrap(), b"my settings");
@@ -748,9 +748,51 @@ fn a_folder_of_someone_else_is_not_filled_or_removed() {
         )
         .0
     };
-    assert_eq!(go(false).unwrap_err().code, codes::ALREADY_INSTALLED);
+    assert_eq!(go(false).unwrap_err().code, codes::FOLDER_TAKEN);
     go(true).unwrap();
     assert_eq!(fs::read(foreign.join("save")).unwrap(), b"mine");
+}
+
+/// In MyGS's own games folder it is what an earlier MyGS left. gogdl cannot check a game it has
+/// no record of, so the game is written again; the player's files stay, also on a cancel.
+#[test]
+fn a_game_an_earlier_mygs_left_is_downloaded_into_its_folder() {
+    let parent = tempfile::tempdir().unwrap();
+    let f = fixture(parent.path(), true);
+    f.sign_in();
+    let library = f.dir.join("Games/MyGS/Store");
+    let folder = library.join("First Fixture");
+    put(&folder, &[("save", b"mine"), ("bin/game.exe", b"old")]);
+    let plan = f
+        .store
+        .plan_install(&InstallRequest {
+            game: FIRST.into(),
+            action: JobAction::Download,
+            location: Some(library),
+            languages: vec![],
+            platform: Some(Platform::Windows),
+            source: None,
+        })
+        .unwrap();
+    let go = |cancelled| {
+        let job = job(FIRST, JobAction::Download, plan.payload.clone(), cancelled);
+        run(&f, &job, &StopSwitch::default()).0
+    };
+    // Another game that has the folder keeps it.
+    let other = f.data().join("partial").join(SECOND);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, json!({"version": 1, "path": folder}).to_string()).unwrap();
+    assert_eq!(go(false).unwrap_err().code, codes::FOLDER_TAKEN);
+    fs::remove_file(other).unwrap();
+    f.mark("fail");
+    assert!(go(false).is_err());
+    go(true).unwrap();
+    assert_eq!(fs::read(folder.join("save")).unwrap(), b"mine");
+    assert!(folder.join("bin/game.exe").exists());
+    fs::remove_file(f.bin().join("fail")).unwrap();
+    assert!(matches!(go(false), Ok(JobOutcome::Completed(_))));
+    assert_eq!(state(&f, FIRST), InstallState::Installed);
+    assert_eq!(fs::read(folder.join("save")).unwrap(), b"mine");
 }
 
 #[test]

@@ -578,7 +578,8 @@ impl Gog {
     }
 
     /// Whether a download of `game` may write into `folder`: nothing is there, it is the folder an
-    /// unfinished download of it made (a marker that cannot tell counts by its path), or an uninstall or a cancel of the game left it.
+    /// unfinished download of it made (a marker that cannot tell counts by its path), an uninstall or a
+    /// cancel of the game left it, or it is in MyGS's own games folder, from an earlier MyGS.
     pub(crate) fn may_fill(&self, game: &str, folder: &Path) -> bool {
         let kept = self.kept(game);
         let names = |entry: &Value| {
@@ -587,6 +588,7 @@ impl Gog {
         };
         !folder.exists()
             || own_files::is_empty_folder(folder)
+            || self.left_by_earlier(game, folder)
             || self.started(game, folder).is_some_and(|marker| {
                 let identity = marker["identity"].as_str();
                 identity.is_none_or(|identity| own_files::made_at(identity, folder))
@@ -598,6 +600,15 @@ impl Gog {
                         .as_str()
                         .is_some_and(|identity| own_files::made_at(identity, folder))
             })
+    }
+
+    fn left_by_earlier(&self, game: &str, folder: &Path) -> bool {
+        self.installed().is_ok_and(|games| {
+            let others = games.into_iter().filter(|(id, _)| id != game);
+            let others = others.map(|(_, record)| record.path);
+            let notes = [self.data.join("partial"), self.data.join("kept")];
+            own_files::left_by_earlier(folder, game, others, &notes)
+        })
     }
 
     /// The marker of an unfinished download, when it names `folder`. `own_files::is_marked`

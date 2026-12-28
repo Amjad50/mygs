@@ -2,7 +2,7 @@
 //! state files a transfer stages and publishes.
 use super::*;
 use crate::progress::{self, Reading};
-use mygs_store_contract::steps;
+use mygs_store_contract::{own_files, steps};
 
 impl EpicService {
     /// Enqueue cached available updates only after shared opt-in. Explicit
@@ -230,37 +230,52 @@ impl EpicService {
         Ok(())
     }
 
-    /// Remembers the folder a new install is about to create, so a cancel that drops
-    /// partial data removes only what this job wrote.
-    pub(super) fn note_new_folder(
-        &self,
-        spec: &JobSpec,
-        base: &Path,
-        transfer: &Path,
-    ) -> Result<()> {
-        let marker = self.partial_marker(&spec.app_name);
-        if marker.exists() {
-            return Ok(());
-        }
-        let metadata: Option<Value> = read_json(
-            &transfer
-                .join("metadata")
-                .join(format!("{}.json", spec.app_name)),
-        )?;
-        let Some(name) = metadata
+    /// The folder Legendary puts `app` in, from the metadata of the run in `transfer`.
+    fn game_folder(app: &str, base: &Path, transfer: &Path) -> Result<Option<PathBuf>> {
+        let metadata: Option<Value> =
+            read_json(&transfer.join("metadata").join(format!("{app}.json")))?;
+        Ok(metadata
             .as_ref()
             .and_then(|m| m["metadata"]["customAttributes"]["FolderName"]["value"].as_str())
             .filter(|n| {
                 !n.is_empty() && !n.contains('/') && *n != "." && *n != ".." && !n.contains('\0')
             })
-        else {
-            return Ok(());
+            .map(|name| base.join(name)))
+    }
+
+    /// Remembers the folder a new install is about to create, so a cancel that drops
+    /// partial data removes only what this job wrote. Answers a folder that an earlier MyGS left.
+    pub(super) fn note_new_folder(
+        &self,
+        spec: &JobSpec,
+        base: &Path,
+        transfer: &Path,
+    ) -> Result<Option<PathBuf>> {
+        let marker = self.partial_marker(&spec.app_name);
+        if marker.exists() {
+            return Ok(None);
+        }
+        let Some(folder) = Self::game_folder(&spec.app_name, base, transfer)? else {
+            return Ok(None);
         };
-        let folder = base.join(name);
         if !folder.exists() {
             write_json(&marker, &json!({ "path": folder }))?;
+            return Ok(None);
         }
-        Ok(())
+        let installed: BTreeMap<String, Value> =
+            read_json(&transfer.join("installed.json"))?.unwrap_or_default();
+        let others = installed
+            .iter()
+            .filter(|(app, _)| **app != spec.app_name)
+            .filter_map(|(_, record)| record["install_path"].as_str().map(PathBuf::from));
+        // The folders of other games' unfinished downloads.
+        let mut others: Vec<PathBuf> = others.collect();
+        for entry in std::fs::read_dir(self.0.root.join("transfers"))? {
+            let unfinished: Option<Value> = read_json(&entry?.path().join("partial-install.json"))?;
+            others.extend(unfinished.and_then(|m| m["path"].as_str().map(PathBuf::from)));
+        }
+        let free = own_files::left_by_earlier(&folder, &spec.app_name, others, &[]);
+        Ok(Some(folder).filter(|folder| free && !own_files::is_empty_folder(folder)))
     }
 
     pub(super) async fn execute_job(
@@ -346,13 +361,27 @@ impl EpicService {
             // The store contract code busy depends on this text (contract.rs `classify`).
             "Finish the pending uninstall before installing or updating this game"
         );
+        let mut kept = None;
         {
             let _guard = self.0.account_operation.lock().await;
             ensure!(!*cancel.borrow(), "Epic operation paused");
             prepare_transfer(&self.0.root.join("legendary"), &transfer)?;
             if let Some(base) = &base {
-                self.note_new_folder(spec, base, &transfer)?;
+                kept = self.note_new_folder(spec, base, &transfer)?;
             }
+        }
+        // A game an earlier MyGS left: recorded in this run's own state, then checked, so that
+        // only what is missing or changed is fetched. Where Legendary cannot record it, the
+        // install goes on and fetches the whole game into the folder.
+        let taken_over = match kept {
+            Some(folder) => {
+                self.import_kept(spec, &folder, &helper, &transfer, cancel.clone())
+                    .await?
+            }
+            None => false,
+        };
+        if taken_over {
+            args.push("--repair".into());
         }
         if spec.kind == "verify" {
             let _ = std::fs::remove_file(self.repair_file(&transfer, &spec.app_name));
@@ -384,6 +413,10 @@ impl EpicService {
             let _guard = self.0.account_operation.lock().await;
             publish_transfer(&self.0.root.join("legendary"), &transfer, spec)?;
         }
+        if taken_over && (result.is_err() || *cancel.borrow()) {
+            // Not checked to the end: the next run records it anew.
+            let _ = std::fs::remove_file(transfer.join("installed.json"));
+        }
         if let (Err(_), Some(from)) = (&result, moved_from) {
             // Legendary still records the old folder: put the bytes back so the two agree.
             let target = spec
@@ -403,6 +436,54 @@ impl EpicService {
             process::DAMAGED_GAME_FILES
         );
         Ok(None)
+    }
+
+    async fn import_kept(
+        &self,
+        spec: &JobSpec,
+        folder: &Path,
+        helper: &Path,
+        transfer: &Path,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<bool> {
+        // What a stopped check noted may have changed since.
+        let _ = std::fs::remove_file(self.repair_file(transfer, &spec.app_name));
+        let mut args: Vec<String> = vec![
+            "import".into(),
+            spec.app_name.clone(),
+            folder.to_string_lossy().into_owned(),
+            "--skip-dlcs".into(),
+        ];
+        if let Some(platform) = &spec.platform {
+            args.extend(["--platform".into(), platform.clone()]);
+        }
+        let result = self
+            .legendary(ProcessRequest {
+                executable: helper,
+                config_dir: transfer,
+                run_dir: None,
+                args: &args,
+                stdin: None,
+                timeout: Duration::from_secs(600),
+                cancel: Some(cancel.clone()),
+                progress: None,
+                capture_json: false,
+            })
+            .await;
+        ensure!(!*cancel.borrow(), "Epic operation paused");
+        let recorded = read_json::<BTreeMap<String, Value>>(&transfer.join("installed.json"))?
+            .is_some_and(|installed| installed.contains_key(&spec.app_name));
+        if let Err(error) = result {
+            mygs_library::log::line(
+                "epic",
+                &format!(
+                    "kept game not recorded app={}: {}",
+                    spec.app_name,
+                    mygs_library::log::redact(&format!("{error:#}"))
+                ),
+            );
+        }
+        Ok(recorded)
     }
 
     fn repair_file(&self, transfer: &Path, app: &str) -> PathBuf {
