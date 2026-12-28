@@ -14,6 +14,29 @@ pub const DONE: &str = "done";
 /// How many covers the page of the games shows.
 pub const CARDS: usize = 3;
 
+/// A connected drive with games of an earlier MyGS, whose folder is no game location.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drive {
+    pub path: String,
+    pub games: usize,
+}
+
+impl Drive {
+    /// Its folder as the system mounted it: `/media/me/Den` for `/media/me/Den/Games/MyGS`.
+    pub fn name(&self) -> &str {
+        let mount = self.path.strip_suffix("/Games/MyGS").unwrap_or(&self.path);
+        let name = Path::new(mount).file_name().and_then(OsStr::to_str);
+        name.unwrap_or(&self.path)
+    }
+}
+
+/// A drive is being added: the page stays as it was until the host has searched again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adding {
+    pub count: usize,
+    pub sources: Vec<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Install,
@@ -220,6 +243,7 @@ pub struct Onboarding {
     kept: Value,
     /// The host still looks for them.
     pub seeks: bool,
+    pub adding: Option<Adding>,
     /// The covers on the page of the games, the front one first.
     pub cards: Vec<String>,
     /// `metadata.status` while IGDB is not connected, else null.
@@ -537,6 +561,16 @@ impl Onboarding {
         self.seeks = reply.as_ref().is_some_and(|r| r["searching"] == true);
         self.kept = reply.unwrap_or_else(|| self.kept.take());
     }
+    pub fn drives(&self) -> Vec<Drive> {
+        let drives = self.kept["drives"].as_array().into_iter().flatten();
+        let drives = drives.filter_map(|drive| {
+            Some(Drive {
+                path: drive["path"].as_str()?.to_owned(),
+                games: drive["games"].as_u64().filter(|games| *games > 0)? as usize,
+            })
+        });
+        drives.collect()
+    }
     /// The stores that name a game only after the sign-in, and how many each has here.
     pub fn unnamed(&self) -> impl Iterator<Item = (&str, usize)> {
         let stores = self.kept["waiting"].as_object().into_iter().flatten();
@@ -814,5 +848,21 @@ mod tests {
         folder.games[1].picked = true;
         assert_eq!(names(&folder), ["Dark Soles", "Setup Tool"]);
         assert_eq!(folder.picked()[0]["executable"], "/g/Dark Soles");
+    }
+
+    #[test]
+    fn a_drive_is_named_by_the_folder_that_it_is_mounted_in() {
+        for (path, name) in [
+            ("/run/media/me/Game Drive/Games/MyGS", "Game Drive"),
+            ("/mnt/old/Games/MyGS", "old"),
+            ("/mnt/old", "old"),
+            ("/Games/MyGS", "/Games/MyGS"),
+        ] {
+            let drive = Drive {
+                path: path.into(),
+                games: 1,
+            };
+            assert_eq!(drive.name(), name, "{path}");
+        }
     }
 }

@@ -406,8 +406,8 @@ fn commands(app: &App, at: usize, p: Palette) -> Element<'_, Message> {
         .into()
 }
 
-/// The games of this device, and which stores they came from.
-fn games(app: &App, p: Palette) -> Shown<'_> {
+/// How many games are here, and which stores they came from.
+pub(super) fn counted(app: &App) -> (usize, Vec<String>) {
     let o = &app.onboarding;
     let here = here(app).into_iter().map(|at| &app.library.games[at]);
     let here: Vec<_> = here.collect();
@@ -429,21 +429,52 @@ fn games(app: &App, p: Palette) -> Shown<'_> {
             sources.push(name);
         }
     }
+    (count, sources)
+}
+
+/// The games of this device, and the drives with more.
+fn games(app: &App, p: Palette) -> Shown<'_> {
+    let o = &app.onboarding;
+    let (count, sources) = match &o.adding {
+        Some(before) => (before.count, before.sources.clone()),
+        None => counted(app),
+    };
     let wait = |words: String| (Some(loading::waiting(words, p)), String::new());
     let (body, title) = if let Some(folder) = &o.searching {
         wait(crate::i18n::tr_with(
             "Looking in {folder}",
             &[("folder", folder)],
         ))
-    } else if count == 0 && (o.seeks || library::waiting(app)) {
+    } else if count == 0 && o.adding.is_none() && (o.seeks || library::waiting(app)) {
         wait(tr("Looking for games").into())
     } else if count == 0 {
-        (Some(Space::new().into()), tr("No games yet").to_owned())
+        let room = app.window_size.height - tokens::SETUP_AROUND;
+        let body = drives(app, room, p).unwrap_or_else(|| Space::new().into());
+        (Some(body), tr("No games yet").to_owned())
     } else {
         let title = crate::i18n::count(count, "We found 1 game", "We found {n} games");
         // The room stays while a cover may still come.
-        let room = !o.cards.is_empty() || here.iter().any(|game| app.covers.awaits(game));
-        (room.then(|| fan(app)), title)
+        let mut games = here(app).into_iter().map(|at| &app.library.games[at]);
+        let cards = !o.cards.is_empty() || games.any(|game| app.covers.awaits(game));
+        // The covers give way to the drives, down to half of their size.
+        let room = app.window_size.height - tokens::SETUP_AROUND - tokens::SPACE_4;
+        let (least, full) = (tokens::SETUP_FAN / 2., tokens::SETUP_FAN);
+        let rows = drives_height(o.drives().len()).min(room - least);
+        let high = if rows > 0. {
+            (room - rows).min(full)
+        } else {
+            full
+        };
+        let under = drives(app, if cards { rows } else { room }, p);
+        let body = match (cards, under) {
+            (true, Some(rows)) => {
+                let both = column![fan(app, high / full), rows].spacing(tokens::SPACE_4);
+                Some(both.align_x(Alignment::Center).into())
+            }
+            (true, None) => Some(fan(app, 1.)),
+            (false, rows) => rows,
+        };
+        (body, title)
     };
     Shown {
         top: None,
@@ -453,10 +484,49 @@ fn games(app: &App, p: Palette) -> Shown<'_> {
     }
 }
 
+fn drives_height(count: usize) -> f32 {
+    (count as f32 * (tokens::ROW_HEIGHT + tokens::SPACE_2) - tokens::SPACE_2).max(0.)
+}
+
+/// The drives with games that are no game location yet, each with its button. More than fit in
+/// `room` scroll.
+fn drives(app: &App, room: f32, p: Palette) -> Option<Element<'_, Message>> {
+    let o = &app.onboarding;
+    let drives = o.drives();
+    let count = drives.len();
+    let rows = drives.into_iter().enumerate().map(|(i, drive)| {
+        let key = format!("{DRIVE}{i}");
+        let label = tr("Add").to_owned();
+        let wide = ui::button::width(&label, false, Look::Secondary).ceil();
+        let wide = Some(wide.max(tokens::SETUP_PAIR));
+        let send = (!o.busy && o.adding.is_none()).then(|| press(&key));
+        let look = Look::Secondary;
+        let button = ui::button::sized(label, None, look, lit(app, &key), p, send, wide);
+        let mut line = Row::new(drive.name(), End::fixed(hot(button, &key)), false);
+        line.lead = Some((ui::icon("hard-drive", tokens::ICON, p.muted).into(), 0.));
+        let games = crate::i18n::count(
+            drive.games,
+            "1 game on this drive",
+            "{n} games on this drive",
+        );
+        line.note = Some(note(games, p.muted));
+        box_(line.parts(p, p.fg, p.fg), p.surface, tokens::RADIUS_CONTROL)
+            .center_y(tokens::ROW_HEIGHT)
+            .width(Length::Fill)
+            .into()
+    });
+    let rows = list(rows.collect());
+    match count {
+        0 => None,
+        _ if drives_height(count) <= room => Some(rows),
+        _ => Some(scrolling(app, rows, DRIVE, room)),
+    }
+}
+
 /// One cover in front, and up to two that look out behind it.
-fn fan(app: &App) -> Element<'_, Message> {
-    let full = Size::new(tokens::SETUP_COVER, tokens::SETUP_COVER_HEIGHT);
-    let room = Size::new(full.width + 2. * full.height, tokens::SETUP_FAN);
+fn fan(app: &App, scale: f32) -> Element<'_, Message> {
+    let full = Size::new(tokens::SETUP_COVER, tokens::SETUP_COVER_HEIGHT) * scale;
+    let room = Size::new(full.width + 2. * full.height, tokens::SETUP_FAN * scale);
     // A mirrored window swaps the places, not what is in the pictures.
     let turn = if ui::rtl() {
         -tokens::SETUP_BEHIND_TURN
@@ -465,16 +535,16 @@ fn fan(app: &App) -> Element<'_, Message> {
     };
     let place = |at: usize| {
         let side = [0., -1., 1.][at];
-        let (scale, drop) = if at == 0 {
+        let (behind, drop) = if at == 0 {
             (1., 0.)
         } else {
-            (tokens::SETUP_BEHIND, tokens::SETUP_BEHIND_DROP)
+            (tokens::SETUP_BEHIND, tokens::SETUP_BEHIND_DROP * scale)
         };
         let key = app.onboarding.cards.get(at)?;
         let Some(cover::Art::Image(art)) = app.covers.art.get(key) else {
             return None;
         };
-        let size = full * scale;
+        let size = full * behind;
         let light = if at == 0 {
             1.
         } else {
@@ -482,7 +552,7 @@ fn fan(app: &App) -> Element<'_, Message> {
         };
         let look = tilt::Look::stacked(side * turn, light);
         let card = tilt::cover(art, size.width, size.height, look)?;
-        let left = (room.width - size.width) / 2. + side * tokens::SETUP_BEHIND_OUT;
+        let left = (room.width - size.width) / 2. + side * tokens::SETUP_BEHIND_OUT * scale;
         let top = (full.height - size.height) / 2. + drop;
         let card = container(ui::spill(card, size, tilt::PAD));
         Some(card.padding(iced::Padding::ZERO.left(left).top(top)).into())
@@ -522,15 +592,24 @@ fn found(app: &App, p: Palette) -> Element<'_, Message> {
     if all <= room {
         return list(rows);
     }
+    scrolling(app, list(rows), GAME, room)
+}
+
+/// Rows whose keys start with `keys` in a box `room` high.
+fn scrolling<'a>(
+    app: &App,
+    rows: Element<'a, Message>,
+    keys: &str,
+    room: f32,
+) -> Element<'a, Message> {
     let shown = app.input.mode.shows_focus();
     let kept = app
         .focus
         .focused
         .clone()
-        .filter(|key| shown && key.starts_with(GAME));
-    let area = scrollable(
-        container(list(rows)).padding(iced::Padding::ZERO.right(tokens::GRID_SCROLLBAR)),
-    );
+        .filter(|key| shown && key.starts_with(keys));
+    let area =
+        scrollable(container(rows).padding(iced::Padding::ZERO.right(tokens::GRID_SCROLLBAR)));
     let area = ui::scroll::barred(area.height(Length::Fill));
     container(motion::follow(area, kept, shown))
         .height(room)
