@@ -9,9 +9,11 @@ image=${IMAGE:-ghcr.io/my-game-station/mygs-tests}
 cache=${CACHE:-$PWD/target/tests}
 mkdir -p "$cache"/{cargo,target,home,t}
 
+opt=0
 case $group in
   parts) run='cargo test --locked --no-fail-fast --workspace --exclude mygs-host' ;;
   host)
+    opt=1  # Some tests play video in real time, which a build without any optimisation cannot do on a small machine.
     run='cargo test --locked --no-fail-fast -p mygs-host'
     # Two tests plan a stream for the graphics card of the machine; GitHub's machines have none that encodes.
     [ -z "${GITHUB_ACTIONS:-}" ] || run+=' -- --skip empty_native_catalog_lists_owner_metadata_and_reports_launch_refusals --skip standard_launch_reconciles_applied_output_at_every_consumer' ;;
@@ -25,8 +27,8 @@ esac
 # TMPDIR is short because the paths of sockets have a limit. The tests start sandboxes of their own (bubblewrap), which the usual filters of a container forbid.
 # --init: ended programs are cleared up as on a real system. The sound and graphics folders are ones that MyGS looks for.
 "$engine" run --rm --init --tmpfs /dev/snd --tmpfs /dev/dri --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-  --security-opt systempaths=unconfined --ulimit nofile=65536:65536 -v "$PWD:/src" -v "$cache:/cache" -v "$cache/t:/t" -w /src \
-  -e HOME=/cache/home -e TMPDIR=/t -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
-  -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS="${JOBS:-default}" -e CARGO_TERM_COLOR=always \
+  --security-opt systempaths=unconfined --ulimit nofile=65536:65536 -v "$PWD:/src" -v "$cache:/cache" -v "$cache/t:/t" -v "$cache/target:/src/target" -w /src \
+  -e HOME=/cache/home -e TMPDIR=/t -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/src/target \
+  -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_DEV_OPT_LEVEL="${OPT:-$opt}" -e CARGO_BUILD_JOBS="${JOBS:-default}" -e CARGO_TERM_COLOR=always \
   "$image" bash -euo pipefail -c "getent passwd \$(id -u) >/dev/null || echo \"tester:x:\$(id -u):\$(id -g)::/cache/home:/bin/bash\" >> /etc/passwd
 $run"
