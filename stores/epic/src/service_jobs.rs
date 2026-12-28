@@ -135,7 +135,10 @@ impl EpicService {
         // helper during metadata publication.
         let result = self.execute_job(&spec, stop.clone(), tx).await;
         let progress = forward.await.ok();
-        self.stamp_partial_marker(&spec);
+        {
+            let _guard = self.0.account_operation.lock().await;
+            self.stamp_partial_marker(&spec);
+        }
         if *stop.borrow() {
             return Ok(Outcome::Stopped);
         }
@@ -167,26 +170,55 @@ impl EpicService {
         Ok(Outcome::Completed(json!({ "message": notice })))
     }
 
-    /// Notes on the marker of a new install that the job has stopped writing: the storage
-    /// cleanup takes the game folder only while nothing was written in it after this. A job that
-    /// went to another location knows nothing about that folder: another launcher may have
-    /// filled it since.
+    /// Notes on the marker of a new install that the job has stopped writing, and how it left the
+    /// folder: the storage cleanup takes the folder, and a retry goes on in it, only while nothing
+    /// was written there after this. A job that went to another location, or that was refused the
+    /// folder, knows nothing about it: another launcher may have filled it since.
     fn stamp_partial_marker(&self, spec: &JobSpec) {
         let app = spec.app_name.as_str();
-        let wrote = || -> Result<bool> {
+        let stamp = || -> Result<()> {
             let transfer = self.0.root.join("transfers").join(app).join("legendary");
             let base = self.install_base(spec.install_dir.clone())?;
-            let folder = Self::game_folder(app, &base, &transfer)?;
-            let marker: Option<Value> = read_json(&self.partial_marker(app))?;
-            Ok(folder.is_some() && marker.is_some_and(|marker| marker["path"] == json!(folder)))
+            let Some(folder) = Self::game_folder(app, &base, &transfer)? else {
+                return Ok(());
+            };
+            // A folder that is away with its drive comes back with the download in it.
+            if !base.is_dir() {
+                return Ok(());
+            }
+            let marker = self.partial_marker(app);
+            if let Some(mut noted) = read_json::<Value>(&marker)?
+                && noted["path"] == json!(folder)
+                && noted["left"].is_null()
+            {
+                noted["left"] = json!(newest(&folder));
+                noted["identity"] = json!(own_files::folder_identity(&folder));
+                write_json(&marker, &noted)?;
+            }
+            let mut kept = self.kept(app);
+            let entries = kept["folders"].as_array_mut().into_iter().flatten();
+            let begun = entries
+                .filter(|entry| entry["path"] == json!(folder) && entry["begun"] == json!(true))
+                .map(|entry| {
+                    entry["begun"] = json!(false);
+                    entry["left"] = json!(newest(&folder));
+                })
+                .count();
+            if begun > 0 {
+                write_json(&self.kept_note(app), &kept)?;
+            }
+            Ok(())
         };
         if spec.kind == "install"
-            && wrote().unwrap_or(false)
-            && let Ok(marker) = std::fs::File::options()
-                .write(true)
-                .open(self.partial_marker(app))
+            && let Err(error) = stamp()
         {
-            let _ = marker.set_modified(std::time::SystemTime::now());
+            mygs_library::log::line(
+                "epic",
+                &format!(
+                    "download folder not noted app={app}: {}",
+                    mygs_library::log::redact(&format!("{error:#}"))
+                ),
+            );
         }
     }
 
@@ -276,33 +308,42 @@ impl EpicService {
         };
         let marker = self.partial_marker(app);
         let started = read_json::<Value>(&marker).ok().flatten();
-        if started.is_some_and(|started| started["path"] == json!(folder)) {
+        let started = started.filter(|started| started["path"] == json!(folder));
+        let vacant = !folder.exists() || own_files::is_empty_folder(&folder);
+        if started
+            .as_ref()
+            .is_some_and(|started| vacant || as_left(started, &folder))
+        {
+            if started.is_some_and(|started| !started["left"].is_null()) {
+                // Without how the last run left it, until this one has ended.
+                write_json(&marker, &json!({ "path": folder }))?;
+            }
             return Ok(None);
         }
-        let (others, damaged) = self.other_folders(app, transfer)?;
-        let others = others.iter().any(|other| {
-            *other == folder
-                || matches!((other.canonicalize(), folder.canonicalize()), (Ok(a), Ok(b)) if a == b)
-        });
-        if others && (!folder.exists() || own_files::is_empty_folder(&folder)) {
-            // Its first file is still to come.
-            return Err(crate::contract::folder_there().into());
-        }
-        if !folder.exists() && !marker.exists() {
-            write_json(&marker, &json!({ "path": folder }))?;
-            return Ok(None);
-        }
-        if !folder.exists() || own_files::is_empty_folder(&folder) {
+        // With its drive away nothing tells what is in the folder: every note counts then.
+        let emptied = vacant && base.is_dir();
+        let (others, damaged) = self.other_folders(app, transfer, emptied)?;
+        let others = others.iter().any(|other| same_folder(other, &folder));
+        if vacant {
+            // The first file of the other game is still to come.
+            ensure!(!others, crate::contract::folder_there());
+            if emptied {
+                self.forget_folder(&folder)?;
+            }
+            if !folder.exists() && !marker.exists() {
+                write_json(&marker, &json!({ "path": folder }))?;
+                return Ok(None);
+            }
             // It was there, or the marker names the unfinished download in another location: the
             // note tells the next run that the files in it are this game's.
             std::fs::create_dir_all(&folder)?;
-            self.keep_folder(app, &folder)?;
+            self.keep_folder(app, &folder, true)?;
             return Ok(None);
         }
         // A note that cannot be read may be about this folder.
         if !others && !damaged && own_files::in_games_folder(&folder) {
             // From now on no other game's.
-            self.keep_folder(app, &folder)?;
+            self.keep_folder(app, &folder, true)?;
             return Ok(Some(folder));
         }
         // A download that an older version began in a folder that was there already, without a note.
@@ -313,13 +354,19 @@ impl EpicService {
             resumes || self.kept_here(app, &folder),
             crate::contract::folder_there()
         );
-        self.keep_folder(app, &folder)?;
+        self.keep_folder(app, &folder, true)?;
         Ok(None)
     }
 
     /// The folders of the other games here: installed, unfinished or noted. Also whether a marker
-    /// or note could not be read.
-    fn other_folders(&self, app: &str, transfer: &Path) -> Result<(Vec<PathBuf>, bool)> {
+    /// or note could not be read. About an `emptied` folder a note counts only while its download
+    /// has yet to put a file there.
+    fn other_folders(
+        &self,
+        app: &str,
+        transfer: &Path,
+        emptied: bool,
+    ) -> Result<(Vec<PathBuf>, bool)> {
         let installed: BTreeMap<String, Value> =
             read_json(&transfer.join("installed.json"))?.unwrap_or_default();
         let others = installed.iter().filter(|(other, _)| *other != app);
@@ -332,6 +379,7 @@ impl EpicService {
                 let note = note.unwrap_or_default();
                 let noted = note["folders"].as_array().into_iter().flatten();
                 let paths = noted
+                    .filter(|entry| !emptied || entry["begun"] == json!(true))
                     .chain([&note])
                     .filter_map(|entry| entry["path"].as_str());
                 folders.extend(paths.map(PathBuf::from));
@@ -368,25 +416,47 @@ impl EpicService {
     /// Whether `folder` is noted as the game's and still the same folder.
     fn kept_here(&self, app: &str, folder: &Path) -> bool {
         let note = self.kept(app);
-        let entries = note["folders"].as_array().into_iter().flatten();
-        entries
-            .filter(|entry| entry["path"] == json!(folder))
-            .any(|entry| {
-                let identity = entry["identity"].as_str();
-                identity.is_none_or(|identity| own_files::made_at(identity, folder))
-            })
+        let mut entries = note["folders"].as_array().into_iter().flatten();
+        entries.any(|entry| entry["path"] == json!(folder) && as_left(entry, folder))
     }
 
-    /// Notes a folder that is the game's: a download started in it, an uninstall left the
+    /// Takes a folder with nothing in it out of the notes of every game: what they were about is
+    /// gone, and the folder is about to be one game's.
+    fn forget_folder(&self, folder: &Path) -> Result<()> {
+        for entry in std::fs::read_dir(self.0.root.join("kept"))
+            .into_iter()
+            .flatten()
+        {
+            let file = entry?.path();
+            let Ok(Some(mut note)) = read_json::<Value>(&file) else {
+                continue;
+            };
+            let Some(folders) = note["folders"].as_array_mut() else {
+                continue;
+            };
+            let before = folders.len();
+            folders.retain(|entry| {
+                let path = entry["path"].as_str();
+                !path.is_some_and(|path| same_folder(Path::new(path), folder))
+            });
+            if folders.len() < before {
+                write_json(&file, &note)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes a folder that is the game's: a download `begun` in it, an uninstall left the
     /// player's files in it, or an earlier MyGS the game. A later install may go there.
-    fn keep_folder(&self, app: &str, folder: &Path) -> Result<()> {
+    fn keep_folder(&self, app: &str, folder: &Path, begun: bool) -> Result<()> {
         crate::files::private_dir(&self.0.root.join("kept"))?;
         let mut folders = self.kept(app)["folders"]
             .as_array()
             .cloned()
             .unwrap_or_default();
         folders.retain(|entry| entry["path"] != json!(folder));
-        folders.push(json!({"path": folder, "identity": own_files::folder_identity(folder)}));
+        let identity = own_files::folder_identity(folder);
+        folders.push(json!({"path": folder, "identity": identity, "begun": begun}));
         write_json(
             &self.kept_note(app),
             &json!({"version": 1, "folders": folders}),
@@ -708,7 +778,8 @@ impl EpicService {
                 ensure!(!canonical.contains_key(&spec.app_name),"Epic registration publication did not finish; retry uninstall");
             }
             if plan.install_dir().is_dir() {
-                self.keep_folder(&spec.app_name, plan.install_dir())?;
+                let _guard=self.0.account_operation.lock().await;
+                self.keep_folder(&spec.app_name, plan.install_dir(), false)?;
             }
             plan.complete()?;
             Ok(Some(format!("Removed {} original files; kept modified files, untracked files and Windows environments",summary.removed)))
@@ -765,6 +836,28 @@ impl EpicService {
         }
         Ok(())
     }
+}
+
+/// When something in `folder` was last written, in milliseconds; 0 for a folder that is not there.
+fn newest(folder: &Path) -> u64 {
+    let changed = mygs_store_contract::measure_tree(folder).1;
+    let changed = changed.and_then(|changed| changed.duration_since(UNIX_EPOCH).ok());
+    changed.map_or(0, |changed| changed.as_millis() as u64)
+}
+
+/// Whether `folder` is still what the marker or note `noted` tells about: the same folder, with
+/// nothing written in it since the download stopped. A run that was cut off, or an older
+/// version, noted no time: its own files are newer as well.
+pub(super) fn as_left(noted: &Value, folder: &Path) -> bool {
+    let identity = noted["identity"].as_str();
+    identity.is_none_or(|identity| own_files::made_at(identity, folder))
+        && noted["left"]
+            .as_u64()
+            .is_none_or(|left| newest(folder) <= left)
+}
+
+fn same_folder(one: &Path, other: &Path) -> bool {
+    one == other || matches!((one.canonicalize(), other.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// A registry record in the shape of the old `epic.downloads` list.
@@ -949,6 +1042,14 @@ mod tests {
                 )
                 .unwrap();
             }
+            for private in ["", "transfers", "transfers/one", "transfers/two"] {
+                let private = root.join(private);
+                std::fs::set_permissions(
+                    private,
+                    std::os::unix::fs::PermissionsExt::from_mode(0o700),
+                )
+                .unwrap();
+            }
             let service = EpicService::new(root.clone(), root.join("unused"));
             Self { dir, service }
         }
@@ -967,6 +1068,31 @@ mod tests {
             let base = self.dir.path().join(base);
             self.service
                 .note_new_folder(&spec, &base, &transfer.join("legendary"))
+        }
+
+        fn spec(&self, app: &str, base: &str) -> JobSpec {
+            JobSpec {
+                app_name: app.into(),
+                kind: "install".into(),
+                install_dir: Some(self.dir.path().join(base)),
+                platform: None,
+                target_version: None,
+                automatic: false,
+            }
+        }
+
+        /// The end of a run that was not cut off.
+        fn stop(&self, app: &str, base: &str) {
+            self.service.stamp_partial_marker(&self.spec(app, base));
+        }
+
+        fn write_later(&self, path: &str) {
+            self.put(path);
+            let later = std::time::SystemTime::now() + Duration::from_secs(5);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(self.dir.path().join(path));
+            file.unwrap().set_modified(later).unwrap();
         }
 
         fn put(&self, path: &str) {
@@ -1087,6 +1213,112 @@ mod tests {
         f.refused("two", "a");
         assert_eq!(f.note("one", "a").unwrap(), None);
         assert_eq!(f.note("two", "b").unwrap(), None);
+    }
+
+    #[test]
+    fn a_retry_leaves_a_folder_alone_that_someone_filled_since() {
+        for there in [false, true] {
+            let f = Folders::new();
+            let folder = f.dir.path().join("a/Game");
+            if there {
+                std::fs::create_dir_all(&folder).unwrap();
+            }
+            assert_eq!(f.note("one", "a").unwrap(), None);
+            f.put("a/Game/part");
+            f.stop("one", "a");
+            // Nothing happened since.
+            assert_eq!(f.note("one", "a").unwrap(), None);
+            f.stop("one", "a");
+            f.write_later("a/Game/theirs");
+            f.refused("one", "a");
+            // The refused run does not make their files look like the download's.
+            f.stop("one", "a");
+            f.refused("one", "a");
+            f.service.discard_partial(&f.spec("one", "a")).unwrap();
+            assert!(folder.join("theirs").exists());
+        }
+    }
+
+    #[test]
+    fn a_retry_leaves_a_folder_alone_that_someone_made_since() {
+        let f = Folders::new();
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        std::fs::create_dir_all(f.dir.path().join("a")).unwrap();
+        // Failed before its first file.
+        f.stop("one", "a");
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        f.stop("one", "a");
+        f.put("a/Game/theirs");
+        f.refused("one", "a");
+    }
+
+    #[test]
+    fn a_download_cut_off_or_away_with_its_drive_goes_on() {
+        let f = Folders::new();
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        f.put("a/Game/part");
+        f.stop("one", "a");
+        // The next run writes and is cut off.
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        f.write_later("a/Game/more");
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        let away = f.dir.path().join("away");
+        std::fs::rename(f.dir.path().join("a"), &away).unwrap();
+        f.stop("one", "a");
+        std::fs::rename(&away, f.dir.path().join("a")).unwrap();
+        assert_eq!(f.note("one", "a").unwrap(), None);
+    }
+
+    #[test]
+    fn a_cancel_leaves_a_game_moved_into_the_folder_since() {
+        let f = Folders::new();
+        assert_eq!(f.note("one", "a").unwrap(), None);
+        f.put("theirs/game.exe");
+        let folder = f.dir.path().join("a/Game");
+        f.put("a/Game/part");
+        f.stop("one", "a");
+        std::fs::remove_dir_all(&folder).unwrap();
+        // It keeps its times, which are older than the download's end.
+        std::fs::rename(f.dir.path().join("theirs"), &folder).unwrap();
+        f.refused("one", "a");
+        f.service.discard_partial(&f.spec("one", "a")).unwrap();
+        assert!(folder.join("game.exe").exists());
+    }
+
+    #[test]
+    fn a_note_about_a_folder_on_a_drive_that_is_away_stays() {
+        let f = Folders::new();
+        f.put("a/Game/mod");
+        let folder = f.dir.path().join("a/Game");
+        f.service.keep_folder("two", &folder, false).unwrap();
+        let away = f.dir.path().join("away");
+        std::fs::rename(f.dir.path().join("a"), &away).unwrap();
+        f.refused("one", "a");
+        std::fs::rename(&away, f.dir.path().join("a")).unwrap();
+        f.refused("one", "a");
+        assert_eq!(f.note("two", "a").unwrap(), None);
+    }
+
+    #[test]
+    fn an_empty_location_is_free_once_the_other_game_is_gone_from_it() {
+        let f = Folders::new();
+        let folder = f.dir.path().join("a/Game");
+        for gone in [false, true] {
+            f.put("a/Game/mod");
+            f.service.keep_folder("one", &folder, false).unwrap();
+            f.refused("two", "a");
+            std::fs::remove_dir_all(&folder).unwrap();
+            if !gone {
+                std::fs::create_dir(&folder).unwrap();
+            }
+            assert_eq!(f.note("two", "a").unwrap(), None);
+            f.put("a/Game/part");
+            // Its old note opens nothing any more.
+            f.refused("one", "a");
+            std::fs::remove_dir_all(&folder).unwrap();
+            let _ = std::fs::remove_file(f.service.partial_marker("two"));
+            f.service.forget_folder(&folder).unwrap();
+        }
     }
 
     #[test]
