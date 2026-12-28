@@ -407,6 +407,11 @@ async fn ask_for_components(list: Option<PathBuf>, limit: Duration) {
     }
 }
 
+/// Also when the host does not tell.
+pub async fn game_runs() -> bool {
+    !matches!(crate::bridge::restart_blocked().await, Ok(why) if why != Some("update-game-runs"))
+}
+
 /// Quits MyGS with its tray and host and starts the new version, from a process of its own.
 /// Refused with the reason while a game or a download runs.
 pub async fn restart() -> Result<Value> {

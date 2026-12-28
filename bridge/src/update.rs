@@ -15,7 +15,7 @@ mod portal;
 pub(crate) use install::Package;
 pub(crate) use install::restart_waits;
 pub(crate) use install::{Kind, current as current_kind, exclusive};
-pub use install::{fetch_components, install, restart, status};
+pub use install::{fetch_components, game_runs, install, restart, status};
 pub(crate) use portal::STORE;
 
 const RELEASES: &str = "https://files.mygamestation.app/updates/releases.json";

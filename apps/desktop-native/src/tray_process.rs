@@ -17,7 +17,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 static EXITING: AtomicBool = AtomicBool::new(false);
 
-fn running(role: Role) -> bool {
+pub fn running(role: Role) -> bool {
     single_instance::current_lock(role).is_some_and(|path| single_instance::lock_held(&path))
 }
 
@@ -72,6 +72,8 @@ async fn serve(cli: Cli, rx: UnboundedReceiver<Command>) -> anyhow::Result<()> {
         light_panel: false,
     };
     let mut registration = tokio::task::JoinSet::new();
+    crate::tray_update::on_click(language);
+    registration.spawn(crate::tray_update::watch(language, &EXITING));
     let icon = async {
         let handle = tray
             .assume_sni_available(true)

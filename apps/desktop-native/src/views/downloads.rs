@@ -58,7 +58,7 @@ pub fn on_page(app: &App) -> bool {
     app.route.section == Section::Downloads && app.route.selected.is_none()
 }
 
-pub(super) fn now_secs() -> f64 {
+pub fn now_secs() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())

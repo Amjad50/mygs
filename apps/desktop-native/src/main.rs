@@ -29,6 +29,7 @@ mod tokens;
 mod tray;
 mod tray_icon;
 mod tray_process;
+mod tray_update;
 mod ui;
 mod views;
 mod window;

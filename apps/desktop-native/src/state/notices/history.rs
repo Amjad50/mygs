@@ -66,7 +66,10 @@ fn encode(items: &[Toast]) -> Vec<u8> {
         // A question is read from its host again, and MyGS's own update is told of again. What
         // the install lacks is told of once.
         .filter(|item| {
-            let own = matches!(item.action, Some(Action::AppUpdate(_) | Action::SetUp(_)));
+            let own = matches!(
+                item.action,
+                Some(Action::AppUpdate(_) | Action::AppRestart | Action::SetUp(_))
+            );
             !item.is_ask() && !own
         })
         .take(100)

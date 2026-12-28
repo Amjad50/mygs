@@ -48,7 +48,7 @@ pub fn banner<'a, M: Clone + 'static>(
     }
     // MyGS's own update has the app's icon.
     let mark = match &toast.action {
-        Some(Action::AppUpdate(_)) => super::app_icon(super::ICON),
+        Some(Action::AppUpdate(_) | Action::AppRestart) => super::app_icon(super::ICON),
         Some(Action::SetUp(icon)) => super::icon(icon, super::ICON, palette.fg),
         _ => super::icon(icon, super::ICON, tone),
     };
