@@ -374,6 +374,23 @@ fn launch_progress_event(frame: &Value) -> anyhow::Result<Value> {
     }
     Ok(event)
 }
+/// Asks in a launch `action` for the progress that the host's `status` lists. An older host refuses a field it does not
+/// know, and the game would not start.
+fn ask_launch_progress(action: &mut Value, status: &Value) {
+    if !lists(status, LAUNCH_STAGES_CAPABILITY) {
+        return;
+    }
+    action["preparation_stages"] = json!(true);
+    if lists(status, mss_transport::GAME_READY_PROGRESS_CAPABILITY) {
+        action["game_ready_progress"] = json!(true);
+    }
+    if lists(status, mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY) {
+        action["update_progress"] = json!(true);
+    }
+    if lists(status, mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY) {
+        action["saves_notice"] = json!(true);
+    }
+}
 /// The saves notice is only for a launch that asked for it. Without that it is left out: a notice is no reason to end a start.
 fn drop_unasked_notice(event: &mut Value, action: &Value) {
     if action["saves_notice"] != true
@@ -1752,18 +1769,7 @@ async fn run_connected(
                                         "version":1,"action":{"type":"status"}
                                     })).await?;
                                     mss_transport::omit_unsupported_follow(&mut request["action"], &status);
-                                    if lists(&status, LAUNCH_STAGES_CAPABILITY) {
-                                        request["action"]["preparation_stages"] = json!(true);
-                                        if lists(&status, mss_transport::GAME_READY_PROGRESS_CAPABILITY) {
-                                            request["action"]["game_ready_progress"] = json!(true);
-                                        }
-                                        if lists(&status, mss_transport::LAUNCH_UPDATE_PROGRESS_CAPABILITY) {
-                                            request["action"]["update_progress"] = json!(true);
-                                        }
-                                        if lists(&status, mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY) {
-                                            request["action"]["saves_notice"] = json!(true);
-                                        }
-                                    }
+                                    ask_launch_progress(&mut request["action"], &status);
                                     launch_request(conn, &request, |progress| {
                                         event(&client,0,progress.to_string().as_bytes())
                                     }).await
@@ -5790,6 +5796,25 @@ mod ref_invalidation_tests {
         assert!(launch_progress_event(&wrong).is_err());
     }
 
+    #[test]
+    fn a_launch_asks_an_older_host_for_nothing_it_does_not_list() {
+        let asked = |listed: &[&str]| {
+            let mut action = json!({"type":"launch"});
+            ask_launch_progress(&mut action, &json!({"server_capabilities":listed}));
+            action
+        };
+        let notice = mss_transport::LAUNCH_SAVES_NOTICE_CAPABILITY;
+        assert_eq!(asked(&[]), json!({"type":"launch"}));
+        assert_eq!(asked(&[notice]), json!({"type":"launch"}));
+        assert_eq!(
+            asked(&[LAUNCH_STAGES_CAPABILITY]),
+            json!({"type":"launch","preparation_stages":true})
+        );
+        assert_eq!(
+            asked(&[LAUNCH_STAGES_CAPABILITY, notice]),
+            json!({"type":"launch","preparation_stages":true,"saves_notice":true})
+        );
+    }
     #[test]
     fn a_progress_frame_becomes_the_launch_progress_event_and_bad_ones_are_refused() {
         assert_eq!(
