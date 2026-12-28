@@ -597,7 +597,7 @@ pub fn of_another_game(
         let read = std::fs::read(note).ok();
         let note = read.and_then(|note| serde_json::from_slice::<serde_json::Value>(&note).ok());
         note.is_none_or(|note| {
-            let entries = ["paths", "left_alone", "folders"].iter();
+            let entries = ["paths", "left_alone"].iter();
             let kept = entries.flat_map(|key| note[key].as_array().into_iter().flatten());
             kept.chain([&note])
                 .filter_map(|entry| entry.as_str().or_else(|| entry["path"].as_str()))
