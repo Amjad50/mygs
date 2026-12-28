@@ -1,6 +1,7 @@
-//! Steam Cloud never stops a launch. When Cloud is
+//! Steam Cloud never stops a launch, but for one question ([`FIRST_SYNC`]). When Cloud is
 //! unavailable the game plays with this host's saves and uploads later; an interrupted
 //! pre-launch download gets back the saves from before it, and the next launch downloads.
+use mygs_store_steam::standalone::cloud::FIRST_SYNC;
 use serde_json::Value;
 
 /// A Cloud refusal: its public code. A conflict the transfer met is one too: Steam settles
@@ -126,6 +127,8 @@ pub(crate) fn next_step(
         && matches!(action, Some("cloud-use-local" | "cloud-use-remote"));
     if legacy
         || not_kept
+        // The player chooses before saves of a game never synced here replace Cloud's.
+        || code == FIRST_SYNC
         || code.starts_with("official_client_")
         || code.starts_with("mygs_progress_")
     {
@@ -216,6 +219,8 @@ mod tests {
         // A conflict the transfer met plays local too.
         assert_eq!(step("versions_diverged", false, None), Next::Local);
         assert_eq!(step("sync_failed", false, Some("cloud-local")), Next::Stop);
+        // The one conflict the player settles.
+        assert_eq!(step(FIRST_SYNC, false, None), Next::Stop);
         // An answer whose backup failed never starts the game; without an answer it plays.
         let failed = "conflict_preservation_failed";
         for answer in ["cloud-use-local", "cloud-use-remote"] {

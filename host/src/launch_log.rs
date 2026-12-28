@@ -340,6 +340,23 @@ mod paired_refusal_tests {
     }
 
     #[test]
+    fn a_first_sync_question_reaches_a_paired_device_with_both_sides() {
+        let (typed, message) = cloud(json!({"code":"first_sync_conflict","state":"conflict",
+            "actions":["cloud-use-remote","cloud-use-local","cancel"],"account":null,
+            "local":{"saved":20,"bytes":3,"device":"this host"},
+            "remote":{"saved":10,"bytes":5,"device":null}}));
+        assert_eq!(
+            typed,
+            json!({"code":"cloud-conflict","category":"conflict","reason":"first_sync_conflict",
+                "actions":["cloud-use-remote","cloud-use-local"],
+                "backup":["cloud-use-remote","cloud-use-local"],
+                "choice":{"local":{"saved":20,"bytes":3,"device":"this host"},
+                    "remote":{"saved":10,"bytes":5,"device":null},"account":null}})
+        );
+        assert_eq!(message, "Cloud and the host have different progress.");
+    }
+
+    #[test]
     fn a_native_conflict_without_sides_asks_without_a_choice() {
         // Steam `action_required` for a conflict the core reports: no sides, the host's order.
         let (typed, message) = cloud(json!({"code":"local_changes","state":"conflict",
