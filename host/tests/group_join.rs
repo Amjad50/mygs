@@ -1092,6 +1092,47 @@ async fn a_member_that_was_off_finds_the_one_that_joined_meanwhile() {
     until(|| online(&tv, &pc.id()) && online(&pc, &tv.id())).await;
 }
 
+/// A TV that takes no connections leaves and joins again at once through the laptop. It knew
+/// the PC as online before, in the group it left: it contacts the PC all the same, which cannot
+/// call it. With `frozen` the PC answers nobody until the first contact failed.
+async fn rejoins_through_the_laptop(frozen: bool) {
+    let (mut pc, laptop, mut tv) = (Node::new("PC"), Node::new("Laptop"), Node::new("TV"));
+    joins(&pc, &laptop).await;
+    until(|| online(&laptop, &pc.id())).await;
+    joins(&tv, &laptop).await;
+    until(|| online(&tv, &pc.id()) && online(&pc, &tv.id())).await;
+    tv.stop();
+    if frozen {
+        pc.server.as_ref().unwrap().1.abort();
+    }
+    tv.station.leave().unwrap();
+    joins(&tv, &laptop).await;
+    if frozen {
+        assert!(!online(&tv, &pc.id()));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let (server, _) = pc.server.take().unwrap();
+        pc.serve_on(server);
+    }
+    let both = || online(&tv, &pc.id()) && online(&pc, &tv.id());
+    for _ in 0..150 {
+        if both() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("they never found each other");
+}
+
+#[tokio::test]
+async fn a_device_that_left_and_rejoined_contacts_the_others() {
+    rejoins_through_the_laptop(false).await;
+}
+
+#[tokio::test]
+async fn a_device_that_rejoined_tries_a_silent_member_again() {
+    rejoins_through_the_laptop(true).await;
+}
+
 /// A member whose name goes away is offline at once, but only when it does not answer, is not
 /// announced under another name and did not reach this device meanwhile.
 #[tokio::test]
