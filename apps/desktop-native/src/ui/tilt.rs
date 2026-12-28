@@ -1,44 +1,71 @@
-//! The resting game page cover (`.detail-cover`): the art turned 3 degrees about its centre,
-//! the corners of all art, a 1 px light edge and `box-shadow: 0 18px 32px #0005` that turns with it.
+//! A turned cover, as the resting game page has it (`.detail-cover`): the art turned about its
+//! centre, the corners of all art, a 1 px light edge and `box-shadow: 0 18px 32px #0005` that turns with it.
 //! The same signed-distance shape as the cover flight's CPU path (`ui/motion/depth/art.rs`),
 //! so the flight lands on what the page then shows. Antialiased to one raster pixel.
 use crate::tokens;
 use ::image::RgbaImage;
+use iced::Color;
 use iced::widget::image::Handle;
 
 /// Raster pixels per logical pixel.
 const DENSITY: f32 = 2.;
+/// Pictures kept: the game page's, and the three of the first open.
+const KEPT: usize = 6;
 /// Room around the cover for the turned corners and the shadow, in logical pixels.
-pub(super) const PAD: f32 = tokens::SPACE_12 + tokens::SPACE_6;
+pub const PAD: f32 = tokens::SPACE_12 + tokens::SPACE_6;
+
+/// How a cover lies. The default is the game page's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub degrees: f32,
+    /// Greyed (`grayscale(1) brightness(.75)`).
+    pub dim: bool,
+    /// How bright the art is, 1 as it is.
+    pub light: f32,
+    pub shadow: Color,
+    pub edge: Color,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            degrees: 3.,
+            dim: false,
+            light: 1.,
+            shadow: tokens::DETAIL_COVER_SHADOW,
+            edge: tokens::DETAIL_COVER_EDGE,
+        }
+    }
+}
 
 /// The cover `w` by `h` logical pixels, with `PAD` on every side. `source` is the art already
-/// cropped to the cover's shape; `dim` greys it (`grayscale(1) brightness(.75)`).
-pub(super) fn cover(source: &Handle, w: f32, h: f32, dim: bool) -> Option<Handle> {
-    type Cache = Vec<(iced::advanced::image::Id, u32, u32, bool, Handle)>;
+/// cropped to the cover's shape.
+pub fn cover(source: &Handle, w: f32, h: f32, look: Look) -> Option<Handle> {
+    type Cache = Vec<(iced::advanced::image::Id, u32, u32, Look, Handle)>;
     thread_local! {static CACHE: std::cell::RefCell<Cache> = const { std::cell::RefCell::new(Vec::new()) };}
     let (bw, bh) = (w.round() as u32, h.round() as u32);
     let id = source.id();
     CACHE.with_borrow_mut(|cache| {
         if let Some(hit) = cache
             .iter()
-            .find(|(i, cw, ch, d, _)| *i == id && *cw == bw && *ch == bh && *d == dim)
+            .find(|(i, cw, ch, d, _)| *i == id && *cw == bw && *ch == bh && *d == look)
         {
             return Some(hit.4.clone());
         }
-        let Handle::Rgba {
-            width,
-            height,
-            pixels,
-            ..
-        } = source
-        else {
-            return None;
+        let art = match source {
+            Handle::Rgba {
+                width,
+                height,
+                pixels,
+                ..
+            } => RgbaImage::from_raw(*width, *height, pixels.to_vec())?,
+            Handle::Bytes(_, bytes) => ::image::load_from_memory(bytes).ok()?.into_rgba8(),
+            Handle::Path(..) => return None,
         };
-        let art = RgbaImage::from_raw(*width, *height, pixels.to_vec())?;
-        let out = bake(&art, w, h, dim);
+        let out = bake(&art, w, h, look);
         let handle = Handle::from_rgba(out.width(), out.height(), out.into_raw());
-        cache.push((id, bw, bh, dim, handle.clone()));
-        if cache.len() > 4 {
+        cache.push((id, bw, bh, look, handle.clone()));
+        if cache.len() > KEPT {
             cache.remove(0);
         }
         Some(handle)
@@ -69,16 +96,16 @@ fn sample(image: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
     out
 }
 
-pub(super) fn bake(art: &RgbaImage, w: f32, h: f32, dim: bool) -> RgbaImage {
+fn bake(art: &RgbaImage, w: f32, h: f32, look: Look) -> RgbaImage {
     let width = ((w + 2. * PAD) * DENSITY).round() as u32;
     let height = ((h + 2. * PAD) * DENSITY).round() as u32;
-    let (sin, cos) = 3f32.to_radians().sin_cos();
+    let (sin, cos) = look.degrees.to_radians().sin_cos();
     let (hw, hh) = (w / 2., h / 2.);
     let radius = tokens::art_corner(w, h);
     let (cx, cy) = (PAD + hw, PAD + hh);
     let coverage = |d: f32| 0.5 + 0.5 * (d * 0.052).tanh();
-    let shadow = tokens::DETAIL_COVER_SHADOW.a;
-    let edge_ink = tokens::DETAIL_COVER_EDGE;
+    let shadow = look.shadow.a;
+    let edge_ink = look.edge;
     let feather = 1. / DENSITY;
     RgbaImage::from_fn(width, height, |ix, iy| {
         let dx = (ix as f32 + 0.5) / DENSITY - cx;
@@ -100,9 +127,12 @@ pub(super) fn bake(art: &RgbaImage, w: f32, h: f32, dim: bool) -> RgbaImage {
         }
         if mask > 0. {
             let mut ink = sample(art, (x + hw) / w, (y + hh) / h);
-            if dim {
+            if look.dim {
                 let grey = (0.213 * ink[0] + 0.715 * ink[1] + 0.072 * ink[2]) * 0.75;
                 ink[..3].fill(grey);
+            }
+            for ink in &mut ink[..3] {
+                *ink *= look.light;
             }
             let a = mask * ink[3] / 255.;
             for k in 0..3 {
@@ -142,7 +172,7 @@ mod tests {
     fn the_turned_cover_keeps_its_art_and_has_soft_edges_and_a_dropped_shadow() {
         let mut art = RgbaImage::from_pixel(160, 213, ::image::Rgba([200, 40, 40, 255]));
         art.put_pixel(80, 106, ::image::Rgba([10, 200, 10, 255]));
-        let out = bake(&art, 160., 213., false);
+        let out = bake(&art, 160., 213., Look::default());
         assert_eq!(out.width(), ((160. + 2. * PAD) * DENSITY) as u32);
         // The centre is the art's centre: no stretch, no shift.
         let centre = at(&out, 80., 106.5);
@@ -161,7 +191,15 @@ mod tests {
         let below = at(&out, 80., 213. + 6.)[3] as f32 / 255.;
         assert!((0.12..0.34).contains(&below), "{below}");
         assert!(at(&out, 80., -14.)[3] < at(&out, 80., 213. + 14.)[3]);
-        let grey = bake(&art, 160., 213., true);
+        let grey = bake(
+            &art,
+            160.,
+            213.,
+            Look {
+                dim: true,
+                ..Look::default()
+            },
+        );
         let [r, g, b, _] = at(&grey, 40., 60.);
         assert_eq!((r, g), (g, b));
     }

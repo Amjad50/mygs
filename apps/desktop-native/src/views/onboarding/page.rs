@@ -4,16 +4,15 @@ use crate::i18n::later;
 use crate::shell::{chrome::Chrome, footer, ground};
 use crate::state::onboarding::MENU;
 use crate::state::stores::AccountView;
-use crate::state::titles;
 use crate::tokens::{self, Palette};
 use crate::ui::button::Look;
 use crate::ui::row::{End, Row, note};
-use crate::ui::{self, cover, hints::Control, loading, motion};
+use crate::ui::{self, cover, hints::Control, loading, motion, tilt};
 use crate::views::hot;
 use iced::widget::{
     Space, column, container, image, mouse_area, row, scrollable, stack, svg, text,
 };
-use iced::{Alignment, Border, Color, Element, Font, Length};
+use iced::{Alignment, Border, Color, Element, Font, Length, Size};
 use std::sync::LazyLock;
 
 /// Where MyGS is got: what the code under the picture opens, its name and its picture.
@@ -54,7 +53,6 @@ pub(super) fn buttons(app: &App) -> Vec<Button> {
     let two = |other, main| vec![button(OTHER, other), button(MAIN, main)];
     match o.page() {
         None | Some(Page::Looking) => vec![],
-        Some(Page::Join) => vec![button(OTHER, tr("Not now"))],
         Some(Page::Install) => two(tr("Not now"), tr("Install")),
         Some(Page::Command(_)) => two(tr("Not now"), tr("Continue")),
         Some(Page::Games) => {
@@ -72,9 +70,8 @@ pub(super) fn buttons(app: &App) -> Vec<Button> {
             };
             two(tr("Cancel"), &add)
         }
-        Some(Page::Recompgs) => two(tr("Not now"), tr("Add RecompGS")),
         Some(Page::Devices) => two(tr("Back"), tr("Done")),
-        Some(Page::Stores | Page::Login | Page::Firewall(_)) => two(tr("Back"), tr("Continue")),
+        Some(Page::Stores | Page::Extras | Page::Firewall(_)) => two(tr("Back"), tr("Continue")),
     }
 }
 
@@ -190,6 +187,64 @@ fn list<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
         .into()
 }
 
+/// What to know before the RecompGS list is added.
+const WARNINGS: [&str; 3] = [
+    later("Made by other projects, not by MyGS"),
+    later("Not tested by MyGS"),
+    later("You need your own copy of each game"),
+];
+
+/// A row with a switch, and what to know before it is turned on.
+#[allow(clippy::too_many_arguments)]
+fn switch<'a>(
+    app: &App,
+    key: &str,
+    on: bool,
+    icon: &'static str,
+    name: &str,
+    about: &str,
+    warnings: &[&'static str],
+    p: Palette,
+) -> Element<'a, Message> {
+    let mut row = Row::new(name, End::fixed(ui::row::track(key, on, p)), false);
+    row.lead = Some((ui::icon(icon, tokens::ICON, p.muted).into(), 0.));
+    row.note = Some(note(about.to_owned(), p.muted));
+    let send = (!app.onboarding.busy).then(|| press(key));
+    let said: Vec<_> = warnings.iter().map(|line| tr(line)).collect();
+    let semantic = crate::accessibility::press(
+        || crate::accessibility::Spec {
+            role: accesskit::Role::Switch,
+            checked: Some(on),
+            value: (!said.is_empty()).then(|| said.join(". ")),
+            ..crate::accessibility::Spec::button(name, send.is_some())
+        },
+        &send,
+    );
+    let mut card = column![row.parts(p, p.fg, p.fg)];
+    if !said.is_empty() {
+        let lines = said.iter().map(|line| {
+            row![
+                ui::icon("info", tokens::TYPE_16, p.warn),
+                words(*line, tokens::TYPE_14, p.fg)
+            ]
+            .spacing(tokens::SPACE_3)
+            .align_y(Alignment::Center)
+            .into()
+        });
+        // Under the name, not under the icon.
+        let start = ui::row::PAD + tokens::ICON + tokens::SPACE_4;
+        let lines = column(lines).spacing(tokens::SPACE_2);
+        card = card.push(container(lines).padding(iced::Padding {
+            top: 0.,
+            right: ui::row::PAD,
+            bottom: tokens::SPACE_4,
+            left: start,
+        }));
+    }
+    let ground = ui::row::row_button(card.into(), lit(app, key), false, p, send);
+    hot(crate::accessibility::control(ground, semantic), key)
+}
+
 /// A page's title, the line under it, and what it is about.
 struct Shown<'a> {
     top: Option<Element<'a, Message>>,
@@ -217,7 +272,6 @@ fn shown(app: &App, page: Page) -> Shown<'_> {
             line: None,
             body: Some(loading::spinner(tokens::SPACE_6, p.loading, 0.)),
         },
-        Page::Join => page_of(tr("Join your devices"), None, list(near_rows(app, p))),
         Page::Install => {
             let items = o.to_install();
             let menu = items.iter().any(|(item, _)| item.id == MENU);
@@ -269,74 +323,17 @@ fn shown(app: &App, page: Page) -> Shown<'_> {
             page_of(&title, None, found(app, p))
         }
         Page::Stores => page_of(tr("Sign in to your stores"), None, store_cards(app, p)),
-        Page::Recompgs => {
-            let icon = container(ui::icon("recomps", tokens::SPACE_10, p.info))
-                .center(tokens::STORE_MARK)
-                .style(move |_| container::Style {
-                    background: Some(p.accent_soft.into()),
-                    border: Border::default().rounded(tokens::RADIUS_CARD),
-                    ..Default::default()
-                });
-            let point = |line: &'static str| {
-                row![
-                    ui::icon("info", tokens::TYPE_20, p.warn),
-                    words(line, tokens::TYPE_14, p.fg)
-                ]
-                .spacing(tokens::SPACE_3)
-                .align_y(Alignment::Center)
-                .into()
-            };
-            let points = column(
-                [
-                    tr("Made by other projects, not by MyGS"),
-                    tr("Not tested by MyGS"),
-                    tr("You need your own copy of each game"),
-                ]
-                .map(point),
-            );
-            let points = box_(
-                points.spacing(tokens::SPACE_3),
-                p.surface,
-                tokens::RADIUS_CARD,
-            )
-            .padding(tokens::SPACE_5)
-            .width(tokens::SETUP_WIDTH);
-            let about = tr("A list of classic games rebuilt to run on your device.");
-            Shown {
-                top: Some(icon.into()),
-                ..page_of(
-                    tr("Add RecompGS?"),
-                    None,
-                    column![words(about, tokens::TYPE_16, p.fg), points]
-                        .spacing(tokens::SPACE_6)
-                        .align_x(Alignment::Center)
-                        .into(),
-                )
-            }
-        }
-        Page::Login => {
-            let mut row = Row::new(
-                tr("Start at login"),
-                End::fixed(ui::row::track(LOGIN, o.login, p)),
-                lit(app, LOGIN),
-            );
-            row.lead = Some((ui::icon("power", tokens::ICON, p.muted).into(), 0.));
-            row.note = Some(note(
-                tr("Your other devices can always reach this one").into(),
-                p.muted,
-            ));
-            row.busy = true;
-            let send = (!o.busy).then(|| press(LOGIN));
-            let semantic = crate::accessibility::press(
-                || crate::accessibility::Spec {
-                    role: accesskit::Role::Switch,
-                    checked: Some(o.login),
-                    ..crate::accessibility::Spec::button(tr("Start at login"), send.is_some())
-                },
-                &send,
-            );
-            let row = hot(row.said(p, send, semantic), LOGIN);
-            page_of(tr("Always ready"), None, list(vec![row]))
+        Page::Extras => {
+            let list_row = o.offers_recompgs().then(|| {
+                let about = tr("A list of classic games rebuilt to run on your device");
+                let name = tr("Add RecompGS");
+                switch(app, LIST, o.recompgs, "recomps", name, about, &WARNINGS, p)
+            });
+            let about = tr("Your other devices can always reach this one");
+            let name = tr("Start at login");
+            let login = switch(app, LOGIN, o.login, "power", name, about, &[], p);
+            let rows = list_row.into_iter().chain([login]).collect();
+            page_of(tr("Extras"), None, list(rows))
         }
         Page::Devices => page_of(tr("Connect your devices"), None, connect(app, p)),
     }
@@ -403,34 +400,18 @@ fn commands(app: &App, at: usize, p: Palette) -> Element<'_, Message> {
 
 /// The games of this device, and which stores they came from.
 fn games(app: &App, p: Palette) -> Shown<'_> {
-    let library = &app.library;
     let o = &app.onboarding;
-    let titles = library.titles();
-    let here = titles.iter().filter_map(|title| {
-        let mut copies = title.variants.iter().map(|i| &library.games[*i]);
-        copies
-            .find(|game| game.host_id == "local" && game.installed())
-            .map(|game| (title, game))
-    });
+    let here = here(app).into_iter().map(|at| &app.library.games[at]);
     let here: Vec<_> = here.collect();
     let count = here.len();
     let mut sources: Vec<String> = Vec::new();
-    for (_, game) in &here {
+    for game in &here {
         let name = game.source_name().to_owned();
         if !sources.contains(&name) {
             sources.push(name);
         }
     }
-    let gap = tokens::SWATCH;
-    let room = app.window_size.width - 2. * tokens::SPACE_12;
-    let fit = ((room + gap) / (tokens::SETUP_COVER + gap)) as usize;
-    let covers = here.iter().take(fit.clamp(1, 6)).map(|(title, game)| {
-        let name = titles::title_name(&library.games, title, title.first);
-        let art = app.covers.art.get(&game.key());
-        cover::cover(art, &name, tokens::SETUP_COVER, p)
-    });
-    let covers = row(covers).spacing(gap);
-    let wait = |words: String| (loading::waiting(words, p), String::new());
+    let wait = |words: String| (Some(loading::waiting(words, p)), String::new());
     let (body, title) = if let Some(folder) = &o.searching {
         wait(crate::i18n::tr_with(
             "Looking in {folder}",
@@ -439,17 +420,64 @@ fn games(app: &App, p: Palette) -> Shown<'_> {
     } else if count == 0 && library::waiting(app) {
         wait(tr("Looking for games").into())
     } else if count == 0 {
-        (Space::new().into(), tr("No games yet").to_owned())
+        (Some(Space::new().into()), tr("No games yet").to_owned())
     } else {
         let title = crate::i18n::count(count, "We found 1 game", "We found {n} games");
-        (covers.into(), title)
+        // The room stays while a cover may still come.
+        let room = !o.cards.is_empty() || here.iter().any(|game| app.covers.awaits(game));
+        (room.then(|| fan(app)), title)
     };
     Shown {
         top: None,
         title,
         line: (!sources.is_empty() && o.searching.is_none()).then(|| sources.join(", ")),
-        body: Some(body),
+        body,
     }
+}
+
+/// One cover in front, and up to two that look out behind it.
+fn fan(app: &App) -> Element<'_, Message> {
+    let full = Size::new(tokens::SETUP_COVER, tokens::SETUP_COVER_HEIGHT);
+    let room = Size::new(full.width + 2. * full.height, tokens::SETUP_FAN);
+    // A mirrored window swaps the places, not what is in the pictures.
+    let turn = if ui::rtl() {
+        -tokens::SETUP_BEHIND_TURN
+    } else {
+        tokens::SETUP_BEHIND_TURN
+    };
+    let place = |at: usize| {
+        let side = [0., -1., 1.][at];
+        let (scale, drop) = if at == 0 {
+            (1., 0.)
+        } else {
+            (tokens::SETUP_BEHIND, tokens::SETUP_BEHIND_DROP)
+        };
+        let key = app.onboarding.cards.get(at)?;
+        let Some(cover::Art::Image(art)) = app.covers.art.get(key) else {
+            return None;
+        };
+        let size = full * scale;
+        let look = tilt::Look {
+            degrees: side * turn,
+            light: if at == 0 {
+                1.
+            } else {
+                tokens::SETUP_BEHIND_LIGHT
+            },
+            shadow: tokens::SETUP_COVER_SHADOW,
+            edge: Color::TRANSPARENT,
+            ..tilt::Look::default()
+        };
+        let card = tilt::cover(art, size.width, size.height, look)?;
+        let left = (room.width - size.width) / 2. + side * tokens::SETUP_BEHIND_OUT;
+        let top = (full.height - size.height) / 2. + drop;
+        let card = container(ui::spill(card, size, tilt::PAD));
+        Some(card.padding(iced::Padding::ZERO.left(left).top(top)).into())
+    };
+    stack([1, 2, 0].into_iter().filter_map(place))
+        .width(room.width)
+        .height(room.height)
+        .into()
 }
 
 /// The games of the folder. Many scroll, and the focused one stays in sight.
@@ -543,8 +571,7 @@ fn store_cards(app: &App, p: Palette) -> Element<'_, Message> {
 
 /// What is near: its picture, its name and the button that asks it.
 fn near_rows<'a>(app: &'a App, p: Palette) -> Vec<Element<'a, Message>> {
-    let join = app.onboarding.page() == Some(Page::Join);
-    let rows = near(app).map(|near| {
+    let rows = app.devices.group.nearby_rows().into_iter().map(|near| {
         let key = devices::near_key(near);
         let t = |key: &str| crate::i18n::t(app.language, key);
         let (icon, name, count, label) = match near {
@@ -559,18 +586,14 @@ fn near_rows<'a>(app: &'a App, p: Palette) -> Vec<Element<'a, Message>> {
                 (icon, name.clone(), None, t("join.pair"))
             }
         };
-        let wide = ui::button::width(&label, false, Look::Primary).ceil();
-        let look = Look::main(join);
+        let look = Look::Secondary;
+        let wide = ui::button::width(&label, false, look).ceil();
         let button = devices::near_button(app, &key, label, look, wide.max(tokens::SETUP_PAIR), p);
         let mut line = Row::new(name, End::fixed(button), false);
         line.lead = Some((ui::icon(icon, tokens::ICON, p.fg).into(), 0.));
         line.note = count.map(|count| note(count, p.muted));
         // On a panel, between it and the button.
-        let ground = if join {
-            p.surface
-        } else {
-            p.raised.scale_alpha(tokens::DISABLED)
-        };
+        let ground = p.raised.scale_alpha(tokens::DISABLED);
         box_(line.parts(p, p.fg, p.fg), ground, tokens::RADIUS_CONTROL)
             .center_y(tokens::ROW_HEIGHT)
             .width(Length::Fill)

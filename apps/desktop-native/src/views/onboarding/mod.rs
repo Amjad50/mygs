@@ -1,5 +1,5 @@
-//! The first open of MyGS, over the whole window: install, games, stores, RecompGS, start at login
-//! and devices, each step to be skipped. `state/onboarding.rs` decides the steps; this module makes
+//! The first open of MyGS, over the whole window: install, games, stores, extras (RecompGS and
+//! start at login) and devices, each step to be skipped. `state/onboarding.rs` decides the steps; this module makes
 //! the calls and moves the focus, `page.rs` draws. Signing in and pairing are the windows of
 //! every day, over it.
 mod page;
@@ -27,13 +27,14 @@ const LOOKING: &str = "setup:looking";
 const MAIN: &str = "setup:main";
 const OTHER: &str = "setup:other";
 const LOGIN: &str = "setup:login";
+const LIST: &str = "setup:recompgs";
 const ITEM: &str = "setup:item:";
 const GAME: &str = "setup:game:";
 const COPY: &str = "setup:copy:";
 
-/// The steps wait for the answers they depend on no longer than this; a look around takes 2 s.
+/// The steps wait for the answers they depend on no longer than this.
 const PATIENCE: Duration = Duration::from_secs(6);
-/// The first start of all: the host needs a while before it can look around.
+/// The first start of all: the host needs a while before it answers.
 const FIRST_START: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_secs(1);
 /// How often the commands of a page are looked for, and the devices nearby.
@@ -45,7 +46,6 @@ type Reply = Result<Value, Value>;
 #[derive(Clone, Debug)]
 pub enum Msg {
     Needs(u64, Reply),
-    Around(u64, Reply, Reply),
     Sources(u64, Reply),
     Late(u64),
     /// What somebody who has MyGS already misses.
@@ -153,7 +153,6 @@ fn ask(app: &mut App) -> Task<Message> {
     };
     Task::batch([
         needs(serial),
-        around(serial),
         sources(serial),
         Task::perform(
             async move { tokio::time::sleep(patience).await },
@@ -167,18 +166,6 @@ fn again(question: Task<Message>) -> Task<Message> {
     Task::future(async { tokio::time::sleep(RETRY).await })
         .discard()
         .chain(question)
-}
-
-fn around(serial: u64) -> Task<Message> {
-    let around = async {
-        tokio::join!(
-            bridge::call("group.status", json!({})),
-            bridge::call("group.nearby", json!({}))
-        )
-    };
-    Task::perform(around, move |(status, nearby)| {
-        Message::Onboarding(Msg::Around(serial, status, nearby))
-    })
 }
 
 fn sources(serial: u64) -> Task<Message> {
@@ -214,11 +201,17 @@ fn rows(app: &App) -> Vec<Vec<String>> {
                 .filter_map(|s| s.key)
                 .collect(),
         ),
-        Page::Login => rows.push(vec![LOGIN.to_owned()]),
-        Page::Join | Page::Devices => {
-            rows.extend(near(app).map(|row| vec![devices::near_key(row)]))
+        Page::Extras => {
+            if o.offers_recompgs() {
+                rows.push(vec![LIST.to_owned()]);
+            }
+            rows.push(vec![LOGIN.to_owned()]);
         }
-        Page::Looking | Page::Games | Page::Recompgs => {}
+        Page::Devices => {
+            let near = app.devices.group.nearby_rows().into_iter();
+            rows.extend(near.map(|row| vec![devices::near_key(row)]));
+        }
+        Page::Looking | Page::Games => {}
     }
     let buttons = page::buttons(app);
     rows.push(buttons.into_iter().map(|b| b.key.to_owned()).collect());
@@ -226,28 +219,32 @@ fn rows(app: &App) -> Vec<Vec<String>> {
     rows
 }
 
-/// What is near and can be asked: the groups while this device joins, else all of it.
-fn near(app: &App) -> impl Iterator<Item = &NearbyRow> {
-    let join = app.onboarding.page() == Some(Page::Join);
-    let rows = app.devices.group.nearby_rows().into_iter();
-    rows.filter(move |row| !join || matches!(row, NearbyRow::Group { .. }))
+/// This device's games, each by its place in the library.
+fn here(app: &App) -> Vec<usize> {
+    let library = &app.library;
+    let titles = library.titles();
+    let here = titles.iter().filter_map(|title| {
+        let mut copies = title.variants.iter().copied();
+        copies.find(|at| {
+            let game = &library.games[*at];
+            game.host_id == "local" && game.installed()
+        })
+    });
+    here.collect()
 }
 
 pub fn items(app: &App) -> (Vec<Item>, HashMap<String, GroupInfo>) {
     crate::ui::dialog::items(&rows(app), app.window_size)
 }
 
-/// Where a page opens: on its main action. The two that give something away open on what is
-/// harmless, and a command on Copy.
+/// Where a page opens: on its main action, and a command on Copy.
 fn first(app: &App) -> String {
     let rows = rows(app);
     let has = |key: &str| rows.iter().flatten().any(|k| k == key);
     let first = match app.onboarding.page() {
         // Nothing yet: a press must not close it.
         Some(Page::Looking) => return LOOKING.to_owned(),
-        Some(Page::Recompgs) => OTHER.to_owned(),
         Some(Page::Command(_) | Page::Firewall(_)) => format!("{COPY}0"),
-        Some(Page::Join) => near(app).next().map(devices::near_key).unwrap_or_default(),
         _ => MAIN.to_owned(),
     };
     let first = Some(first).filter(|key| has(key));
@@ -339,6 +336,10 @@ pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
             o.login = !o.login;
             Task::none()
         }
+        LIST => {
+            o.recompgs = !o.recompgs;
+            Task::none()
+        }
         MAIN => main(app),
         OTHER => match o.page() {
             Some(Page::Games) if o.picking => Task::none(),
@@ -349,7 +350,7 @@ pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
                     Msg::Picked(serial, r)
                 })
             }
-            Some(Page::Install | Page::Command(_) | Page::Recompgs | Page::Join) => on(app),
+            Some(Page::Install | Page::Command(_)) => on(app),
             _ => {
                 o.back();
                 Task::none()
@@ -398,13 +399,8 @@ fn main(app: &mut App) -> Task<Message> {
                 Message::Onboarding(Msg::Added(serial, failed))
             })
         }
-        Some(Page::Recompgs) => {
-            o.busy = true;
-            Task::perform(add_recompgs(), move |r| {
-                Message::Onboarding(Msg::Recompgs(serial, r))
-            })
-        }
-        Some(Page::Login) => {
+        Some(Page::Extras) if o.login_saved == Some(o.login) => then_recompgs(app),
+        Some(Page::Extras) => {
             o.busy = true;
             call("app.autostart", json!({"enabled": o.login}), move |r| {
                 Msg::Login(serial, r)
@@ -413,6 +409,19 @@ fn main(app: &mut App) -> Task<Message> {
         Some(_) => on(app),
         None => Task::none(),
     }
+}
+
+/// The second half of the extras: the list, if it is wanted.
+fn then_recompgs(app: &mut App) -> Task<Message> {
+    let o = &mut app.onboarding;
+    if !o.recompgs {
+        return on(app);
+    }
+    o.busy = true;
+    let serial = o.serial;
+    Task::perform(add_recompgs(), move |r| {
+        Message::Onboarding(Msg::Recompgs(serial, r))
+    })
 }
 
 /// Adds the list and accepts it: the page has said what an unknown source's question says.
@@ -465,25 +474,6 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Needs(serial, reply) if !late(serial) => {
             app.onboarding.checking = false;
             app.onboarding.needs(&reply.unwrap_or_default());
-        }
-        Msg::Around(serial, status, nearby) if !late(serial) => {
-            let known = status.is_ok();
-            let answered = known && nearby.is_ok();
-            let read = devices::update(app, devices::Msg::Status(status));
-            let seen = devices::update(app, devices::Msg::Nearby(nearby));
-            let group = &app.devices.group;
-            let near = known
-                && group
-                    .nearby
-                    .iter()
-                    .any(|r| matches!(r, NearbyRow::Group { .. }));
-            let member = group.group.is_some();
-            let task = Task::batch([read, seen]);
-            if !answered && !member && app.onboarding.looking() {
-                return Task::batch([task, again(around(serial))]);
-            }
-            app.onboarding.around(member, near);
-            return task;
         }
         Msg::Sources(serial, reply) if !late(serial) => {
             app.onboarding.sources(&reply.unwrap_or_default())
@@ -557,7 +547,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Recompgs(serial, result) if !late(serial) => {
             app.onboarding.busy = false;
             match result {
-                Ok(()) => return on(app),
+                Ok(()) => {
+                    app.onboarding.recompgs_added();
+                    return on(app);
+                }
                 Err(code) => {
                     let key = crate::state::ext_store::code_key(&code);
                     let words = crate::i18n::t(app.language, &key);
@@ -568,7 +561,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Login(serial, reply) if !late(serial) => {
             app.onboarding.busy = false;
             match reply {
-                Ok(_) => return on(app),
+                Ok(_) => {
+                    app.onboarding.login_saved = Some(app.onboarding.login);
+                    return then_recompgs(app);
+                }
                 Err(error) => {
                     log::line(
                         "native",
@@ -576,7 +572,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
                     );
                     // It cannot be set here: off is how it stands, and the step can be passed.
                     if !std::mem::take(&mut app.onboarding.login) {
-                        return on(app);
+                        return then_recompgs(app);
                     }
                     app.onboarding.note = Some((login_refused(&error).into(), false));
                 }
@@ -624,21 +620,19 @@ pub fn sync(app: &mut App) -> Task<Message> {
     if ready && !app.onboarding.asked {
         task = ask(app);
     }
-    if app.devices.group.group.is_some() && !app.onboarding.member {
-        // A device without another step is through.
-        let last = app.onboarding.page() == Some(Page::Join) && !app.onboarding.joined();
-        app.onboarding.member = true;
-        if last {
-            return Task::batch([task, close(app)]);
-        }
-    }
     if app.onboarding.over {
         return Task::batch([task, close(app)]);
+    }
+    let page = app.onboarding.page();
+    if page == Some(Page::Games) {
+        let games = here(app).into_iter().map(|at| &app.library.games[at]);
+        let covers = games.filter(|game| app.covers.has_cover(game));
+        let covers: Vec<_> = covers.map(|game| game.key()).collect();
+        app.onboarding.deal(&covers);
     }
     if !front(app) {
         return task;
     }
-    let page = app.onboarding.page();
     let lost = || {
         let focused = app.focus.focused.as_ref();
         !rows(app).iter().flatten().any(|key| Some(key) == focused)
@@ -646,6 +640,9 @@ pub fn sync(app: &mut App) -> Task<Message> {
     if app.onboarding.shown != page || lost() {
         if app.onboarding.shown != page {
             app.onboarding.copied = None;
+            if page == Some(Page::Devices) {
+                task = Task::batch([task, devices::look(app)]);
+            }
         }
         app.onboarding.shown = page;
         let first = first(app);
@@ -665,7 +662,7 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let every = iced::time::every;
     match app.onboarding.page()? {
         Page::Command(_) => Some(every(AGAIN).map(|_| Message::Onboarding(Msg::Check))),
-        Page::Join | Page::Devices => Some(every(AROUND).map(|_| Message::Onboarding(Msg::Nearby))),
+        Page::Devices => Some(every(AROUND).map(|_| Message::Onboarding(Msg::Nearby))),
         _ => None,
     }
 }

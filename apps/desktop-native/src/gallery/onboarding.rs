@@ -7,19 +7,19 @@ pub const SCENES: &[Scene] = &[
     Scene("onboarding/1-install", "*mzh", |r| {
         r.app.onboarding.leaves = Some("Downloads".into());
         start(r, "start");
-        steps(r, image(), false);
+        steps(r, image());
     }),
     Scene("onboarding/1-install-tar", "", |r| {
         start(r, "start");
-        steps(r, needs(true, &["controller-rule", "firewall"]), false);
+        steps(r, needs(true, &["controller-rule", "firewall"]));
     }),
     Scene("onboarding/1-command", "*", |r| {
         start(r, "start");
-        steps(r, flatpak(), false);
+        steps(r, flatpak());
     }),
     Scene("onboarding/1-failed", "as", |r| {
         start(r, "start");
-        steps(r, image(), false);
+        steps(r, image());
         r.pad("confirm");
         let mut failed = image();
         (failed["ok"], failed["code"]) = (json!(false), json!("setup-failed"));
@@ -30,10 +30,13 @@ pub const SCENES: &[Scene] = &[
         games(r);
         at(r, "games");
     }),
+    Scene("onboarding/2-games-two", "", |r| covers(r, 2)),
+    Scene("onboarding/2-games-one", "*", |r| covers(r, 1)),
+    Scene("onboarding/2-games-no-covers", "*", |r| covers(r, 0)),
     Scene("onboarding/2-games-none", "a", |r| {
         r.boot_with(json!({"onboarding": "games"}));
         r.read("local", true, vec![]);
-        steps(r, image(), false);
+        steps(r, image());
     }),
     Scene("onboarding/2-searching", "", |r| {
         games(r);
@@ -52,7 +55,7 @@ pub const SCENES: &[Scene] = &[
     }),
     Scene("onboarding/3-stores", "*mz", |r| {
         start(r, "stores");
-        steps(r, image(), false);
+        steps(r, image());
         settings_pages::list_stores(r);
         for store in ["steam", "epic", "gog", "amazon"] {
             let state = match store {
@@ -62,35 +65,37 @@ pub const SCENES: &[Scene] = &[
             settings_pages::account_state(r, store, state);
         }
     }),
-    Scene("onboarding/4-recompgs", "*", |r| {
-        start(r, "recompgs");
-        steps(r, image(), false);
+    Scene("onboarding/4-extras", "*mzh", |r| at(r, "extras")),
+    Scene("onboarding/4-extras-failed", "", |r| {
+        at(r, "extras");
+        r.pad("up");
+        r.pad("up");
+        r.pad("confirm");
+        let serial = r.app.onboarding.serial;
+        let failed = Msg::Recompgs(serial, Err("source-unreachable".into()));
+        r.send(Message::Onboarding(failed));
     }),
-    Scene("onboarding/5-login", "*m", |r| {
-        start(r, "login");
-        steps(r, image(), false);
+    Scene("onboarding/4-extras-added", "", |r| {
+        start(r, "extras");
+        r.app.onboarding.recompgs_added();
+        steps(r, image());
     }),
-    Scene("onboarding/6-devices", "*mz", |r| {
+    Scene("onboarding/5-devices", "*mz", |r| {
         start(r, "devices");
-        steps(r, image(), false);
+        steps(r, image());
         nearby(r, false);
     }),
-    Scene("onboarding/6-devices-nobody", "", |r| {
+    Scene("onboarding/5-devices-group", "", |r| {
+        at(r, "devices");
+        nearby(r, true);
+    }),
+    Scene("onboarding/5-devices-nobody", "", |r| {
         start(r, "devices");
-        steps(r, image(), false);
+        steps(r, image());
     }),
-    Scene("onboarding/6-firewall", "*", |r| {
+    Scene("onboarding/5-firewall", "*", |r| {
         start(r, "devices");
-        steps(r, flatpak(), false);
-    }),
-    Scene("onboarding/0-join", "*z", |r| {
-        start(r, "start");
-        steps(r, image(), true);
-    }),
-    Scene("onboarding/0-join-asking", "", |r| {
-        start(r, "start");
-        steps(r, image(), true);
-        r.pad("confirm");
+        steps(r, flatpak());
     }),
     Scene("onboarding/notice", "*", |r| {
         r.boot_with(json!({}));
@@ -111,7 +116,7 @@ fn start(r: &mut Room, step: &str) {
 
 fn at(r: &mut Room, step: &str) {
     start(r, step);
-    steps(r, image(), false);
+    steps(r, image());
 }
 
 /// This device's games are there before the onboarding asks for them.
@@ -120,17 +125,32 @@ fn games(r: &mut Room) {
     r.fill(36);
 }
 
+/// Its games with so many covers, and no more to come.
+fn covers(r: &mut Room, count: usize) {
+    games(r);
+    let keys: Vec<_> = r.app.library.games.iter().map(|g| g.key()).collect();
+    let mut left = count;
+    r.app.covers.art.retain(|key, _| {
+        let kept = key.starts_with("local:") && left > 0;
+        left -= usize::from(kept);
+        kept
+    });
+    // A few are asked at once: after the second round all of them were answered.
+    for key in keys.iter().chain(&keys) {
+        let missing = Err(json!({"code": "not-found"}));
+        r.library(LibraryMsg::CoverReady(key.clone(), true, missing));
+    }
+    at(r, "games");
+}
+
 /// The answers that decide the steps.
-fn steps(r: &mut Room, needs: Value, group: bool) {
+fn steps(r: &mut Room, needs: Value) {
     let serial = r.app.onboarding.serial;
-    let status = json!({"me": {"id": "me", "name": HOST, "kind": "computer"}, "group": null,
-        "incoming": [], "outgoing": null, "offline": false});
     r.send(Message::Onboarding(Msg::Needs(serial, Ok(needs))));
-    let rows = json!({ "rows": if group { rows(true) } else { json!([]) } });
-    let around = Msg::Around(serial, Ok(status), Ok(rows));
-    r.send(Message::Onboarding(around));
     let sources = json!({"sources": []});
-    r.send(Message::Onboarding(Msg::Sources(serial, Ok(sources))));
+    if r.app.onboarding.offers_recompgs() {
+        r.send(Message::Onboarding(Msg::Sources(serial, Ok(sources))));
+    }
     r.land();
 }
 

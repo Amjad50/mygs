@@ -268,6 +268,11 @@ pub(super) fn received(
                 Some(grey) => app.covers.grey.insert(key.clone(), grey),
                 None => app.covers.grey.remove(&key),
             };
+            if icon {
+                app.covers.icons.insert(key.clone());
+            } else {
+                app.covers.icons.remove(&key);
+            }
             app.covers.art.insert(key, art);
         }
         Ok(None) => {}

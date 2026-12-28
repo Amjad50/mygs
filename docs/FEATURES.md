@@ -7,9 +7,11 @@ moves in [design](design.md).
 ## The first open
 
 - On a PC, the first open of MyGS leads through what is left to set up: finish the install, the games it found and a folder
-  with more, sign in to the stores, add the RecompGS list, start at login, and connect the other devices. A step with
-  nothing to do is not shown, and every step can be skipped.
-- When a group of yours is nearby, joining it comes first.
+  with more, sign in to the stores, the extras (the RecompGS list and start at login), and connect the other devices. A
+  step with nothing to do is not shown, and every step can be skipped.
+- The games it found show up to three covers, of games whose cover is there.
+- The RecompGS list is added only when its switch is turned on. The last step connects the other devices, or asks to
+  join a group nearby.
 - It goes on where it was left, and Settings, About, Set up MyGS opens it again.
 - Who has MyGS already does not see it. They get one notification when a part of the install is known to be missing;
   it waits in Notifications until they answer it.
