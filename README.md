@@ -92,7 +92,8 @@ MyGS is free and open source, and it puts all your games on every screen you own
 We think that is the wrong way to judge software. Run it. Read the code. Try to break it. If it is bad, say no, and say why. But judge what it
 does, not which tools its author used.
 
-We really hope Flathub changes these rules for more sensible ones. Until then, MyGS is right here.
+We really hope Flathub changes these rules for more sensible ones. Until then, you can get
+MyGS in every way listed above, just not from Flathub's official repository.
 
 ## Where things are
 
