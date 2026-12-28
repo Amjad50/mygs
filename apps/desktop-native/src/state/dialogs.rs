@@ -40,6 +40,8 @@ pub enum Dialog {
     CloseSession(String),
     /// "Exit MyGS?": hosting, downloads and the tray stop.
     ExitMygs,
+    /// The first open goes on without a key for the covers.
+    SkipCovers,
     UnsavedExit {
         exit_mygs: bool,
     },
@@ -148,6 +150,7 @@ pub enum Answer {
     },
     /// Another dialog replaces this one.
     Ask(Dialog),
+    SkipCovers,
     Open(Section),
     Notifications,
     ExportDiagnostics(String),
@@ -278,6 +281,7 @@ impl Dialog {
             // Once the game page hands the question over, it must not draw its own duplicate.
             Dialog::CloseSession(_) => "confirm-close-session",
             Dialog::ExitMygs => "exit-mygs",
+            Dialog::SkipCovers => "skip-covers",
             Dialog::UnsavedExit { .. } => "unsaved-exit",
             Dialog::Uninstall { .. } => "uninstall-game",
             Dialog::Question(_) => "question",
@@ -354,6 +358,17 @@ impl Dialog {
                 let lines = vec![tr("Hosting, downloads and the tray stop.").into()];
                 let action = act(tr("Exit MyGS"), tr("Working…"));
                 view = question(tr("Exit MyGS?").into(), lines, action, true);
+            }
+            Dialog::SkipCovers => {
+                view.title = tr("Skip the covers?").into();
+                view.lines = vec![
+                    tr("Some games will have no cover, background or description.").into(),
+                    tr("You can add the key later in Settings › Game information.").into(),
+                ];
+                view.choices = vec![
+                    choice("skip", tr("Skip")),
+                    choice("cancel", tr("Go back")).initial(),
+                ];
             }
             Dialog::UnsavedExit { .. } => {
                 view.title = tr("Some changes were not saved").into();
@@ -453,6 +468,7 @@ impl Dialog {
             (Dialog::CloseSession(host), "confirm") if !host.is_empty() => {
                 Answer::CloseSession(host.clone())
             }
+            (Dialog::SkipCovers, "skip") => Answer::SkipCovers,
             (Dialog::ExitMygs, "confirm") => Answer::Exit {
                 exit_mygs: true,
                 flush: true,
@@ -584,6 +600,7 @@ mod tests {
             Dialog::SavesKept {
                 path: "/home/u/.local/share/mygs/kept-saves/x".into(),
             },
+            Dialog::SkipCovers,
         ]
     }
 
@@ -598,7 +615,8 @@ mod tests {
                 "unsaved-exit",
                 "uninstall-game",
                 "remove-local-game",
-                "saves-kept"
+                "saves-kept",
+                "skip-covers"
             ]
         );
         for dialog in every() {

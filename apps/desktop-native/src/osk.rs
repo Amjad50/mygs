@@ -162,6 +162,7 @@ pub fn field(app: &App, key: &str) -> Option<Field> {
         .or_else(|| crate::views::store::text_field(app, key))
         .or_else(|| crate::views::game::text_field(app, key))
         .or_else(|| crate::views::dialogs::question::text_field(app, key))
+        .or_else(|| crate::views::onboarding::text_field(app, key))
 }
 
 /// The keyboard over a text field: the field's focus key and the keys' state.

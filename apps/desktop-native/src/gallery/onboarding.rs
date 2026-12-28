@@ -65,8 +65,29 @@ pub const SCENES: &[Scene] = &[
             settings_pages::account_state(r, store, state);
         }
     }),
-    Scene("onboarding/4-extras", "*mzh", |r| at(r, "extras")),
-    Scene("onboarding/4-extras-failed", "", |r| {
+    Scene("onboarding/4-covers", "*mzh", |r| at(r, "covers")),
+    Scene("onboarding/4-covers-skip", "*", |r| {
+        at(r, "covers");
+        press(r, "setup:other");
+    }),
+    Scene("onboarding/4-covers-refused", "as", |r| {
+        typed(r);
+        press(r, "setup:main");
+        let (serial, visit) = (r.app.onboarding.serial, r.app.onboarding.visit);
+        let refused = json!({"result": {"ok": false, "message": "IGDB refused the key"}});
+        r.send(Message::Onboarding(Msg::Connected(
+            serial,
+            visit,
+            Ok(refused),
+        )));
+    }),
+    Scene("onboarding/4-covers-typing", "s", |r| {
+        typed(r);
+        r.focus("setup:key:client_id");
+        r.pad("confirm");
+    }),
+    Scene("onboarding/5-extras", "*mzh", |r| at(r, "extras")),
+    Scene("onboarding/5-extras-failed", "", |r| {
         at(r, "extras");
         r.pad("up");
         r.pad("up");
@@ -75,25 +96,25 @@ pub const SCENES: &[Scene] = &[
         let failed = Msg::Recompgs(serial, Err("source-unreachable".into()));
         r.send(Message::Onboarding(failed));
     }),
-    Scene("onboarding/4-extras-added", "", |r| {
+    Scene("onboarding/5-extras-added", "", |r| {
         start(r, "extras");
         r.app.onboarding.recompgs_added();
         steps(r, image());
     }),
-    Scene("onboarding/5-devices", "*mz", |r| {
+    Scene("onboarding/6-devices", "*mz", |r| {
         start(r, "devices");
         steps(r, image());
         nearby(r, false);
     }),
-    Scene("onboarding/5-devices-group", "", |r| {
+    Scene("onboarding/6-devices-group", "", |r| {
         at(r, "devices");
         nearby(r, true);
     }),
-    Scene("onboarding/5-devices-nobody", "", |r| {
+    Scene("onboarding/6-devices-nobody", "", |r| {
         start(r, "devices");
         steps(r, image());
     }),
-    Scene("onboarding/5-firewall", "*", |r| {
+    Scene("onboarding/6-firewall", "*", |r| {
         start(r, "devices");
         steps(r, flatpak());
     }),
@@ -151,7 +172,24 @@ fn steps(r: &mut Room, needs: Value) {
     if r.app.onboarding.offers_recompgs() {
         r.send(Message::Onboarding(Msg::Sources(serial, Ok(sources))));
     }
+    let field = |field: &str, label: &str| json!({"field": field, "label": label, "set": false});
+    let keys = json!({"keyring": "ok", "sources": [{"id": "igdb", "name": "IGDB",
+        "enabled": false, "link": "https://dev.twitch.tv/console/apps",
+        "keys": [field("client_id", "Client ID"), field("client_secret", "Client secret")]}]});
+    r.send(Message::Onboarding(Msg::Metadata(serial, Ok(keys))));
     r.land();
+}
+
+fn typed(r: &mut Room) {
+    at(r, "covers");
+    for name in ["client_id", "client_secret"] {
+        let typed = Msg::Typed(name.into(), "made-up-for-a-picture".into());
+        r.send(Message::Onboarding(typed));
+    }
+}
+
+fn press(r: &mut Room, key: &str) {
+    r.send(Message::Onboarding(Msg::Press(key.into())));
 }
 
 fn rows(group: bool) -> Value {

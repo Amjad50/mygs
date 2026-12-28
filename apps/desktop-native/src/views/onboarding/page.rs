@@ -70,6 +70,7 @@ pub(super) fn buttons(app: &App) -> Vec<Button> {
             };
             two(tr("Cancel"), &add)
         }
+        Some(Page::Covers) => two(tr("Skip"), tr("Connect")),
         Some(Page::Devices) => two(tr("Back"), tr("Done")),
         Some(Page::Stores | Page::Extras | Page::Firewall(_)) => two(tr("Back"), tr("Continue")),
     }
@@ -323,6 +324,13 @@ fn shown(app: &App, page: Page) -> Shown<'_> {
             page_of(&title, None, found(app, p))
         }
         Page::Stores => page_of(tr("Sign in to your stores"), None, store_cards(app, p)),
+        Page::Covers => page_of(
+            tr("Get covers for all your games"),
+            Some(tr(
+                "Covers, backgrounds and descriptions come from IGDB. It is free and needs your own key.",
+            )),
+            key_panels(app, p),
+        ),
         Page::Extras => {
             let list_row = o.offers_recompgs().then(|| {
                 let about = tr("A list of classic games rebuilt to run on your device");
@@ -665,6 +673,142 @@ fn connect(app: &App, p: Palette) -> Element<'_, Message> {
         .into()
 }
 
+/// A step's words. `**` stands around the name of a button on the page they lead to. As wide as
+/// its words: iced puts an Arabic line at the wrong side of a wider box.
+fn marked<'a>(line: &'static str, p: Palette) -> Element<'a, Message> {
+    let line = ui::words(line);
+    let spans = line.split("**").enumerate().map(|(i, words)| {
+        let font = if i % 2 == 1 {
+            tokens::FONT_BOLD
+        } else {
+            tokens::FONT
+        };
+        iced::widget::span(words.to_owned()).font(font)
+    });
+    let spans: Vec<text::Span<'a>> = spans.collect();
+    iced::widget::rich_text(spans)
+        .size(tokens::TYPE_14)
+        .color(p.fg)
+        .into()
+}
+
+/// A field of that page, named as there, and what goes in it.
+fn given<'a>(name: &'static str, value: &'static str, p: Palette) -> Element<'a, Message> {
+    let value = words(value, tokens::TYPE_14, p.typed);
+    let value = box_(value, tokens::GROUND, tokens::CHECK_RADIUS).padding([0., tokens::SPACE_2]);
+    row![words(name, tokens::TYPE_14, p.fg), value]
+        .spacing(tokens::SPACE_2)
+        .into()
+}
+
+/// How the key is made on one side, and the boxes for it on the other.
+fn key_panels(app: &App, p: Palette) -> Element<'_, Message> {
+    let o = &app.onboarding;
+    let igdb = o.igdb().map_or(&serde_json::Value::Null, |(_, igdb)| igdb);
+    let low = app.window_size.height < tokens::SETUP_LOW;
+    let pad = if low {
+        tokens::SPACE_3
+    } else {
+        tokens::SPACE_5
+    };
+    let gap = if low {
+        tokens::SPACE_2
+    } else {
+        tokens::SPACE_3
+    };
+    let head = |line: &'static str| words(line, tokens::TYPE_14, p.fg).font(tokens::FONT_BOLD);
+    let link = igdb["link"].as_str().map(|link| {
+        let link = link.trim_start_matches("https://");
+        let label = crate::i18n::tr_with("Open {address}", &[("address", &link)]);
+        let (look, send) = (Look::Secondary, (!o.busy).then(|| press(LINK)));
+        let icon = Some("external-link");
+        let button = ui::button::action(label, icon, look, lit(app, LINK), p, send);
+        hot(button, LINK)
+    });
+    let step = |at: usize, lines: Vec<Element<'static, Message>>| {
+        let number = words(at.to_string(), tokens::TYPE_12, p.info).font(tokens::FONT_BOLD);
+        let number = container(number)
+            .center(tokens::SPACE_6)
+            .style(move |_| container::Style {
+                background: Some(p.accent_soft.into()),
+                border: Border::default().rounded(tokens::RADIUS_ROUND),
+                ..Default::default()
+            });
+        let lines = column(lines).spacing(tokens::SEGMENT_GAP);
+        let lines = container(lines).padding([tokens::SEGMENT_GAP, 0.]);
+        row![number, lines].spacing(tokens::SPACE_3)
+    };
+    let start = tokens::SPACE_6 + tokens::SPACE_3;
+    let get = column![
+        head(tr("Get your key")),
+        step(
+            1,
+            vec![marked(
+                tr("Sign in to Twitch, which owns IGDB. Two-factor authentication must be on."),
+                p
+            )]
+        )
+    ]
+    .extend(link.map(|link| {
+        let link = container(link).padding(iced::Padding::ZERO.left(start));
+        link.into()
+    }))
+    .push(step(
+        2,
+        vec![marked(
+            tr("Press **Register Your Application** and give it any name."),
+            p,
+        )],
+    ))
+    .push(step(
+        3,
+        vec![
+            given("OAuth Redirect URL:", "http://localhost", p),
+            given("Client Type:", "Confidential", p),
+        ],
+    ))
+    .push(step(
+        4,
+        vec![marked(
+            tr("Open **Manage**, press **New Secret**, and copy both here."),
+            p,
+        )],
+    ))
+    .spacing(gap);
+    let boxes = connect::fields(igdb).map(|field| {
+        let key = field_key(field);
+        let name = field["field"].as_str().unwrap_or_default();
+        let live = text_field(app, &key).and_then(|field| Some((field.input, field.submit?)));
+        let entry = ui::field::Entry {
+            key: &key,
+            label: field["label"].as_str().unwrap_or_default(),
+            caption: true,
+            value: o.typed.0.get(name).map_or("", String::as_str),
+            hint: if field["set"] == true {
+                tr("Set")
+            } else {
+                tr("Not set")
+            },
+            secret: true,
+            focused: lit(app, &key),
+            centred: false,
+        };
+        hot(entry.view(p, live), &key)
+    });
+    let paste = column![head(tr("Paste it here"))]
+        .extend(boxes)
+        .spacing(pad);
+    let panel = |side, share| {
+        box_(side, p.surface, tokens::RADIUS_CARD)
+            .padding(pad)
+            .width(Length::FillPortion(share))
+    };
+    let panels = row![panel(get, 17), panel(paste, 15).height(Length::Fill)];
+    container(panels.spacing(tokens::SPACE_5).height(Length::Shrink))
+        .max_width(tokens::SETUP_PANELS)
+        .into()
+}
+
 fn button_row(app: &App, p: Palette) -> Element<'_, Message> {
     let o = &app.onboarding;
     let buttons = buttons(app).into_iter().map(|button| {
@@ -672,7 +816,9 @@ fn button_row(app: &App, p: Palette) -> Element<'_, Message> {
         let look = Look::main(key == MAIN);
         let wide = ui::button::width(&label, icon.is_some(), look).ceil();
         let wide = wide.max(tokens::SETUP_BUTTON);
-        let send = (!o.busy).then(|| press(key));
+        // The key can always be skipped, also while it is tried.
+        let skips = key == OTHER && o.page() == Some(Page::Covers);
+        let send = (!o.busy || skips).then(|| press(key));
         let button = ui::button::sized(label, icon, look, lit(app, key), p, send, Some(wide));
         hot(button, key)
     });

@@ -1,6 +1,7 @@
 //! The first open of MyGS: its steps, which of them have anything to do here, and what each one
 //! has picked. No iced types; the calls and the drawing are in `views/onboarding`.
 use crate::i18n::{count_with, tr};
+use crate::state::settings_pages::Secrets;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -18,16 +19,19 @@ pub enum Step {
     Install,
     Games,
     Stores,
+    /// The key of the source that has the covers.
+    Covers,
     /// The RecompGS list and start at login.
     Extras,
     Devices,
 }
 
 impl Step {
-    const ALL: [(Self, &str); 5] = [
+    const ALL: [(Self, &str); 6] = [
         (Self::Install, "install"),
         (Self::Games, "games"),
         (Self::Stores, "stores"),
+        (Self::Covers, "covers"),
         (Self::Extras, "extras"),
         (Self::Devices, "devices"),
     ];
@@ -53,6 +57,7 @@ pub enum Page {
     /// The games found in a folder.
     Folder,
     Stores,
+    Covers,
     Extras,
     Firewall(usize),
     Devices,
@@ -117,6 +122,11 @@ pub fn missing(reply: &Value) -> Option<(&'static str, &'static str)> {
     let needed = || items.iter().filter(|item| item.needed);
     let first = needed().find(|item| item.id.starts_with("controller-"));
     Some(first.or_else(|| needed().next())?.missing())
+}
+
+fn igdb(metadata: &Value) -> Option<&Value> {
+    let mut sources = metadata["sources"].as_array()?.iter();
+    sources.find(|source| source["id"] == "igdb")
 }
 
 /// The games of a folder, each with the call that adds it.
@@ -208,6 +218,12 @@ pub struct Onboarding {
     has_recompgs: Option<bool>,
     /// The covers on the page of the games, the front one first.
     pub cards: Vec<String>,
+    /// `metadata.status` while IGDB is not connected, else null.
+    metadata: Option<Value>,
+    /// The key as it is typed, by its fields' names.
+    pub typed: Secrets,
+    /// Counts the visits of its page: the answer to an earlier one is not for this one.
+    pub visit: u64,
     pub folder: Option<Folder>,
     /// The window that picks a folder is open.
     pub picking: bool,
@@ -271,6 +287,7 @@ impl Onboarding {
         self.open(Step::Install.name());
         self.alone = true;
         self.has_recompgs = Some(true);
+        self.metadata = Some(Value::Null);
     }
     pub fn close(&mut self) {
         *self = Self {
@@ -308,17 +325,37 @@ impl Onboarding {
         self.has_recompgs = Some(sources.any(there));
         self.decide();
     }
+    /// `metadata.status`; null when it does not come.
+    pub fn metadata(&mut self, reply: Value) {
+        let igdb = igdb(&reply).is_some_and(|source| source["enabled"] != true);
+        self.metadata = Some(if igdb { reply } else { Value::Null });
+        self.decide();
+    }
+    /// Only the answer about the key is missing.
+    pub fn waits_for_metadata(&self) -> bool {
+        self.needs && self.has_recompgs.is_some() && self.metadata.is_none()
+    }
+    /// The host's answer about the keys, and IGDB in it, while it is not connected.
+    pub fn igdb(&self) -> Option<(&Value, &Value)> {
+        let metadata = self.metadata.as_ref()?;
+        Some((metadata, igdb(metadata)?))
+    }
+    /// The key works.
+    pub fn connected(&mut self) {
+        self.metadata = Some(Value::Null);
+    }
     /// The answers took too long: it goes on with those that are there.
     pub fn late(&mut self) {
         self.needs = true;
         self.has_recompgs.get_or_insert(false);
+        self.metadata.get_or_insert(Value::Null);
         self.decide();
         self.settle();
     }
 
     /// The steps, once everything that they depend on is known. They stay as they are.
     fn decide(&mut self) {
-        let known = self.needs && self.has_recompgs.is_some();
+        let known = self.needs && self.has_recompgs.is_some() && self.metadata.is_some();
         if !known || !self.open || self.over || !self.steps.is_empty() {
             return;
         }
@@ -327,6 +364,7 @@ impl Onboarding {
             .filter(|step| match step {
                 _ if self.alone => *step == Step::Install,
                 Step::Install => !self.left().is_empty(),
+                Step::Covers => self.igdb().is_some(),
                 _ => true,
             })
             .collect();
@@ -368,6 +406,7 @@ impl Onboarding {
             Some(Step::Games) if self.folder.is_some() => Page::Folder,
             Some(Step::Games) => Page::Games,
             Some(Step::Stores) => Page::Stores,
+            Some(Step::Covers) => Page::Covers,
             Some(Step::Extras) => Page::Extras,
             Some(Step::Devices) => self.firewall().map_or(Page::Devices, Page::Firewall),
         })
@@ -383,6 +422,7 @@ impl Onboarding {
     fn before(&self) -> Option<usize> {
         (0..self.at).rev().find(|at| match self.steps[*at] {
             Step::Install => !self.left().is_empty(),
+            Step::Covers => self.igdb().is_some(),
             _ => true,
         })
     }
@@ -391,6 +431,7 @@ impl Onboarding {
     pub fn next(&mut self) -> bool {
         self.note = None;
         self.busy = false;
+        self.forget();
         if let Some(Page::Command(at) | Page::Firewall(at)) = self.page() {
             let id = self.items[at].id.clone();
             self.passed.insert(id);
@@ -411,6 +452,7 @@ impl Onboarding {
             return true;
         }
         self.note = None;
+        self.forget();
         if self.folder.take().is_some() {
             return true;
         }
@@ -471,6 +513,11 @@ impl Onboarding {
         }
         false
     }
+    /// What was typed goes with its page.
+    fn forget(&mut self) {
+        self.typed = Secrets::default();
+        self.visit += 1;
+    }
     pub fn offers_recompgs(&self) -> bool {
         self.has_recompgs != Some(true)
     }
@@ -518,7 +565,11 @@ mod tests {
         assert_eq!(o.page(), Some(Page::Looking));
         o.needs(&needs);
         o.sources(&json!({"sources": [{"url": "https://other", "accepted": true}]}));
+        o.metadata(keys(false));
         o
+    }
+    fn keys(enabled: bool) -> Value {
+        json!({"keyring": "ok", "sources": [{"id": "igdb", "enabled": enabled}]})
     }
     fn names(o: &Onboarding) -> Vec<&'static str> {
         o.steps.iter().map(|step| step.name()).collect()
@@ -540,25 +591,28 @@ mod tests {
 
     #[test]
     fn a_step_with_nothing_to_do_is_not_there() {
-        let all = ["install", "games", "stores", "extras", "devices"];
+        let all = ["install", "games", "stores", "covers", "extras", "devices"];
         assert_eq!(names(&open("start", needs(true, &IMAGE))), all);
         // A package has nothing to set up.
         assert_eq!(names(&open("start", needs(false, &[]))), all[1..]);
         let ready = IMAGE.map(|(id, _)| (id, "done"));
         assert_eq!(names(&open("start", needs(true, &ready))), all[1..]);
-        // With RecompGS here already, its page has start at login alone.
+        // With RecompGS here already, its page has start at login alone, and with a key there is
+        // no page for it.
         let mut has = Onboarding::default();
         has.open(START);
         has.needs(&needs(false, &[]));
         has.sources(&json!({"sources": [{"url": RECOMPGS, "accepted": true}]}));
-        assert_eq!(names(&has), all[1..]);
+        assert!(has.looking() && has.waits_for_metadata());
+        has.metadata(keys(true));
+        assert_eq!(names(&has), ["games", "stores", "extras", "devices"]);
         assert!(!has.offers_recompgs());
     }
 
     #[test]
     fn it_goes_on_where_it_was_left() {
         let o = open("stores", needs(true, &IMAGE));
-        assert_eq!((o.page(), o.progress()), (Some(Page::Stores), (5, 2)));
+        assert_eq!((o.page(), o.progress()), (Some(Page::Stores), (6, 2)));
         // The step it was left at has nothing to do any more: the next one.
         let o = open("install", needs(false, &[]));
         assert_eq!(o.page(), Some(Page::Games));
@@ -696,6 +750,8 @@ mod tests {
         // A late answer changes no step that is there.
         o.needs(&needs(true, &IMAGE));
         assert_eq!(names(&o)[0], "games");
+        o.metadata(keys(false));
+        assert!(!names(&o).contains(&"covers"));
     }
 
     #[test]

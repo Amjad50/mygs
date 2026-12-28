@@ -7,9 +7,11 @@ moves in [design](design.md).
 ## The first open
 
 - On a PC, the first open of MyGS leads through what is left to set up: finish the install, the games it found and a folder
-  with more, sign in to the stores, the extras (the RecompGS list and start at login), and connect the other devices. A
+  with more, sign in to the stores, the key for covers, the extras (the RecompGS list and start at login), and connect the other devices. A
   step with nothing to do is not shown, and every step can be skipped.
 - The games it found show up to three covers, of games whose cover is there.
+- The covers page tells how to get a free IGDB key and connects it. It is left out when IGDB is connected already, and
+  skipping it asks first.
 - The RecompGS list is added only when its switch is turned on. The last step connects the other devices, or asks to
   join a group nearby.
 - It goes on where it was left, and Settings, About, Set up MyGS opens it again.
