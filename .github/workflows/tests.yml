@@ -18,8 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: {persist-credentials: false}
-      # Ubuntu forbids the sandboxes that MyGS starts; this machine is thrown away afterwards.
-      - run: sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+      # Ubuntu forbids the sandboxes that MyGS starts, and gives a socket too little room for a large picture.
+      - run: sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 net.core.rmem_max=8388608
       - run: |
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin 2>/dev/null
           .github/test ${{ matrix.group }}

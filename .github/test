@@ -13,8 +13,8 @@ case $group in
   parts) run='cargo test --locked --no-fail-fast --workspace --exclude mygs-host' ;;
   host)
     run='cargo test --locked --no-fail-fast -p mygs-host'
-    # Two tests plan a stream for the graphics card of the machine, which GitHub's machines do not have.
-    [ -n "$(compgen -G '/sys/class/drm/card[0-9]*' || true)" ] || run+=' -- --skip empty_native_catalog_lists_owner_metadata_and_reports_launch_refusals --skip standard_launch_reconciles_applied_output_at_every_consumer' ;;
+    # Two tests plan a stream for the graphics card of the machine; GitHub's machines have none that encodes.
+    [ -z "${GITHUB_ACTIONS:-}" ] || run+=' -- --skip empty_native_catalog_lists_owner_metadata_and_reports_launch_refusals --skip standard_launch_reconciles_applied_output_at_every_consumer' ;;
   desktop) run='cargo test --locked --no-fail-fast --manifest-path apps/desktop-native/Cargo.toml' ;;
   style) run='cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings' ;;
   tools) run="python3 -m unittest discover -s tools -p 'test_*.py' && python3 -m unittest discover -s apps/desktop/tools -p 'test_*.py'" ;;
