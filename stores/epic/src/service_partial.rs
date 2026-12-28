@@ -97,7 +97,10 @@ impl Parts {
 }
 
 pub(super) fn unchanged_partial_folder(folder: &Path, marker: &Path) -> bool {
-    folder.canonicalize().is_ok_and(|path| path == folder)
+    // Files moved here keep their old times: it must be the folder the marker is about as well.
+    let noted = read_json::<Value>(marker).ok().flatten();
+    noted.is_some_and(|noted| super::jobs::as_left(&noted, folder))
+        && folder.canonicalize().is_ok_and(|path| path == folder)
         && std::fs::symlink_metadata(marker)
             .and_then(|meta| meta.modified())
             .is_ok_and(|stamped| {
