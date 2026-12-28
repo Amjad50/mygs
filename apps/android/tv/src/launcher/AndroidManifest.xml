@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
  <!-- Uninstall from the app menu, through Android's own confirm dialog. -->
  <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
+ <!-- The first open asks whether this TV has a page to choose the screensaver. -->
+ <queries><intent><action android:name="android.settings.DREAM_SETTINGS"/></intent></queries>
  <application android:label="MyGS Launcher" tools:replace="android:label">
   <!-- The TV's home screen: the Home button and start-up land here once it is the default home app. -->
   <activity android:name=".tv.TvActivity">
