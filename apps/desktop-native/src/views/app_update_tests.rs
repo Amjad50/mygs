@@ -296,3 +296,47 @@ fn downloads_opens_on_a_restart_that_waits_unless_the_person_moved() {
         "a press may be on its way"
     );
 }
+
+/// The system put a new version in place while the window stayed open.
+#[test]
+fn a_restart_that_waits_is_asked_for_each_minute_and_told_of_once_after_the_game() {
+    let mut app = with_update(true);
+    assert_eq!(app.banners.items.len(), 1, "it was found before");
+    app.playing = true;
+    let ask = send(&mut app, Msg::Due);
+    assert_eq!(ask.units(), 1, "only whether a new version is in place");
+    let restart = || Msg::Progress(Ok(json!({"step": "restart", "version": "99.0.0"})));
+    let _ = send(&mut app, restart());
+    assert_eq!(app.banners.items[0].message, "MyGS 99.0.0 is available");
+    app.playing = false;
+    for _ in 0..3 {
+        let ask = send(&mut app, Msg::Due);
+        assert_eq!(ask.units(), 0, "that is known now");
+        let _ = send(&mut app, restart());
+    }
+    let [toast] = &app.banners.items[..] else {
+        panic!("{:?}", app.banners.items)
+    };
+    assert_eq!((&*toast.message, toast.count), ("MyGS 99.0.0 is ready", 1));
+    let action = toast.action.as_ref().unwrap();
+    let label = |language| crate::state::notices::action_label(language, action);
+    assert_eq!(label(crate::i18n::Language::En), "Restart to finish");
+    assert_eq!(label(crate::i18n::Language::Ar), "أعد التشغيل للإكمال");
+    assert_eq!(app.update.step, Step::Restart(None), "not by itself");
+    let id = toast.id.clone();
+    let _ = app.update(Message::BannerAct(id, 0));
+    assert_eq!(app.route.section, Section::Downloads);
+    assert_eq!(app.update.step, Step::Restarting);
+}
+
+/// What the person installed here was in front of them on its card.
+#[test]
+fn an_update_that_was_pressed_here_is_not_told_of_when_it_is_ready() {
+    let mut app = with_update(true);
+    let id = app.banners.items[0].id.clone();
+    let _ = app.update(Message::BannerAct(id, 0));
+    let _ = send(&mut app, Msg::Installed(Ok(json!({"ok": true}))));
+    let _ = send(&mut app, Msg::Due);
+    assert_eq!(app.update.step, Step::Restart(None));
+    assert!(app.banners.items.is_empty(), "{:?}", app.banners.items);
+}

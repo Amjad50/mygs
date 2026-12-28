@@ -1,6 +1,7 @@
 //! MyGS's own update: when to look for one, what was found and how far it is. The notice, the
 //! badge, the row on Downloads and Settings › About all read this one state.
 use crate::i18n::{Language, t, t_with};
+use crate::state::banners::Action;
 use mygs_library::version::Version;
 use serde_json::{Value, json};
 
@@ -75,8 +76,8 @@ pub struct AppUpdate {
     good: Option<(f64, String)>,
     failed: Option<f64>,
     channel: String,
-    /// The version last told of, and when.
-    told: Option<(f64, String)>,
+    /// The version last told of, when, and whether it only waited for the restart.
+    told: Option<(f64, String, bool)>,
 }
 
 fn found(reply: &Value) -> Option<AppUpdateRef> {
@@ -108,7 +109,8 @@ impl AppUpdate {
         let good = kept["checked"].as_f64().zip(kept["channel"].as_str());
         self.good = good.map(|(at, channel)| (at, channel.to_owned()));
         let told = kept["toldAt"].as_f64().zip(kept["told"].as_str());
-        self.told = told.map(|(at, version)| (at, version.to_owned()));
+        let ready = kept["toldReady"] == true;
+        self.told = told.map(|(at, version)| (at, version.to_owned(), ready));
         if self.elsewhere {
             return;
         }
@@ -118,12 +120,15 @@ impl AppUpdate {
 
     /// What the next run needs of this one.
     pub fn kept(&self) -> Option<Value> {
-        let (checked, channel) = self.good.as_ref()?;
-        let found = self.found.as_ref();
+        let good = self.good.as_ref();
         let told = self.told.as_ref();
-        Some(json!({"version": 1, "checked": checked, "channel": channel,
-            "toldAt": told.map(|t| t.0), "told": told.map(|t| &t.1),
-            "found": found.map(|f| json!({"version": f.version, "page": f.page, "inPlace": f.in_place}))}))
+        good.map(|_| ()).or(told.map(|_| ()))?;
+        let found = self.found.as_ref();
+        Some(
+            json!({"version": 1, "checked": good.map(|g| g.0), "channel": good.map(|g| &g.1),
+            "toldAt": told.map(|t| t.0), "told": told.map(|t| &t.1), "toldReady": told.is_some_and(|t| t.2),
+            "found": found.map(|f| json!({"version": f.version, "page": f.page, "inPlace": f.in_place}))}),
+        )
     }
 
     pub fn busy(&self) -> bool {
@@ -203,21 +208,33 @@ impl AppUpdate {
         answer == Answer::UpToDate && (!self.elsewhere || self.found != before)
     }
 
-    /// The notice for a version that was found: once, and again a day later while it waits.
+    /// The notice for a version that was found, or that is in place and waits for the restart:
+    /// once each, and again a day later while it waits.
     pub fn notice(
         &mut self,
         language: Language,
         now: f64,
         playing: bool,
-    ) -> Option<(String, AppUpdateRef)> {
+    ) -> Option<(String, Action)> {
+        let ready = match self.step {
+            Step::Idle => false,
+            Step::Restart(_) => true,
+            _ => return None,
+        };
         let found = self.found.clone().filter(|_| !playing)?;
         let told = self.told.as_ref();
-        let told = told.is_some_and(|(at, v)| *v == found.version && within(*at, now, REMIND));
-        if self.step != Step::Idle || told {
+        if told.is_some_and(|(at, version, was)| {
+            (version, *was) == (&found.version, ready) && within(*at, now, REMIND)
+        }) {
             return None;
         }
-        self.told = Some((now, found.version.clone()));
-        Some((self.title(language)?, found))
+        self.told = Some((now, found.version.clone(), ready));
+        Some(if ready {
+            let words = named(language, "update.ready", &found.version);
+            (words, Action::AppRestart)
+        } else {
+            (self.title(language)?, Action::AppUpdate(found))
+        })
     }
 
     pub fn title(&self, language: Language) -> Option<String> {
@@ -270,13 +287,20 @@ impl AppUpdate {
         Some(("app.open-url", json!({ "url": page })))
     }
 
-    /// `app.update-status`, read at the start, while the update runs, and when the window or
-    /// Downloads opens. `installed` is this
+    /// Something else can put a new version in place now: `app.update-status` tells.
+    pub fn replaceable(&self) -> bool {
+        matches!(self.step, Step::Idle | Step::Failed(_))
+    }
+
+    /// `app.update-status`, read at the start, every minute, while the update runs, and when the
+    /// window or Downloads opens. `installed` is this
     /// app's version: the system can have installed it under a host that still runs.
     pub fn progress(&mut self, status: &Value, installed: &str) {
-        if self.step == Step::Idle && status["step"] == "restart" {
-            // One that was installed under this app, else the one that runs already.
-            let version = status["version"].as_str().unwrap_or(installed);
+        if self.replaceable() && status["step"] == "restart" {
+            // One that was installed under this app, which a Flatpak may fail to name, else the
+            // one that runs already.
+            let version = status.get("version");
+            let version = version.map_or(installed, |v| v.as_str().unwrap_or_default());
             self.found = Some(AppUpdateRef {
                 version: version.into(),
                 page: String::new(),
@@ -294,7 +318,8 @@ impl AppUpdate {
         }
     }
 
-    pub fn installed(&mut self, result: Result<Value, String>) {
+    /// How the update that was pressed here ended. Its card tells of it, so no notice does today.
+    pub fn installed(&mut self, now: f64, result: Result<Value, String>) {
         self.step = match result {
             // The software center is open and has the update.
             Ok(reply) if reply["store"] == true => Step::Idle,
@@ -306,6 +331,9 @@ impl AppUpdate {
             }
             Err(code) => Step::Failed(code),
         };
+        if let (Step::Restart(_), Some(found)) = (&self.step, &self.found) {
+            self.told = Some((now, found.version.clone(), true));
+        }
     }
 
     pub fn restart(&mut self, playing: bool) -> Option<Call> {
@@ -318,6 +346,11 @@ impl AppUpdate {
         }
         self.step = Step::Restarting;
         Some(("app.update-restart", json!({})))
+    }
+
+    /// Why a restart was refused, in words.
+    pub fn refused(language: Language, code: &str) -> String {
+        t(language, words(code))
     }
 
     /// The restart was refused, or MyGS is still here after it (`why` is empty then).
@@ -540,7 +573,7 @@ mod tests {
         assert_eq!(update.notice(En, NOW, true), None);
         let (words, target) = update.notice(En, NOW, false).unwrap();
         assert_eq!(words, "MyGS 0.31.0 is available");
-        assert!(target.in_place);
+        assert!(matches!(target, Action::AppUpdate(found) if found.in_place));
         update.checked(NOW, Ok(newer("0.31.0")));
         assert_eq!(update.notice(En, NOW, false), None);
         update.checked(NOW, Ok(newer("0.32.0")));
@@ -619,7 +652,7 @@ mod tests {
         assert_eq!(update.line(En).0, "Downloading 42%");
         update.progress(&json!({"step": "install"}), "0.30.0");
         assert_eq!(update.line(En).0, "Installing");
-        update.installed(Ok(json!({"ok": true})));
+        update.installed(NOW, Ok(json!({"ok": true})));
         // A late answer changes nothing.
         update.progress(&json!({"step": "download", "percent": 99}), "0.30.0");
         assert_eq!(update.acts(), [Act::Restart]);
@@ -641,7 +674,11 @@ mod tests {
         update.progress(&json!({"step": "restart"}), "0.31.0");
         assert!(update.card(En, "0.31.0").unwrap().title.contains("0.31.0"));
         assert_eq!(update.acts(), [Act::Restart]);
-        assert!(update.notice(En, 1., false).is_none());
+        let (title, action) = update.notice(En, 1., false).unwrap();
+        assert_eq!(
+            (&*title, action),
+            ("MyGS 0.31.0 is ready", Action::AppRestart)
+        );
         update.checked(1., Ok(Value::Null));
         assert_eq!(
             update.acts(),
@@ -666,6 +703,40 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_that_waits_is_told_of_once_a_day_also_without_a_check() {
+        let ready = |version: Value| json!({"step": "restart", "version": version});
+        let mut update = AppUpdate::default();
+        update.progress(&ready(json!("0.32.0")), "0.31.0");
+        assert_eq!(update.notice(En, NOW, true), None, "not in play");
+        assert!(update.notice(En, NOW, false).is_some());
+        // The app and the tray tell of it in turn.
+        for (after, version, told) in [
+            (1., "0.32.0", false),
+            (23.9, "0.32.0", false),
+            (24.1, "0.32.0", true),
+            (1., "0.33.0", true),
+        ] {
+            let mut next = AppUpdate::default();
+            next.restore(&update.kept().unwrap(), "0.31.0");
+            next.progress(&ready(json!(version)), "0.31.0");
+            let notice = next.notice(En, NOW + after * HOUR, false);
+            assert_eq!(notice.is_some(), told, "{version} {after} hours later");
+        }
+        // It was available an hour ago, and an install of it failed here.
+        let mut update = with("0.32.0");
+        assert!(update.notice(En, NOW, false).is_some());
+        update.start();
+        update.installed(NOW, Err("update-not-allowed".into()));
+        update.progress(&ready(json!("0.32.0")), "0.31.0");
+        assert!(update.notice(En, NOW + HOUR, false).is_some());
+        // A Flatpak whose new version could not be read never names the old one.
+        let mut update = AppUpdate::new(true);
+        update.progress(&ready(Value::Null), "0.31.0");
+        let (title, _) = update.notice(En, NOW, false).unwrap();
+        assert_eq!(title, "The new version of MyGS is ready");
+    }
+
+    #[test]
     fn a_flatpak_update_has_no_version_until_it_is_installed() {
         let mut update = AppUpdate::new(true);
         let found = || Ok(json!({"version": "", "page": "appstream://x", "inPlace": true}));
@@ -685,13 +756,13 @@ mod tests {
         // Flatpak leaves this one to the software center: it is still there to press.
         assert!(update.start().is_some());
         assert_eq!(update.card(En, "0.31.0").unwrap().title, "Updating MyGS");
-        update.installed(Ok(json!({"store": true})));
+        update.installed(NOW, Ok(json!({"store": true})));
         assert_eq!(
             (&update.step, update.acts()),
             (&Step::Idle, vec![Act::Update])
         );
         update.start();
-        update.installed(Err("update-not-allowed".into()));
+        update.installed(NOW, Err("update-not-allowed".into()));
         assert_eq!(update.acts(), [Act::Update, Act::Page]);
         assert_eq!(update.label(En, Act::Page, false), "Store page");
         assert_eq!(
@@ -699,7 +770,7 @@ mod tests {
             Some(("app.open-url", json!({"url": "appstream://x"})))
         );
         update.start();
-        update.installed(Ok(json!({"ok": true, "version": "0.32.0"})));
+        update.installed(NOW, Ok(json!({"ok": true, "version": "0.32.0"})));
         let title = update.card(En, "0.31.0").unwrap().title;
         assert_eq!(title, "MyGS 0.32.0 is ready");
     }
@@ -725,7 +796,7 @@ mod tests {
             ),
         ] {
             assert!(update.start().is_some());
-            update.installed(Err(code.into()));
+            update.installed(NOW, Err(code.into()));
             assert_eq!(update.line(En), (words.into(), true));
             assert_eq!(update.acts(), acts);
             assert_eq!(update.label(En, Act::Update, true), "Try again");

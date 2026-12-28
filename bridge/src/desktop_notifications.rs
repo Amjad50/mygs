@@ -37,21 +37,28 @@ type NotifyArgs = (
     String,
     String,
     String,
-    Vec<&'static str>,
+    Vec<String>,
     HashMap<&'static str, zbus::zvariant::Value<'static>>,
     i32,
 );
 
+/// A notification's own button. A click beside it does the same.
+const BUTTON: &str = "button";
+
 /// The `Notify` arguments: no replaced notification, a "default" action so a click on the
-/// notification is reported, no hints, the server's default timeout.
-pub fn notify_args(icon: &str, title: &str, body: &str) -> NotifyArgs {
+/// notification is reported, `button` with its words, no hints, the server's default timeout.
+pub fn notify_args(icon: &str, title: &str, body: &str, button: Option<&str>) -> NotifyArgs {
+    let mut actions = vec!["default".to_owned(), button.unwrap_or("Open").to_owned()];
+    if let Some(words) = button {
+        actions.extend([BUTTON.to_owned(), words.to_owned()]);
+    }
     (
         "MyGS",
         0,
         notification_text(icon, ICON_MAX, false),
         notification_text(title, TITLE_MAX, false),
         notification_text(body, BODY_MAX, true),
-        vec!["default", "Open"],
+        actions,
         HashMap::new(),
         -1,
     )
@@ -117,7 +124,7 @@ fn watch_clicks(signals: zbus::blocking::MessageIterator) {
                     continue;
                 };
                 let host_id = forget(&mut SHOWN.lock().unwrap_or_else(|e| e.into_inner()), id);
-                if action == "default"
+                if ["default", BUTTON].contains(&&*action)
                     && let Some(host_id) = host_id
                     && let Some(handler) = ON_CLICK.get()
                 {
@@ -140,6 +147,7 @@ pub fn show_notification(icon: &str, note: &Value) -> std::io::Result<()> {
         icon,
         note["title"].as_str().unwrap_or("MyGS"),
         note["body"].as_str().unwrap_or_default(),
+        note["button"].as_str(),
     );
     let reply = session_bus()
         .and_then(|bus| {
@@ -230,7 +238,7 @@ mod tests {
     #[test]
     fn notify_arguments_carry_a_default_action() {
         let (app, replaces, icon, title, body, actions, hints, timeout) =
-            notify_args("/icons/mygs.png", "Portal 2 is ready", "Open it");
+            notify_args("/icons/mygs.png", "Portal 2 is ready", "Open it", None);
         assert_eq!(app, "MyGS");
         assert_eq!(replaces, 0);
         assert_eq!(icon, "/icons/mygs.png");
@@ -238,17 +246,20 @@ mod tests {
         assert_eq!(body, "Open it");
         // Clicking the notification body invokes "default".
         assert_eq!(actions, ["default", "Open"]);
+        let with = notify_args("", "Ready", "", Some("Restart")).5;
+        assert_eq!(with, ["default", "Restart", "button", "Restart"]);
         assert!(hints.is_empty());
         assert_eq!(timeout, -1);
     }
 
     #[test]
     fn notify_text_is_cleaned_and_cut() {
-        let (_, _, _, title, body, ..) = notify_args("", "it's\u{7}", "a\nb & <i>c</i>\u{7}d");
+        let (_, _, _, title, body, ..) =
+            notify_args("", "it's\u{7}", "a\nb & <i>c</i>\u{7}d", None);
         assert_eq!(title, "it's ");
         assert_eq!(body, "a\nb &amp; &lt;i&gt;c&lt;/i&gt; d");
         let long = "x".repeat(5000);
-        let (_, _, _, title, body, ..) = notify_args("", &long, &long);
+        let (_, _, _, title, body, ..) = notify_args("", &long, &long, None);
         assert_eq!(title.len(), TITLE_MAX);
         assert_eq!(body.len(), BODY_MAX);
     }

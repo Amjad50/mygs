@@ -243,6 +243,7 @@ pub fn action_label(language: Language, action: &Action) -> String {
         Action::AppUpdate(update) if update.in_place => "notif.update",
         Action::ExtensionUpdate { agreed: None, .. } => "ask.open",
         Action::ExtensionUpdate { .. } | Action::AppUpdate(_) => "common.download",
+        Action::AppRestart => "update.restart",
         Action::JoinControllers { .. } => "notif.joinController",
         Action::TryController { kind, .. } => {
             let name = match kind.as_str() {
@@ -608,6 +609,7 @@ pub enum Open {
     Devices,
     Downloads,
     AppUpdate,
+    AppRestart,
     SetUp,
     /// An installed extension's page, checked again.
     Extension(String),
@@ -670,6 +672,7 @@ pub fn take_action(
         Action::OpenJob(target) => Open::Job(target),
         Action::SignIn(store) => Open::SignIn(store),
         Action::AppUpdate(_) => Open::AppUpdate,
+        Action::AppRestart => Open::AppRestart,
         Action::SetUp(_) => Open::SetUp,
         Action::ExtensionUpdate {
             id, agreed: None, ..

@@ -141,7 +141,7 @@ async fn after_status<F: Future<Output = ()>>(
 // open it shows them itself, so the tray stays out of the way.
 
 /// A clicked notification opens the app at it.
-fn open_from_notification(host_id: &str) {
+pub fn open_from_notification(host_id: &str) {
     if let Err(error) = open_app_at(host_id) {
         log(&format!("Open MyGS from a notification failed: {error}"));
     }
@@ -162,7 +162,6 @@ async fn deliver_notifications() {
         return;
     }
     let count = pending.len();
-    notify::on_click(open_from_notification);
     let shown = notify::show_all(pending).await;
     if shown.len() < count && !NOTIFY_FAILED.swap(true, Ordering::SeqCst) {
         log("desktop notification failed; notifications wait for the app");

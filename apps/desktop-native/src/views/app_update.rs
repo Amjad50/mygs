@@ -4,7 +4,7 @@ use crate::app::{App, Load, Message, Section};
 use crate::bridge;
 use crate::focus::Rect;
 use crate::state::app_update::{Act, Call, Step};
-use crate::state::banners::{Action, Severity};
+use crate::state::banners::{Action, Severity, Toast};
 use crate::tokens::{self, Palette};
 use crate::ui::{self, button::Look, line::Line};
 use crate::views::hot;
@@ -65,13 +65,26 @@ fn look(app: &mut App, opened: bool) -> Task<Message> {
     app.update_looked = true;
     let playing = playing(app);
     let now = super::downloads::now_secs();
-    if let Some((words, found)) = app.update.notice(app.language, now, playing) {
-        app.notify(&words, Severity::Info, Some(Action::AppUpdate(found)));
-        keep(app);
-    }
+    tell(app);
     let enabled = app.settings["updateCheck"].as_bool().unwrap_or(true);
     let due = app.update.due(now, opened, enabled, &channel(app), playing);
     call(due, Msg::Checked)
+}
+
+fn tell(app: &mut App) {
+    let (now, playing) = (super::downloads::now_secs(), playing(app));
+    let Some((words, action)) = app.update.notice(app.language, now, playing) else {
+        return;
+    };
+    // It takes the place of what was said before: that it is there, or that it waits.
+    let own = |t: &&Toast| matches!(t.action, Some(Action::AppUpdate(_) | Action::AppRestart));
+    if action == Action::AppRestart
+        && let Some(id) = app.banners.items.iter().find(own).map(|t| t.id.clone())
+    {
+        app.banners.dismiss(&id, app.now(), app.playing);
+    }
+    app.notify(&words, Severity::Info, Some(action));
+    keep(app);
 }
 
 fn keep(app: &App) {
@@ -91,7 +104,13 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
     let task = match msg {
         Msg::Due => {
             let first = !app.update_looked;
-            look(app, first)
+            let new = look(app, first);
+            // The system may have installed a new version since.
+            if app.update_looked && app.update.replaceable() {
+                Task::batch([new, waits()])
+            } else {
+                new
+            }
         }
         Msg::Checked(reply) => {
             if app.update.checked(super::downloads::now_secs(), reply) {
@@ -100,7 +119,9 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             look(app, false)
         }
         Msg::Installed(result) => {
-            app.update.installed(result.map_err(code));
+            let now = super::downloads::now_secs();
+            app.update.installed(now, result.map_err(code));
+            keep(app);
             Task::none()
         }
         Msg::Poll => waits(),
@@ -108,6 +129,9 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             app.update
                 .progress(&reply.unwrap_or_default(), env!("CARGO_PKG_VERSION"));
             super::downloads::status_came(app);
+            if app.load == Load::Ready {
+                tell(app);
+            }
             Task::none()
         }
         Msg::Restarted(Err(error)) => {
@@ -140,6 +164,12 @@ pub fn take(app: &mut App) -> Task<Message> {
         app.go(Section::Downloads);
     }
     act(app, Act::Update)
+}
+
+/// The notice's action once the new version is in place: Downloads shows what holds a restart up.
+pub fn finish(app: &mut App) -> Task<Message> {
+    app.go(Section::Downloads);
+    act(app, Act::Restart)
 }
 
 fn act(app: &mut App, act: Act) -> Task<Message> {

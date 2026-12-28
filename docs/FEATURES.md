@@ -143,7 +143,9 @@ moves in [design](design.md).
   new permissions, opens MyGS's page in the software center.
 - An update is accepted only from this project's own releases, with the listed checksum and newer than the installed version.
   A package is checked again as the administrator before it is installed.
-- When the package manager or Flatpak installed a new version while MyGS is open, Downloads offers the restart too.
+- When the package manager or Flatpak installed a new version while MyGS is open, or only in the tray, MyGS notices within a minute and
+  shows one notice with "Restart to finish", again a day later while the restart waits, never during a game. With the window closed it
+  is a notification of the desktop. Downloads and Settings › About offer the restart too.
 - A restart finishes it. MyGS does not restart while a game or a download runs, and says so.
 
 ## Add-ons: emulators, launchers and recomps

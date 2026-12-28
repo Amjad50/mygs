@@ -37,6 +37,8 @@ pub enum Action {
     /// A host's question.
     Ask(crate::state::asks::Card),
     AppUpdate(AppUpdateRef),
+    /// A new version is in place and waits for the restart.
+    AppRestart,
     /// Something of the install is missing, with its icon.
     SetUp(&'static str),
     OpenGame(String),
