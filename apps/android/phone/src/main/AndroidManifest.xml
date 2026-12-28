@@ -10,6 +10,8 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+ <!-- A finger or a mouse: touch devices and Chromebooks have it, a TV does not, so stores do not offer this app there. -->
+ <uses-feature android:name="android.hardware.faketouch" android:required="true"/>
  <!-- The landscape activity implies this feature; ChromeOS and some TV boxes do not declare it. -->
  <uses-feature android:name="android.hardware.screen.landscape" android:required="false"/>
  <application android:appCategory="game" android:icon="@mipmap/app_icon" android:label="MyGS" android:supportsRtl="true" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/Phone" android:usesCleartextTraffic="false">
