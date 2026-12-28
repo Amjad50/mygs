@@ -96,6 +96,10 @@ pub const SCENES: &[Scene] = &[
             ],
         )
     }),
+    Scene("downloads/folder-taken", "as", |r| {
+        let taken = json!({"status": "raw", "last_error_code": "folder-taken", "progress": {}});
+        list(r, vec![one("a", 3, "failed", taken)]);
+    }),
     Scene("downloads/two-devices", "as", |r| {
         let proton = |id: &str| {
             let tool = json!({"kind": "tool_install", "store": "", "game_id": null,

@@ -202,6 +202,7 @@
   "extstore.type.store": "متجر",
   "extstore.updated": "آخر تحديث",
   "failure.connectionTestBusy": "المضيف يختبر اتصالًا. حاول بعد قليل.",
+  "failure.folderTaken": "في مجلد اللعبة ملفات لم يضعها MyGS. اختر موقعًا آخر من الإعدادات",
   "failure.remoteInstallOff": "التثبيت من الأجهزة الأخرى متوقف على هذا المضيف",
   "failure.remoteUninstallOff": "الإزالة من الأجهزة الأخرى متوقفة على هذا المضيف",
   "footer.appMenu": "قائمة التطبيق",

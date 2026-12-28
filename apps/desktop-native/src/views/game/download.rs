@@ -22,9 +22,11 @@ fn detail(j: &Job) -> String {
     let running = j.state == "running";
     let reason = match j.state.as_str() {
         "needs_owner" => crate::state::notices::without_paths(&j.fix).to_owned(),
-        "failed" if j.status != "Failed" => {
-            crate::state::notices::without_paths(&j.status).to_owned()
-        }
+        "failed" => match jobs::refused(j, crate::i18n::current()) {
+            Some(words) => words,
+            None if j.status == "Failed" => String::new(),
+            None => crate::state::notices::without_paths(&j.status).to_owned(),
+        },
         _ => String::new(),
     };
     [
@@ -151,5 +153,9 @@ mod tests {
             json!({"phase": {"state": "failed"}, "status": "Disk full"}),
         ));
         assert!(failed.starts_with("Disk full · "), "{failed}");
+        let taken = detail(&job(
+            json!({"phase": {"state": "failed"}, "status": "raw", "last_error_code": "folder-taken"}),
+        ));
+        assert!(taken.starts_with("The game's folder has files"), "{taken}");
     }
 }
