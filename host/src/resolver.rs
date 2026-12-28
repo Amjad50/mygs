@@ -1434,14 +1434,13 @@ pub async fn prepare_steam_launch_with_budget(
             &format!("cloud rules app={app} arrived with the sign-in, preparing again"),
         );
         let again = prepare_steam_once(launch, client, budget, context, started).await;
-        // Failed for another reason than Cloud, such as the sign-in: the first refusal stands,
-        // and the game plays local as without this try.
-        let refused = |error: &anyhow::Error| crate::steam_cloud::refusal(error).is_some();
         match again {
-            Err(other) if !refused(&other) => mygs_library::log::line(
-                "steam",
-                &format!("cloud second try app={app} failed: {other:#}"),
-            ),
+            Err(other) if crate::steam_cloud::first_stands(&other, client.cleaned_up()) => {
+                mygs_library::log::line(
+                    "steam",
+                    &format!("cloud second try app={app} failed: {other:#}"),
+                );
+            }
             again => result = again,
         }
     }

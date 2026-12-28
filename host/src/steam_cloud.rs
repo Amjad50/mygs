@@ -42,6 +42,13 @@ pub(crate) fn try_again(
         && issue.is_some_and(|issue| issue["stage"] == "reference_rules")
 }
 
+/// Whether the first refusal stands after that second try failed with `error`, so that the game
+/// plays local as it would have without the try: only when the sign-in failed and the try's core
+/// is gone for certain (`cleaned_up`). Any other failure is the launch's.
+pub(crate) fn first_stands(error: &anyhow::Error, cleaned_up: bool) -> bool {
+    cleaned_up && mygs_store_steam::standalone::sign_in_failed(error)
+}
+
 /// What a refused Steam preparation does next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Next {
@@ -261,6 +268,20 @@ mod tests {
             early,
             None
         ));
+    }
+    #[test]
+    fn a_second_try_that_left_a_core_behind_or_failed_otherwise_ends_the_start() {
+        let sign_in = || mygs_store_steam::standalone::sign_in_failure("signin_rate_limited");
+        assert!(first_stands(&sign_in(), true));
+        assert!(first_stands(
+            &sign_in().context("Retry in 60 seconds"),
+            true
+        ));
+        let quarantined = "Steam cleanup remains quarantined: unverified";
+        assert!(!first_stands(&sign_in().context(quarantined), false));
+        let cloud = marker(r#"{"code":"download_interrupted","state":"failed"}"#);
+        assert!(!first_stands(&cloud.context(quarantined), false));
+        assert!(!first_stands(&anyhow::anyhow!("core start failed"), true));
     }
     #[test]
     fn every_cloud_refusal_falls_back_and_nothing_else_does() {

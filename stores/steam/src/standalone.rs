@@ -1266,6 +1266,19 @@ pub fn sign_in_words(error: &anyhow::Error) -> Option<String> {
     })
 }
 
+/// Whether the core failed at its Steam sign-in, before any transfer of saves.
+pub fn sign_in_failed(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<CoreFailure>()
+        .is_some_and(|failure| failure.0.starts_with("signin_"))
+}
+
+/// The error of a core that failed at its sign-in with `code`, for the host's tests.
+#[doc(hidden)]
+pub fn sign_in_failure(code: &str) -> anyhow::Error {
+    CoreFailure(code.into()).into()
+}
+
 #[derive(Debug)]
 pub(crate) struct CoreFailure(pub(crate) String);
 impl std::fmt::Display for CoreFailure {
