@@ -41,6 +41,15 @@ pub const SCENES: &[Scene] = &[
         r.app_update(Some(Step::Failed("update-not-allowed".into())));
         r.focus("downloads:update");
     }),
+    Scene("downloads/flatpak-update", "as", |r| {
+        flatpak_update(r, Step::Idle);
+    }),
+    Scene("downloads/flatpak-update-running", "as", |r| {
+        flatpak_update(r, Step::Downloading(Some(42)));
+    }),
+    Scene("downloads/flatpak-update-refused", "as", |r| {
+        flatpak_update(r, Step::Failed("update-not-allowed".into()));
+    }),
     Scene("downloads/empty", "ash", |r| list(r, vec![])),
     Scene("downloads/reading", "", |r| {
         r.shelf(20);
@@ -174,6 +183,13 @@ pub const SCENES: &[Scene] = &[
         r.app.downloads.runtime = Some(("local:g00".into(), true));
     }),
 ];
+
+fn flatpak_update(r: &mut Room, step: Step) {
+    list(r, vec![one("a", 0, "running", json!({}))]);
+    r.app.update.elsewhere = true;
+    r.app_update(Some(step));
+    r.focus("downloads:update");
+}
 
 fn one(id: &str, game: usize, state: &str, over: Value) -> Value {
     let mut job = job(id, &format!("g{game:02}"), state, 0.42);

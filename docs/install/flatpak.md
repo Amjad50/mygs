@@ -65,7 +65,8 @@ Your software center updates MyGS with your other Flatpaks, or:
 flatpak update app.mygamestation.MyGS
 ```
 
-MyGS itself does not look for updates in the Flatpak.
+While MyGS is open it also tells you of a new version that Flatpak found, and "Update now" has Flatpak install it. A MyGS that was installed from
+a downloaded file has nowhere to look: install the newer file the same way.
 
 ## Remove
 

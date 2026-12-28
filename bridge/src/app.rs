@@ -97,7 +97,7 @@ pub fn export_diagnostics(
     Ok(json!({"status":"saved"}))
 }
 
-fn open_browser(url: &str) -> Result<(), String> {
+pub(crate) fn open_browser(url: &str) -> Result<(), String> {
     let mut command = std::process::Command::new("xdg-open");
     for (name, _) in crate::webview_gpu::not_for_children() {
         command.env_remove(name);
@@ -144,6 +144,7 @@ fn url_host(url: &str) -> &str {
 fn external_url(url: &str) -> bool {
     repository_url(url)
         || crate::update::ours(url)
+        || url == crate::update::STORE
         || url == mygs_store_epic::BROWSER_LOGIN_URL
         || epic_activation(url)
         || matches!(

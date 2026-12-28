@@ -189,6 +189,13 @@ pub const SCENES: &[Scene] = &[
         about(r);
         r.land();
     }),
+    Scene("settings/about-flatpak-update", "as", |r| {
+        r.app.update.elsewhere = true;
+        r.app.settings_page.flatpak = true;
+        about(r);
+        r.app_update(None);
+        r.focus("settings:about:update");
+    }),
     Scene("settings/appearance-flatpak", "asz", |r| {
         r.app.settings_page.flatpak = true;
         open(r, "Appearance");

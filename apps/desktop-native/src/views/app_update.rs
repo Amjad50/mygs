@@ -100,7 +100,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
             look(app, false)
         }
         Msg::Installed(result) => {
-            app.update.installed(result.map(|_| ()).map_err(code));
+            app.update.installed(result.map_err(code));
             Task::none()
         }
         Msg::Poll => waits(),

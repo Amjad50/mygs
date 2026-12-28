@@ -341,7 +341,13 @@ impl Room {
     /// A newer MyGS was found, and its update is at `step`.
     pub fn app_update(&mut self, step: Option<crate::state::app_update::Step>) {
         use crate::views::app_update::Msg;
-        let reply = json!({"version": "99.0.0", "page": "https://p", "inPlace": true});
+        // Flatpak tells no version.
+        let version = if self.app.update.elsewhere {
+            ""
+        } else {
+            "99.0.0"
+        };
+        let reply = json!({"version": version, "page": "https://p", "inPlace": true});
         self.send(Message::AppUpdate(Msg::Checked(Ok(reply))));
         if let Some(step) = step {
             self.app.update.step = step;
