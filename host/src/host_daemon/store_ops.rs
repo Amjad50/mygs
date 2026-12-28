@@ -227,6 +227,55 @@ pub(super) async fn uninstall_again(shared: &Arc<Shared>, record: &JobRecord) ->
     Ok(json!({"ok": true, "id": queued["id"]}))
 }
 
+/// The download of a job that ended because other files are in the game's folder, planned anew
+/// without a folder: the same details would name that folder again, also after another location
+/// was chosen. The platform and language asked for stay.
+pub(super) fn elsewhere(record: &JobRecord) -> Option<InstallRequest> {
+    if record.kind != JobKind::Download
+        || record.last_error_code.as_deref() != Some(codes::FOLDER_TAKEN)
+    {
+        return None;
+    }
+    let game = record.game_id.as_deref()?;
+    let game = game
+        .strip_prefix(&format!("{}:", record.store))
+        .unwrap_or(game);
+    // A job of a store that has its own worker keeps them under `request`, the others under `store`.
+    let detail = |keys: [&str; 2]| {
+        let found = keys
+            .iter()
+            .find_map(|key| record.payload.pointer(key)?.as_str());
+        found.map(str::to_owned)
+    };
+    Some(InstallRequest {
+        game: game.to_owned(),
+        action: JobAction::Download,
+        location: None,
+        languages: detail(["/request/language", "/store/lang"])
+            .into_iter()
+            .collect(),
+        platform: detail(["/request/platform", "/store/platform"])
+            .and_then(|platform| serde_json::from_value(json!(platform)).ok()),
+        source: None,
+    })
+}
+
+pub(super) async fn download_again(
+    shared: &Arc<Shared>,
+    record: &JobRecord,
+    request: InstallRequest,
+) -> Result<JobRecord> {
+    queue(
+        shared.stores.registry(),
+        shared.stores.store_registry()?,
+        &record.store,
+        request,
+        Some(&shared.options.library),
+        super::store_parts::PLAN_WAIT,
+    )
+    .await
+}
+
 /// Whether no other copy of the game than the one `record` removes is listed: only then does the
 /// game's Windows setup go with it. What cannot be told keeps the setup.
 async fn only_copy(shared: &Shared, record: &JobRecord, game: &str) -> bool {
@@ -2302,6 +2351,44 @@ pub(super) mod tests {
             .await
             .unwrap();
         assert_eq!(account["state"], "signed_out");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_download_refused_for_its_folder_is_planned_again_without_it() {
+        let calls = Arc::new(PageCalls::default());
+        let policy = HostPolicy {
+            games_folder: Some(Arc::new(|| Some("/chosen/now".into()))),
+            ..HostPolicy::default()
+        };
+        let store = Box::new(PageStore(TestStore::new(), calls.clone()));
+        let host = registered_host(store, policy, false, false);
+        sign_in(&host).await;
+        let install = json!({"store":"test","game":"alpha","location":"/taken"});
+        call(&host, "store.install", install).await.unwrap();
+        let mut record = host.jobs().list().remove(0);
+        for (payload, language) in [
+            (
+                json!({"request": {"installDir": "/taken", "platform": "windows", "language": "german"}}),
+                "german",
+            ),
+            (
+                json!({"location": "/taken", "store": {"platform": "windows", "lang": "de-DE"}}),
+                "de-DE",
+            ),
+        ] {
+            record.payload = payload;
+            record.last_error_code = Some(codes::INTEGRITY.into());
+            assert!(elsewhere(&record).is_none());
+            record.last_error_code = Some(codes::FOLDER_TAKEN.into());
+            let request = elsewhere(&record).unwrap();
+            assert_eq!(request.game, "alpha");
+            assert_eq!(
+                request.platform,
+                Some(mygs_store_contract::Platform::Windows)
+            );
+            assert_eq!(request.languages, [language]);
+            assert_eq!(request.location, None);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

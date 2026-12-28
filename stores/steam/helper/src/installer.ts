@@ -685,7 +685,8 @@ export class Installer {
         if (
           (content !== undefined && !kept) ||
           (present &&
-            ((!kept && basename(path) !== id) || !(await lstat(path)).isDirectory()))
+            ((!kept && !shared && basename(path) !== id) ||
+              !(await lstat(path)).isDirectory()))
         )
           throw new SafeError(
             "This folder or Steam installation is not managed by MyGS",
@@ -712,20 +713,24 @@ export class Installer {
         if (kept) {
           // A game an earlier MyGS installed: its build and language stay, its files are checked
           // like an update's. Nothing is recorded before they are, so a stop changes nothing.
-          if (!shared) {
-            platform =
-              kept.UserConfig?.platform_override_source === "windows"
-                ? "windows"
-                : "linux";
-            requestedLanguage = kept.UserConfig?.language || requestedLanguage;
-          }
           record = {
             ...record,
-            platform,
+            ...(!shared && {
+              platform:
+                kept.UserConfig?.platform_override_source === "windows"
+                  ? ("windows" as const)
+                  : ("linux" as const),
+              language: kept.UserConfig?.language || requestedLanguage,
+            }),
             kept: true,
             manifestHash: sha1(content!),
           };
         } else await this.store.saveInstall(record);
+      }
+      if (record.kept && !shared) {
+        // Also on a retry after a crash while it was published.
+        platform = record.platform;
+        requestedLanguage = record.language || requestedLanguage;
       }
       if (checking) platform = record.platform;
       const updating = !!record.manifestHash;
@@ -807,8 +812,10 @@ export class Installer {
             "Close Steam before updating or verifying this MyGS installation",
           );
         record = { ...record, usedBy };
-        // Keep partial content attributable to every game using this copy.
-        await this.store.saveInstall(record);
+        // Keep partial content attributable to every game using this copy. One that is being
+        // taken over is recorded only with its files: without them an uninstall could not remove
+        // them, and its Steam manifest would be gone.
+        if (!(record.kept && record.pending)) await this.store.saveInstall(record);
       }
       const launchInfo = checking ? record.launchInfo || info : info;
       const nativeExecutables =
@@ -922,7 +929,10 @@ export class Installer {
       if (record.steamApp || record.kept)
         record = {
           ...record,
-          files: planned.map((p) => ({ path: p.file.filename, sha1: "" })),
+          files: [
+            ...planned.map((p) => ({ path: p.file.filename, sha1: "" })),
+            ...record.files.filter((f) => !outputs.has(f.path)),
+          ],
         };
       const total = planned.reduce((sum, p) => sum + p.size, 0);
       progress(0, "Checking storage and existing files", {
@@ -1055,9 +1065,12 @@ export class Installer {
           const { file, target, stagePath, size } = item;
           if (await exists(target)) {
             const owned = record!.files.find((f) => f.path === file.filename);
-            if (!owned)
+            // The very file this depot brings is no one else's: an earlier MyGS put it there for
+            // another game of a shared app, or for a DLC of another account.
+            if (!owned && (await fileHash(target, jobSignal)) !== file.sha_content)
               throw new SafeError(
                 "An unrelated file occupies the Steam installation path",
+                "folder_taken",
               );
             const mutable = Number(file.flags || 0) & 3;
             if (

@@ -114,14 +114,8 @@ impl Worker {
         }
     }
 
-    /// Whether `folder` is recorded as the installed copy of `game`.
-    fn installed_in(&self, game: &str, folder: &Path) -> bool {
-        let record = self.inner.data.record(game);
-        record.is_some_and(|record| record["path"] == json!(folder))
-    }
-
-    /// Records the game in `folder` as installed. `None` when stopped, false when nile does not
-    /// find the game there.
+    /// Has nile record the game in `folder`. `None` when stopped, false when it does not find the
+    /// game there. The caller holds `installing`.
     fn import(
         &self,
         game: &str,
@@ -132,17 +126,16 @@ impl Worker {
         let data = &self.inner.data;
         let path = folder.to_string_lossy();
         let args = ["import", "--path", &path, game];
-        let _installing = self.inner.installing(game);
         if self.nile(&args, false, None, progress, stop)?.is_none() {
             return Ok(None);
         }
-        data.remember_game(game, folder);
         data.forget_saved_list(game);
-        Ok(Some(self.installed_in(game, folder)))
+        Ok(Some(data.nile_records(game, folder)))
     }
 
     /// A game an earlier MyGS left in its own folder: recorded, then checked, so that only what
-    /// is missing or changed is fetched. It counts as installed only after the whole check.
+    /// is missing or changed is fetched. The mark of an uninstalled game stands until the whole
+    /// check has passed, so a stop or a crash before leaves no installed game.
     /// `None` when nile cannot record it; a download then writes the game over what is there.
     fn take_over(
         &self,
@@ -152,23 +145,22 @@ impl Worker {
         progress: &dyn ProgressSink,
         stop: &dyn StopSignal,
     ) -> StoreResult<Option<JobOutcome>> {
-        // Recorded already: the host ended during the check.
-        if !self.installed_in(game, folder) {
-            match self.import(game, folder, progress, stop)? {
-                None => return Ok(Some(JobOutcome::Stopped)),
-                Some(false) => return Ok(None),
-                Some(true) => {}
-            }
+        let data = &self.inner.data;
+        data.forget_game(game)
+            .map_err(failed("The download could not start"))?;
+        let installing = self.inner.installing(game);
+        let ended = match self.import(game, folder, progress, stop) {
+            Ok(Some(true)) => self.change("verify", game, bytes, progress, stop).map(Some),
+            Ok(Some(false)) => Ok(None),
+            Ok(None) => Ok(Some(JobOutcome::Stopped)),
+            Err(error) => Err(error),
+        };
+        if matches!(ended, Ok(Some(JobOutcome::Completed(_)))) {
+            data.remember_game(game, folder);
         }
-        let ended = self.change("verify", game, bytes, progress, stop);
-        if !matches!(ended, Ok(JobOutcome::Completed(_))) {
-            self.inner
-                .data
-                .forget_game(game)
-                .map_err(failed("The job could not finish"))?;
-            self.inner.drop_forgotten();
-        }
-        ended.map(Some)
+        drop(installing);
+        self.inner.drop_forgotten();
+        ended
     }
 
     fn run_job(
@@ -202,7 +194,7 @@ impl Worker {
                 if !data.may_fill(game, &dir) {
                     return Err(crate::store::folder_there());
                 }
-                if own_files::in_games_folder(&dir)
+                if data.left_by_earlier(game, &dir)
                     && dir.join("fuel.json").is_file()
                     && !data.partial(game).exists()
                     && let Some(ended) =
@@ -331,9 +323,13 @@ impl Worker {
                         "Choose the folder of the game",
                     )
                 })?;
+                let _installing = self.inner.installing(game);
                 match self.import(game, &source, progress, stop)? {
                     None => Ok(JobOutcome::Stopped),
-                    Some(true) => done(),
+                    Some(true) => {
+                        data.remember_game(game, &source);
+                        done()
+                    }
                     Some(false) => Err(error(
                         ErrorCategory::Integrity,
                         INTEGRITY,

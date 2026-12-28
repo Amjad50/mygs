@@ -778,6 +778,12 @@ fn a_game_an_earlier_mygs_left_is_downloaded_into_its_folder() {
         let job = job(FIRST, JobAction::Download, plan.payload.clone(), cancelled);
         run(&f, &job, &StopSwitch::default()).0
     };
+    // Another game that has the folder keeps it.
+    let other = f.data().join("partial").join(SECOND);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, json!({"version": 1, "path": folder}).to_string()).unwrap();
+    assert_eq!(go(false).unwrap_err().code, codes::FOLDER_TAKEN);
+    fs::remove_file(other).unwrap();
     f.mark("fail");
     assert!(go(false).is_err());
     go(true).unwrap();

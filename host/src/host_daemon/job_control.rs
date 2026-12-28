@@ -76,7 +76,12 @@ async fn dispatch(shared: &Arc<Shared>, kind: &str, request: &Map<String, Value>
                 if record.kind == JobKind::Uninstall {
                     return super::store_ops::uninstall_again(shared, &record).await;
                 }
-                let new = resubmit(registry, &record)?;
+                let new = match super::store_ops::elsewhere(&record) {
+                    Some(request) => {
+                        super::store_ops::download_again(shared, &record, request).await?
+                    }
+                    None => resubmit(registry, &record)?,
+                };
                 return Ok(json!({"ok": true, "id": new.id}));
             }
             registry.resume_with(&id, accept)?;

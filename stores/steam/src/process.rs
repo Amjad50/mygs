@@ -560,7 +560,7 @@ pub(crate) fn job_error(
             .and_then(|f| f.retry_after)
             .and_then(|seconds| u32::try_from(seconds).ok()),
         category,
-        code: None,
+        code: (code == "folder_taken").then(|| mygs_store_contract::codes::FOLDER_TAKEN.to_owned()),
         message,
         cause: format!("error_code={code} {}", mygs_library::log::redact(&raw)),
         input: None,

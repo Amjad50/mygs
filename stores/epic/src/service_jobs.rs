@@ -2,7 +2,7 @@
 //! state files a transfer stages and publishes.
 use super::*;
 use crate::progress::{self, Reading};
-use mygs_store_contract::steps;
+use mygs_store_contract::{own_files, steps};
 
 impl EpicService {
     /// Enqueue cached available updates only after shared opt-in. Explicit
@@ -262,10 +262,20 @@ impl EpicService {
             write_json(&marker, &json!({ "path": folder }))?;
             return Ok(None);
         }
-        Ok(Some(folder).filter(|folder| {
-            mygs_store_contract::own_files::in_games_folder(folder)
-                && !mygs_store_contract::own_files::is_empty_folder(folder)
-        }))
+        let installed: BTreeMap<String, Value> =
+            read_json(&transfer.join("installed.json"))?.unwrap_or_default();
+        let others = installed
+            .iter()
+            .filter(|(app, _)| **app != spec.app_name)
+            .filter_map(|(_, record)| record["install_path"].as_str().map(PathBuf::from));
+        // The folders of other games' unfinished downloads.
+        let mut others: Vec<PathBuf> = others.collect();
+        for entry in std::fs::read_dir(self.0.root.join("transfers"))? {
+            let unfinished: Option<Value> = read_json(&entry?.path().join("partial-install.json"))?;
+            others.extend(unfinished.and_then(|m| m["path"].as_str().map(PathBuf::from)));
+        }
+        let free = own_files::left_by_earlier(&folder, &spec.app_name, others, &[]);
+        Ok(Some(folder).filter(|folder| free && !own_files::is_empty_folder(folder)))
     }
 
     pub(super) async fn execute_job(
