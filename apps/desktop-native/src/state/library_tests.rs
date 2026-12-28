@@ -1041,3 +1041,66 @@ fn a_game_that_downloads_comes_after_the_playable_ones_although_its_files_are_th
     read(&mut library, true, true);
     assert_eq!(names(&library), ["Best Loved", "Dig Deep", "Another"]);
 }
+
+/// Nothing moves under somebody who looks at it: a change takes its place when the Library is
+/// opened again, or at once after a choice of the person's own.
+#[test]
+fn titles_keep_their_places_until_the_library_is_opened_again() {
+    let names = |library: &Library| -> String {
+        let shelf = library.shelf(false);
+        let ids = shelf.iter().map(|t| library.games[t.first].id.clone());
+        ids.collect()
+    };
+    let game = |id: &str, installed: bool| json!({"id": id, "title": id, "installed": installed});
+    let mut library = Library::default();
+    let read = |library: &mut Library, games: Value| {
+        library.apply_host("local", &reply(games));
+    };
+    let before = || {
+        json!([
+            game("b", true),
+            game("d", true),
+            game("a", false),
+            game("e", false)
+        ])
+    };
+    read(&mut library, before());
+    assert_eq!(names(&library), "bdae");
+    library.rests = true;
+    // A download is pressed, and later the game can be played.
+    library.downloading.insert("local:e".into());
+    assert_eq!(names(&library), "bdae");
+    library.downloading.clear();
+    read(
+        &mut library,
+        json!([
+            game("b", true),
+            game("d", true),
+            game("a", true),
+            game("e", false)
+        ]),
+    );
+    assert_eq!(names(&library), "bdae");
+    library.open();
+    assert_eq!(names(&library), "abde");
+    // New ones stand where they belong, one that went leaves no gap, and the rest stays.
+    read(
+        &mut library,
+        json!([
+            game("0", true),
+            game("a", false),
+            game("c", true),
+            game("d", true),
+            game("e", false)
+        ]),
+    );
+    assert_eq!(names(&library), "0cade");
+    // The person's own choice sorts anew.
+    library.set_filter("sort", "title-desc");
+    assert_eq!(names(&library), "dc0ea");
+    // While a refresh runs everything takes its place.
+    read(&mut library, before());
+    library.rests = false;
+    read(&mut library, before());
+    assert_eq!(names(&library), "dbea");
+}

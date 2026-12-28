@@ -6,7 +6,7 @@ use super::filters::{
     FilterRow, Filters, filter_rows, hidden_matches, play_matches, status_matches,
 };
 use super::group::Member;
-use super::kept::{INPUTS, Kept, Titles, Tracked};
+use super::kept::{INPUTS, Kept, Order, Titles, Tracked};
 use super::marks::{Effects, MarkPut, Pending, host_marks, keys, pending_json, pending_marks};
 use super::now_playing::NowPlaying;
 use super::titles::{self, Game, Mark, PlaysFirst, Title, shelf_rank};
@@ -93,6 +93,12 @@ pub struct Library {
     answered: bool,
     /// The group's now-playing snapshot; once known it decides every game's `running`.
     pub now_playing: NowPlaying,
+    /// Everything was read once, and no refresh runs: the titles keep their places.
+    pub rests: bool,
+    /// The Library was opened: until it is opened again its titles keep their places.
+    opened: Tracked<()>,
+    /// The places of the Library's titles and of the Favorites'.
+    order: RefCell<[Order; 2]>,
     /// The Library's list, the Favorites' and every title, kept until an input changes.
     kept: RefCell<[Kept; 3]>,
 }
@@ -414,6 +420,10 @@ impl Library {
             filters,
             query,
             downloading,
+            opened,
+            // Only for a list that is built anew.
+            rests: _,
+            order: _,
             // Marks a game's `raw`, which counts.
             now_playing: _,
             // Kept beside `games`, whose `online` counts.
@@ -452,6 +462,7 @@ impl Library {
             filters.number(),
             query.number(),
             downloading.number(),
+            opened.number(),
         ];
         #[cfg(test)]
         if let Some(i) = tests::UNSEEN.get() {
@@ -488,10 +499,23 @@ impl Library {
     /// search, Source, Host, Status and Play status by variant: a title stays when any
     /// variant passes and shows the passing variant that plays first. Sorted by the shown
     /// variants, the shelf rank first in every order; running titles go first. A family's
-    /// titles then follow its first one.
+    /// titles then follow its first one. While the Library is open nothing changes its place.
     pub fn shelf(&self, favorites: bool) -> Titles {
-        self.kept.borrow_mut()[usize::from(favorites)]
-            .get(self.inputs(), || self.build_shelf(favorites))
+        self.kept.borrow_mut()[usize::from(favorites)].get(self.inputs(), || {
+            let chosen = [
+                self.filters.number(),
+                self.query.number(),
+                self.opened.number(),
+            ];
+            let mut order = self.order.borrow_mut();
+            let order = &mut order[usize::from(favorites)];
+            order.keep(chosen, !self.rests, self.build_shelf(favorites))
+        })
+    }
+
+    /// Somebody comes to the Library: what changed meanwhile takes its place.
+    pub fn open(&mut self) {
+        *self.opened = ();
     }
 
     fn build_shelf(&self, favorites: bool) -> Vec<Title> {
