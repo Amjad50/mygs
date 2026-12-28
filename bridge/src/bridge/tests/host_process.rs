@@ -1081,7 +1081,7 @@ async fn the_receiver_running_flag_follows_start_stop_and_exit() {
     let ends = dir.path().join("ends");
     std::fs::write(
         &ends,
-        "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true,\"running\":\"g\"}'\n",
+        "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"ok\":true,\"running\":\"g\"}'\n",
     )
     .unwrap();
     make_executable(&ends);
