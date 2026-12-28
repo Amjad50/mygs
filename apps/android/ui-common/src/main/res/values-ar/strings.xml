@@ -957,4 +957,6 @@
  <string name="s_available_for_pc_and_phone">متوفر للحاسوب والهاتف</string>
  <string name="s_skip">تخطٍّ</string>
  <string name="s_folder_taken">في مجلد اللعبة ملفات لم يضعها MyGS. اختر موقعًا آخر من إعدادات المضيف</string>
+ <string name="s_files_found">الملفات موجودة</string>
+ <string name="s_sign_in_on_the_host">سجّل الدخول على المضيف</string>
 </resources>

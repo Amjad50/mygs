@@ -118,6 +118,18 @@ class GamePageTest {
   assertFalse("an extension's newer version is no store update",parsed.storeUpdate)
  }
 
+ @Test fun files_an_earlier_mygs_left_are_told_but_never_as_a_short_download_from_gog() {
+  fun row(more:String)=parseLibrary("h","""{"games":[{"id":"${"1".repeat(64)}","name":"Port","installed":false$more}]}""").first.single()
+  fun found(store:String,signIn:Boolean)=row(""","source":"$store","store":"$store","found":{"sign_in":$signIn}""")
+  assertEquals("Files found",foundWord(found("steam",false)))
+  assertEquals("Sign in on the host",foundWord(found("steam",true)))
+  assertEquals(null,foundWord(found("gog",false)))
+  assertEquals("Sign in on the host",foundWord(found("gog",true)))
+  // A host that does not look for them, one that says nothing is there, and a copy that is installed by now.
+  assertEquals(null,foundWord(row("")))
+  assertEquals(null,foundWord(row(""","found":null""")))
+  assertEquals(null,foundWord(found("steam",true).copy(installed=true)))
+ }
  @Test fun a_store_update_reads_update_and_play_and_update_available() {
   val parsed=parseLibrary("h","""{"games":[{"id":"${"1".repeat(64)}","name":"Portal 2","installed":true,"launch_ready":true,"store_update":true}]}""").first.single()
   assertTrue(parsed.storeUpdate)

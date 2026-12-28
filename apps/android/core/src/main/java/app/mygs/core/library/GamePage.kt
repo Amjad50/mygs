@@ -64,6 +64,17 @@ fun stateWord(game:Game):String? = when {
  else->null
 }
 
+/**
+ * The tag of a copy that is not installed while its files are on the host already; null for any other. GOG fetches the
+ * whole game all the same, so its copy keeps Not installed.
+ */
+fun foundWord(game:Game):String? = when {
+ game.installed||!game.found->null
+ game.foundSignIn->"Sign in on the host"
+ storeKey(game.store?:game.source)=="gog"->null
+ else->"Files found"
+}
+
 /** The Play button's word: a game played on its host moves here; a store update runs first. */
 fun playWord(game:Game):String = if(if(game.nowKnown)game.now?.yours==false else game.playedOnHost)"Play here" else if(game.storeUpdate&&!game.running)"Update and play" else "Play"
 

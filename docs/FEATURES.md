@@ -49,6 +49,8 @@ moves in [design](design.md).
   and marked as found, and Download goes to the folder it is in unless you choose another. Steam and GOG games are listed
   before you sign in to the store; Epic and Amazon games are counted, and named after the sign-in. A download before it says that the sign-in comes first. A game that the
   signed-in account does not have is not listed.
+  A TV's game page says Files found for such a game, or Sign in on the host when the sign-in comes first. A GOG game
+  keeps Not installed there, as all of it is downloaded again.
 - MyGS does not carry what each store needs to work: it downloads this support when you sign in. Pressing the store starts
   the sign-in and the download together, and signing in waits only at the step that needs the support: Steam for its QR code
   and to send a password, Amazon Games to open its page, Epic Games to finish on its page. GOG never waits. The
