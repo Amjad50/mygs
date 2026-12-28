@@ -213,12 +213,12 @@ fun GameScreen(app:PhoneApp,key:String){
     }
     playLine(game)?.let{BasicText(it,style=Phone.Caption,maxLines=1)}
     if(game.facts.reason.isNotEmpty())BasicText(game.facts.reason,style=Phone.Caption.copy(color=MygsColors.Warn),maxLines=2)
-    // A failed uninstall says why in one plain line; Maintenance keeps Uninstall.
+    // A failed uninstall or a refused download says why in one plain line; Maintenance keeps Uninstall.
     if(uninstalling(game,jobFor(game,jobs),model.uninstallAsked(game)))Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
      Spinner(12.dp,MygsColors.Muted)
      BasicText("Uninstalling",style=Phone.Caption,maxLines=1)
     }
-    uninstallFailure(jobFor(game,jobs))?.let{BasicText(it,style=Phone.Caption.copy(color=MygsColors.Warn),maxLines=2)}
+    jobFailure(jobFor(game,jobs))?.let{BasicText(it,style=Phone.Caption.copy(color=MygsColors.Warn),maxLines=4)}
     note?.let{BasicText(it,style=if(it==app.player.phase.endedNote(key))Phone.Caption.copy(color=MygsColors.forTone(app.player.phase.endedTone(key))) else Phone.Caption,maxLines=2)}
     if(!online)model.wakeStatus[game.hostId]?.let{BasicText(it,style=Phone.Caption,maxLines=2)}
     app.asks.about(game.hostId,game.id)?.let{GameQuestion(app,it)}

@@ -161,7 +161,7 @@ private fun DownloadCard(app:PhoneApp,row:JobRow,name:String,game:Game?,device:S
   JobCover(app,job,game)
   Column(Modifier.weight(1f).padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
    BasicText(name,style=Phone.Row.copy(fontWeight=FontWeight.SemiBold),maxLines=1,overflow=TextOverflow.Ellipsis)
-   BasicText(downloadLine(row,device,online,now),style=Phone.Caption.copy(color=if(outcome==Outcome.FAILED||job.state=="needs_owner")MygsColors.Danger else MygsColors.Muted),maxLines=2,overflow=TextOverflow.Ellipsis)
+   BasicText(downloadLine(row,device,online,now),style=Phone.Caption.copy(color=if(outcome==Outcome.FAILED||job.state=="needs_owner")MygsColors.Danger else MygsColors.Muted),maxLines=if(outcome==Outcome.FAILED)5 else 2,overflow=TextOverflow.Ellipsis)
    ProgressLine(when(outcome){null->row.fraction;Outcome.DONE->1f;Outcome.FAILED->row.fraction?:0f;Outcome.CANCELLED->0f},online&&job.state=="running",
     when(outcome){null->MygsColors.Accent;Outcome.DONE->MygsColors.Ok;else->MygsColors.Danger},MygsColors.Line,Modifier.padding(top=2.dp).height(4.dp).clip(CircleShape),JOBS_READ_MS.toInt())
   }

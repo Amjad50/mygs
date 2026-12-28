@@ -43,7 +43,7 @@ object Made {
   15->game("den",n,installed=false)
   16->game("den",n){it.copy(hidden=true)}
   else->game("den",n)
- }},libraryKnown=true,jobs=listOf(job(5,"download","running",0.42f),job(6,"download","paused_by_user",0.7f),job(10,"download","queued",null),job(15,"download","failed",0.2f),job(17,"uninstall","running",null)))
+ }},libraryKnown=true,jobs=listOf(job(5,"download","running",0.42f),job(6,"download","paused_by_user",0.7f),job(10,"download","queued",null),job(15,"download","failed",0.2f).copy(lastErrorCode="folder-taken"),job(17,"uninstall","running",null)))
  /** Recomps on their host: two wait for their game file or first setup, one sets up without a value, one with one. */
  fun setup():World{
   val state=mapOf(2 to "needs_input",7 to "not_built",0 to "not_built",4 to "not_built")
