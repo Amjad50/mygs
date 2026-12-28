@@ -78,6 +78,7 @@
   <item>@string/s_starting_steam</item>
   <item>@string/s_installing_requirements</item>
   <item>@string/s_syncing_saves</item>
+  <item>@string/s_cloud_saves_not_fetched</item>
   <item>@string/s_starting_game</item>
   <item>@string/s_slow_to_answer</item>
   <item>@string/s_checking_again</item>

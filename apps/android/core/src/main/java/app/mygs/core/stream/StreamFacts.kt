@@ -58,6 +58,8 @@ data class StreamFacts(val codec:String,val width:Int,val height:Int,val fps:Int
  /** The exact rate x1000 the host streams at (59940 on a 59.94 Hz screen); it counts only while it rounds up to [fps]. */
  val fpsMillis:Int?=null)
 
+/** The start screen's line while [Phase.Starting.savesNotFetched]. */
+const val SAVES_NOT_FETCHED="Cloud saves could not be fetched"
 internal const val GAME_WAITING="game-waiting"
 internal const val GAME_ON_OTHER_SCREEN="game-on-other-screen"
 
@@ -70,7 +72,9 @@ fun watchRequest(playingDisplay:org.json.JSONObject?,join:org.json.JSONObject?=n
 sealed interface Phase {
  data object Idle:Phase
  /** Asked the host to start or resume; [stage] is the host's last word, [steps] the launch's bar while the host prepares the game. */
- data class Starting(val title:Title,val game:Game,val stage:String,val steps:LaunchSteps?=null):Phase
+ data class Starting(val title:Title,val game:Game,val stage:String,val steps:LaunchSteps?=null,
+  /** The host starts the game without its cloud saves (launch-saves-notice-v1); once said, true until the game's picture. */
+  val savesNotFetched:Boolean=false):Phase
  data class Asking(val title:Title,val game:Game,val code:String,val runningGame:String,val device:String,val gameId:String,val deviceId:String,val viewers:Boolean=false,val fps:Int?=null,val joinable:Boolean=false):Phase {
   val question get()=if(code==GAME_WAITING)"$runningGame is still running. Close it and start ${game.name}?"
    else "$runningGame is playing on $device. Play it here?"

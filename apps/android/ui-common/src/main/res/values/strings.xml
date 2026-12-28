@@ -83,6 +83,7 @@
  <string name="s_starting_steam">Starting Steam</string>
  <string name="s_installing_requirements">Installing requirements</string>
  <string name="s_syncing_saves">Syncing saves</string>
+ <string name="s_cloud_saves_not_fetched">Cloud saves could not be fetched</string>
  <string name="s_starting_game">Starting game</string>
  <string name="s_slow_to_answer">Slow to answer</string>
  <string name="s_checking_again">Checking again</string>
