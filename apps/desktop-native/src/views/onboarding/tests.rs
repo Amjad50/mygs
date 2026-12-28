@@ -507,6 +507,11 @@ fn every_control_is_drawn_in_the_smallest_window() {
     }
     pages.push(new("install", needs(false), json!([])));
     pages.push(new("devices", needs(false), json!([])));
+    let mut drives = new("games", needs(true), json!([]));
+    say(&mut drives, |s| {
+        Msg::Found(s, Ok(with_drives(&["Den", "Old"], 2)))
+    });
+    pages.push(drives);
     for mut app in pages {
         app.window_size = iced::Size::new(800., 560.);
         let page = app.onboarding.page();
@@ -596,7 +601,7 @@ fn shows(app: &App, words: &str) -> bool {
 fn left(searching: bool, named: &[(&str, &str, bool)], waiting: Value) -> Value {
     let game = |(id, store, sign_in): &(&str, &str, bool)| json!({"id": id, "store": store, "title": id, "folder": "/g", "sign_in": sign_in});
     json!({"searching": searching, "games": named.iter().map(game).collect::<Vec<_>>(),
-        "waiting": waiting, "drives": [{"path": "/media/old", "games": 9}]})
+        "waiting": waiting, "drives": []})
 }
 
 #[test]
@@ -703,4 +708,72 @@ fn a_store_tells_of_its_games_here_until_it_is_signed_in() {
     account(&mut app, Account::Account("epic".into()), signed_in);
     assert_eq!(lines(&app), 1);
     assert_eq!(place(&app), [steam, None, gog], "nothing moves");
+}
+
+fn with_drives(names: &[&str], own: usize) -> Value {
+    let drive = |name: &&str| json!({"path": format!("/media/me/{name}/Games/MyGS"), "games": 4});
+    let mut reply = left(false, &[], json!({"epic": own}));
+    reply["drives"] = names.iter().map(drive).collect();
+    reply
+}
+
+#[test]
+fn a_drive_is_used_only_when_add_is_pressed_and_the_count_waits_for_the_search() {
+    let mut app = new("games", needs(true), json!([]));
+    let found = |app: &mut App, reply: Value| {
+        let serial = app.onboarding.serial;
+        update(app, Msg::Found(serial, Ok(reply))).units()
+    };
+    found(&mut app, with_drives(&["Den", "Old"], 2));
+    assert!(shows(&app, "We found 2 games"), "not those of the drives");
+    assert!(shows(&app, "Den") && shows(&app, "4 games on this drive"));
+    // It opens on Continue; the drives are above it.
+    app.onboarding.shown = None;
+    let _ = sync(&mut app);
+    assert_eq!(focused(&app), MAIN);
+    pad(&mut app, "up");
+    pad(&mut app, "up");
+    assert_eq!(focused(&app), "setup:drive:0");
+    pad(&mut app, "confirm");
+    assert!(app.onboarding.adding.is_some() && !app.onboarding.busy);
+    // The host has forgotten everything and searches: the page stays.
+    say(&mut app, |s| Msg::DriveAdded(s, Ok(json!({"ok": true}))));
+    let same = |app: &App| shows(app, "We found 2 games") && shows(app, "Den");
+    found(&mut app, left(true, &[], json!({})));
+    assert!(same(&app));
+    assert_eq!(focused(&app), "setup:drive:0");
+    // It is over, and the library is read before the page changes.
+    let end = with_drives(&["Old"], 6);
+    found(&mut app, end.clone());
+    assert!(same(&app));
+    say(&mut app, |s| Msg::Counted(s, Some(end)));
+    assert!(shows(&app, "We found 6 games") && !shows(&app, "Den"));
+    assert_eq!(focused(&app), "setup:drive:0", "the next drive");
+    // The last one goes, and Continue has the focus.
+    pad(&mut app, "confirm");
+    say(&mut app, |s| Msg::Counted(s, Some(with_drives(&[], 10))));
+    assert!(shows(&app, "We found 10 games"));
+    assert_eq!(focused(&app), MAIN);
+}
+
+#[test]
+fn a_drive_that_cannot_be_added_stays_and_says_so() {
+    let mut app = new("games", needs(true), json!([]));
+    say(&mut app, |s| Msg::Found(s, Ok(with_drives(&["Den"], 0))));
+    assert!(shows(&app, "No games yet") && shows(&app, "Den"));
+    let _ = confirm(&mut app, "setup:drive:0");
+    assert!(
+        shows(&app, "No games yet"),
+        "it is not looked for as at the start"
+    );
+    let refused = json!({"ok": false, "error": "overlaps"});
+    say(&mut app, |s| Msg::DriveAdded(s, Ok(refused)));
+    assert!(shows(&app, "That did not work") && shows(&app, "Den"));
+    assert!(app.onboarding.adding.is_none());
+    // They went on meanwhile: no other page is told of it.
+    let _ = confirm(&mut app, "setup:drive:0");
+    let _ = confirm(&mut app, MAIN);
+    say(&mut app, |s| Msg::DriveAdded(s, Err(Value::Null)));
+    assert_eq!(app.onboarding.page(), Some(Page::Stores));
+    assert!(app.onboarding.note.is_none());
 }

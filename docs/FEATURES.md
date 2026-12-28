@@ -11,6 +11,7 @@ moves in [design](design.md).
   step with nothing to do is not shown, and every step can be skipped.
 - The games it found show up to three covers, of games whose cover is there. Games that an earlier MyGS left on this device count
   too, also those of a store that is signed out, and nobody waits for that search. The stores page says how many are waiting for a store's sign-in.
+  A connected drive with such games that is no game location has a row of its own: Add makes it one, and only then its games count.
 - The covers page tells how to get a free IGDB key and connects it. It is left out when IGDB is connected already, and
   skipping it asks first.
 - The RecompGS list is added only when its switch is turned on. The last step connects the other devices, or asks to

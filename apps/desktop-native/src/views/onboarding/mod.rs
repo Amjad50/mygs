@@ -13,7 +13,7 @@ use crate::state::banners::{Action, Severity};
 use crate::state::dialogs::Dialog;
 use crate::state::ext_store::refusal;
 use crate::state::group::NearbyRow;
-use crate::state::onboarding::{DONE, Folder, Page, RECOMPGS, START, missing};
+use crate::state::onboarding::{Adding, DONE, Folder, Page, RECOMPGS, START, missing};
 use crate::state::settings::login_refused;
 use crate::views::dialogs::app as dialogs;
 use crate::views::settings::{about, accounts, connect};
@@ -38,6 +38,7 @@ const KEY: &str = "setup:key:";
 const ITEM: &str = "setup:item:";
 const GAME: &str = "setup:game:";
 const COPY: &str = "setup:copy:";
+const DRIVE: &str = "setup:drive:";
 
 /// The steps wait for the answers they depend on no longer than this.
 const PATIENCE: Duration = Duration::from_secs(6);
@@ -59,6 +60,10 @@ pub enum Msg {
     Metadata(u64, Reply),
     /// The games that an earlier MyGS left here.
     Found(u64, Reply),
+    /// A drive was made a game location.
+    DriveAdded(u64, Reply),
+    /// The library was read after the search that followed.
+    Counted(u64, Option<Value>),
     Late(u64),
     Typed(String, String),
     /// Enter in a box: the focus stays on it.
@@ -255,7 +260,11 @@ fn rows(app: &App) -> Vec<Vec<String>> {
             let near = app.devices.group.nearby_rows().into_iter();
             rows.extend(near.map(|row| vec![devices::near_key(row)]));
         }
-        Page::Looking | Page::Games => {}
+        Page::Games => {
+            let drives = 0..o.drives().len();
+            rows.extend(drives.map(|i| vec![format!("{DRIVE}{i}")]));
+        }
+        Page::Looking => {}
     }
     let buttons = page::buttons(app);
     rows.push(buttons.into_iter().map(|b| b.key.to_owned()).collect());
@@ -409,6 +418,24 @@ pub fn confirm(app: &mut App, key: &str) -> Task<Message> {
             game.picked = !game.picked;
         }
         return Task::none();
+    }
+    if let Some(at) = key.strip_prefix(DRIVE).and_then(|at| at.parse().ok()) {
+        // One at a time: the host searches again after each.
+        let Some(drive) = o
+            .drives()
+            .into_iter()
+            .nth(at)
+            .filter(|_| o.adding.is_none())
+        else {
+            return Task::none();
+        };
+        o.note = None;
+        let serial = o.serial;
+        let (count, sources) = page::counted(app);
+        app.onboarding.adding = Some(Adding { count, sources });
+        return call("locations.add", json!({"path": drive.path}), move |r| {
+            Msg::DriveAdded(serial, r)
+        });
     }
     if let Some(at) = key
         .strip_prefix(COPY)
@@ -607,6 +634,35 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Message> {
         Msg::Found(serial, Err(_)) if !late(serial) && app.onboarding.looking() => {
             return again(found(serial));
         }
+        Msg::DriveAdded(serial, reply) if !late(serial) => {
+            if let Some(code) = refusal(&reply) {
+                log::line("native", &format!("drive not added: {code}"));
+                app.onboarding.adding = None;
+                if app.onboarding.page() == Some(Page::Games) {
+                    app.onboarding.note = Some((tr("That did not work").into(), false));
+                }
+                return Task::none();
+            }
+            return found(serial);
+        }
+        // The host forgot what it had found and searches again: the page waits for the end.
+        Msg::Found(serial, Ok(reply))
+            if !late(serial) && app.onboarding.adding.is_some() && reply["searching"] == true =>
+        {
+            return again(found(serial));
+        }
+        Msg::Found(serial, reply) if !late(serial) && app.onboarding.adding.is_some() => {
+            let read = bridge::call("library", json!({"hostId": "local"}));
+            let read = Task::perform(read, |r| {
+                Message::Library(library::Msg::Read("local".into(), r))
+            });
+            let counted = Msg::Counted(serial, reply.ok());
+            return read.chain(Task::done(Message::Onboarding(counted)));
+        }
+        Msg::Counted(serial, reply) if !late(serial) => {
+            app.onboarding.adding = None;
+            app.onboarding.found(reply);
+        }
         Msg::Found(serial, reply) if !late(serial) => {
             let answered = reply.is_ok();
             app.onboarding.found(reply.ok());
@@ -796,7 +852,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
         return Task::batch([task, close(app)]);
     }
     let page = app.onboarding.page();
-    if page == Some(Page::Games) {
+    if page == Some(Page::Games) && app.onboarding.adding.is_none() {
         let games = here(app).into_iter().map(|at| &app.library.games[at]);
         let covers = games.filter(|game| app.covers.has_cover(game));
         let covers: Vec<_> = covers.map(|game| game.key()).collect();
