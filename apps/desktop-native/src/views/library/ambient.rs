@@ -48,6 +48,11 @@ pub struct Ambient {
 }
 
 impl Ambient {
+    /// It is asked for, or could not be read.
+    pub(super) fn lacks(&self, game: &str) -> bool {
+        let of = |key: Option<&Key>| key.is_some_and(|key| key.game == game);
+        of(self.pending.as_ref().map(|(key, _)| key)) || self.failed && of(self.target.as_ref())
+    }
     /// Which pictures are drawn, and whether one is still coming in.
     pub fn shown(&self) -> impl std::hash::Hash {
         let front = self.front.as_ref().map(|art| art.handle().id());
