@@ -13,6 +13,7 @@ use crate::reach_hints::{MAX_TOLD, ReachHints, Reported, joined, usable};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// The folder under the profile that holds `group.json`.
 pub const DIRECTORY: &str = "group";
@@ -31,6 +32,8 @@ pub struct GroupOwner {
     key: DeviceKey,
     identity: ServerIdentity,
     hints: ReachHints,
+    /// When each member was last in contact. It ends with the group, as the hints do.
+    pub(super) seen: HashMap<DeviceId, Instant>,
     /// The address this device listens on, told to the members; none while it does not listen.
     serving: Option<std::net::SocketAddr>,
     /// Removals signed in groups that ended here.
@@ -92,6 +95,7 @@ impl GroupOwner {
             key,
             identity: identity.clone(),
             hints: ReachHints::load(&directory)?,
+            seen: HashMap::new(),
             serving: None,
             ended: Ended::load(&directory, now_ms()),
             unsaved,
@@ -472,6 +476,7 @@ impl GroupOwner {
         self.entries.clear();
         self.state = GroupState::default();
         self.hints = ReachHints::default();
+        self.seen.clear();
         self.unsaved = true;
         // Alone from here on. What cannot be written now is written later (`settle`). After a
         // restart before that, `open` drops the old group if the key is new, and else loads it.
@@ -509,6 +514,7 @@ impl GroupOwner {
         let members: BTreeSet<DeviceId> = self.state.members.keys().cloned().collect();
         let hinted = self.hints.devices.len();
         self.hints.retain_members(&members);
+        self.seen.retain(|id, _| members.contains(id));
         if self.hints.devices.len() != hinted
             && let Err(error) = self.hints.save(&self.directory)
         {
