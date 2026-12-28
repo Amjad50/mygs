@@ -2473,6 +2473,7 @@ dependencies = [
  "mygs-library",
  "mygs-page",
  "qrcode",
+ "resvg",
  "serde_json",
  "tempfile",
  "tokio",

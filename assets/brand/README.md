@@ -42,6 +42,11 @@ their own icons. Each [module icon](modules/) comes in three versions:
 - [MyStreamStation](modules/mystreamstation.svg) and [Streamscope](modules/streamscope.svg) use folded ribbons.
 - [MyInput](modules/myinput.svg) and [MyInputV](modules/myinputv.svg) use the main ribbon inside a controller.
 
+## Tray icons
+
+The desktop tray shows the cross alone, without a tile. The [drawings](tray/) have three states, `normal`,
+`playing` and `offline`, each `-light` for dark panels and `-dark` for light panels.
+
 ## Rebuild
 
 Run these commands from `assets/brand/` with Python 3, Pillow and `rsvg-convert` available.
