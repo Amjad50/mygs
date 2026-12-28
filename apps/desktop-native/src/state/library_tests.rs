@@ -1012,3 +1012,32 @@ fn a_member_is_read_when_it_joins_comes_or_goes() {
     assert!(library.follow_members(&[]).is_empty());
     assert!(library.games.is_empty() && library.hosts() == ["local"]);
 }
+
+/// A download finds the files of an earlier install: the host calls the game installed at once.
+#[test]
+fn a_game_that_downloads_comes_after_the_playable_ones_although_its_files_are_there() {
+    let names = |library: &Library| -> Vec<String> {
+        let shelf = library.shelf(false);
+        let first = shelf.iter().map(|t| library.games[t.first].title.clone());
+        first.collect()
+    };
+    let read = |library: &mut Library, installed: bool, ready: bool| {
+        let games = json!({"online": true, "games": [
+            {"id": "a", "title": "Dig Deep", "installed": true, "launch_ready": true, "for_you": 0.2},
+            {"id": "b", "title": "Best Loved", "installed": installed, "launch_ready": ready,
+                "for_you": 1.5},
+            {"id": "c", "title": "Another", "installed": false, "launch_ready": false, "for_you": 2.0}]});
+        library.apply_host("local", &games);
+    };
+    let mut library = Library::default();
+    read(&mut library, false, false);
+    assert_eq!(names(&library), ["Dig Deep", "Another", "Best Loved"]);
+    library.downloading.insert("local:b".into());
+    let second = ["Dig Deep", "Best Loved", "Another"];
+    assert_eq!(names(&library), second);
+    read(&mut library, true, false);
+    assert_eq!(names(&library), second);
+    // It can be played: also while an update of it runs, or with an old failure in the list.
+    read(&mut library, true, true);
+    assert_eq!(names(&library), ["Best Loved", "Dig Deep", "Another"]);
+}
