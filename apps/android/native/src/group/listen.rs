@@ -43,6 +43,7 @@ impl Listener {
         let identity = lock(&station.group).identity().clone();
         let endpoint = mss_transport::bind_server(bind, &identity)?;
         let port = endpoint.local_addr()?.port();
+        lock(&station.group).set_serving(Some(endpoint.local_addr()?));
         let announcer = match announcement(&station, name, kind) {
             Some(what) => what.with(|what| mygs_discovery::announce(what, bind.ip(), port))?,
             None => None,

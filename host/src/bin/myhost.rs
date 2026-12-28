@@ -1769,6 +1769,7 @@ async fn async_main(args: Vec<String>) -> Result<()> {
     // `open` makes a new key when the saved group shows this device removed.
     let identity = mygs_host::group::lock(&group).identity().clone();
     let endpoint = bind_server(config.bind, &identity)?;
+    mygs_host::group::lock(&group).set_serving(Some(endpoint.local_addr()?));
     let station = mss_transport::group::station::Station::new(
         group.clone(),
         &config.name,
@@ -2895,7 +2896,7 @@ async fn serve_connection_since(
                 ).await.ok();
             }
             if is_status && reply.ok {
-                reply.reach = mygs_host::host_daemon::control::reach_addresses(port);
+                reply.reach = mygs_discovery::find::reach_addresses(port);
                 // Internet play: the mapped public address, tried like any other.
                 reply.reach.extend(reach_profile.and_then(|profile| mygs_host::host_daemon::port_mapping::published(&profile, std::time::SystemTime::now())));
                 reply.reach_names = mygs_host::host_daemon::reach_names::reach_names(port).await;

@@ -9,7 +9,7 @@ use super::{
     GroupState, MAX_HELD, Member, Payload, derive, device_id_of, digest, merge, missing,
 };
 use crate::ServerIdentity;
-use crate::reach_hints::{ReachHints, Reported};
+use crate::reach_hints::{ReachHints, Reported, joined, usable};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,8 @@ pub struct GroupOwner {
     key: DeviceKey,
     identity: ServerIdentity,
     hints: ReachHints,
+    /// The address this device listens on, told to the members; none while it does not listen.
+    serving: Option<std::net::SocketAddr>,
     /// Removals signed in groups that ended here.
     ended: Ended,
     /// The last write of `group.json` failed: memory is ahead of the disk.
@@ -44,8 +46,8 @@ pub struct GroupOwner {
 pub struct Changed {
     /// Members removed (or gone) by these entries: their connections close.
     pub removed_now: Vec<DeviceId>,
-    /// Other devices these entries made members.
-    pub added: Vec<DeviceId>,
+    /// Members to contact: these entries made them members, or the sync told a new address.
+    pub contact: Vec<DeviceId>,
     /// This device's counted `remove`: the caller makes it alone with a new key.
     pub me_removed: Option<Entry>,
     /// Every other member left: this device is alone again.
@@ -90,6 +92,7 @@ impl GroupOwner {
             key,
             identity: identity.clone(),
             hints: ReachHints::load(&directory)?,
+            serving: None,
             ended: Ended::load(&directory, now_ms()),
             unsaved,
             identity_directory: profile.join("identity"),
@@ -427,7 +430,7 @@ impl GroupOwner {
         }
         Ok(Changed {
             removed_now,
-            added,
+            contact: added,
             me_removed,
             ended,
             members: self.state.members != before_members,
@@ -559,6 +562,70 @@ impl GroupOwner {
         (hints.names, hints.wake, hints.reported) = (names, wake, addresses);
         self.hints.record(id, hints);
         self.hints.save(&self.directory)
+    }
+}
+
+/// Where members are, by device id ("ip:port"): what a sync tells beside the entries.
+pub type Whereabouts = BTreeMap<DeviceId, Vec<String>>;
+
+impl GroupOwner {
+    /// This device listens on `address` from now on, or no more.
+    pub fn set_serving(&mut self, address: Option<std::net::SocketAddr>) {
+        self.serving = address;
+    }
+
+    /// What a sync tells member `peer`: where this device is and where it knows the others.
+    pub(super) fn whereabouts_for(&self, peer: &DeviceId) -> Whereabouts {
+        let mine = match self.serving {
+            Some(at) if at.ip().is_unspecified() => {
+                mygs_discovery::find::reach_addresses(at.port())
+            }
+            Some(at) => vec![at.to_string()],
+            None => Vec::new(),
+        };
+        self.hints
+            .devices
+            .iter()
+            .map(|(id, hints)| (id.clone(), hints.known()))
+            .chain([(self.me(), mine)])
+            .filter(|(id, addresses)| id != peer && !addresses.is_empty())
+            .collect()
+    }
+
+    /// Keep what member `peer` told in a sync; the other members it told a new address of. An
+    /// address is only a hint: each contact proves the member's certificate.
+    pub(super) fn learn(&mut self, peer: &DeviceId, told: Whereabouts) -> Vec<DeviceId> {
+        let me = self.me();
+        let mut found = Vec::new();
+        let mut changed = false;
+        for (id, addresses) in told {
+            if id == me || !self.is_member(&id) {
+                continue;
+            }
+            let addresses = usable(addresses.iter().map(String::as_str));
+            if addresses.is_empty() {
+                continue;
+            }
+            let old = self.hints.devices.get(&id).cloned().unwrap_or_default();
+            let mut new = old.clone();
+            if id == *peer {
+                new.reported = addresses;
+            } else {
+                let known = old.every_address();
+                if addresses.iter().all(|a| known.contains(a)) {
+                    continue;
+                }
+                new.told = joined([&addresses, &old.told]);
+                new.told.truncate(8);
+                found.push(id.clone());
+            }
+            changed |= new != old;
+            self.hints.record(&id, new);
+        }
+        if changed && let Err(error) = self.hints.save(&self.directory) {
+            super::log::line(&format!("reach hints not saved: {error:#}"));
+        }
+        found
     }
 }
 
@@ -851,6 +918,41 @@ mod cap_tests {
         }
         a.become_alone(true).unwrap();
         assert_eq!(a.accept(vec![remove]).unwrap(), Changed::default());
+    }
+
+    /// A member's word on itself is passed on, its word on another member is only used here;
+    /// a stranger, this device itself and malformed addresses are left out.
+    #[test]
+    fn what_a_member_tells_of_others_goes_no_further() {
+        let ((_a_dir, mut a), (_b_dir, mut b), (_c_dir, c)) = (device(), device(), device());
+        found(&mut a, &mut b);
+        let card = c.card("C", crate::group::DeviceKind::Tv);
+        a.sign(Some(c.me()), Payload::Add { device: card }, 2)
+            .unwrap();
+        let at = |address: &str| vec![address.to_owned()];
+        let stranger = "f".repeat(64);
+        let told = Whereabouts::from([
+            (b.me(), at("10.0.0.2:1")),
+            (
+                c.me(),
+                vec!["10.0.0.3:1".into(), "0.0.0.0:1".into(), "x".into()],
+            ),
+            (a.me(), at("10.0.0.9:1")),
+            (stranger.clone(), at("10.0.0.8:1")),
+        ]);
+        assert_eq!(a.learn(&b.me(), told.clone()), [c.me()]);
+        assert_eq!(a.learn(&b.me(), told), [] as [DeviceId; 0], "nothing new");
+        let hints = &a.hints().devices;
+        assert_eq!(hints[&c.me()].every_address(), ["10.0.0.3:1"]);
+        assert!(!hints.contains_key(&a.me()) && !hints.contains_key(&stranger));
+        a.set_serving(Some("10.0.0.1:1".parse().unwrap()));
+        let mine = (a.me(), at("10.0.0.1:1"));
+        let of_b = (b.me(), at("10.0.0.2:1"));
+        assert_eq!(
+            a.whereabouts_for(&c.me()),
+            Whereabouts::from([mine.clone(), of_b])
+        );
+        assert_eq!(a.whereabouts_for(&b.me()), Whereabouts::from([mine]));
     }
 
     /// A contact at the address already first in the hints writes nothing.

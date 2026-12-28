@@ -496,10 +496,10 @@ impl Station {
     /// Keep what a merge changed and wake the followers.
     fn note(&self, changed: Changed) {
         if changed != Changed::default() {
-            let added = changed.added.clone();
+            let contact = changed.contact.clone();
             self.push(changed);
             self.changed();
-            self.meet(&added);
+            self.meet(&contact);
         }
     }
 
