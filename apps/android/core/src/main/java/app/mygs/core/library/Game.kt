@@ -41,6 +41,8 @@ data class Game(
  val family:List<String> = emptyList(),
  /** Its extension may ask something before Play (`asks`). */
  val asks:Boolean=false,
+ /** An earlier MyGS left this copy's files on the host (`found`), which Download uses; [foundSignIn]: its store's sign-in there comes first. */
+ val found:Boolean=false,val foundSignIn:Boolean=false,
 ){
  val isPlaying get()=if(nowKnown)now!=null else running||playedOnHost
  /** On its host, but it waits for an input or its build. A stale build still plays. */
@@ -85,6 +87,7 @@ fun parseLibrary(hostId:String,body:String):Pair<List<Game>,Boolean> {
    updateAvailable=g.optString("update_available").take(64),storeUpdate=g.optBoolean("store_update"),isNew=g.optBoolean("new"),
    forYou=g.optDouble("for_you",0.0).takeIf{it.isFinite()&&it>0.0}?:0.0,playedOnHost=g.optBoolean("local_running"),
    store=g.opt("store") as? String,asks=g.optBoolean("asks"),
+   found=g.optJSONObject("found")!=null,foundSignIn=g.optJSONObject("found")?.optBoolean("sign_in")==true,
    family=g.optJSONArray("family")?.let{keys->(0 until minOf(keys.length(),8)).mapNotNull{keys.opt(it) as? String}}.orEmpty(),
    installCapabilities=g.optJSONArray("install_capabilities")?.let{ops->
     (0 until ops.length()).mapNotNull{ops.opt(it) as? String}

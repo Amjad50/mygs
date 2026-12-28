@@ -514,7 +514,7 @@ private fun jobAction(word:String)=if(word=="Pause")"pause" else "resume"
 
 /**
  * The Shelf's tags on one line: the store with its mark, the host, and the game's state there (Playing and where, a
- * download or update with its progress, Not installed, Offline). The host is here, not on the cover.
+ * download or update with its progress, Files found, Not installed, Offline). The host is here, not on the cover.
  */
 @Composable
 private fun ShelfTags(app:TvApp,game:Game,hostName:String?,modifier:Modifier){
@@ -534,7 +534,7 @@ private fun ShelfTags(app:TvApp,game:Game,hostName:String?,modifier:Modifier){
    // A job shows on the cover only.
    job!=null->{}
    game.installState=="not_built"->titleLine(game,hostName,online=true)?.let{Chip(it,Tv.Muted)}
-   else->(stateWord(game)?:"Not installed".takeIf{!game.installed})?.let{Chip(it,Tv.Muted)}
+   else->(stateWord(game)?:foundWord(game)?:"Not installed".takeIf{!game.installed})?.let{Chip(it,if(it==foundWord(game)&&game.foundSignIn)Tv.Warn else Tv.Muted)}
   }
   if(app.model.offline(game.hostId))Chip("Offline",Tv.Warn){Image(painterResource(R.drawable.ic_wifi_off),null,mark,colorFilter=ColorFilter.tint(Tv.Warn))}
  }

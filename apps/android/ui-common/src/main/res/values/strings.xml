@@ -963,4 +963,6 @@
  <string name="s_available_for_pc_and_phone">Available for PC and phone</string>
  <string name="s_skip">Skip</string>
  <string name="s_folder_taken">The game\'s folder has files that MyGS did not put there. Choose another location in Settings on the host</string>
+ <string name="s_files_found">Files found</string>
+ <string name="s_sign_in_on_the_host">Sign in on the host</string>
 </resources>

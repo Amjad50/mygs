@@ -932,6 +932,8 @@
   <item>@string/s_download_your_version_now</item>
   <item>@string/s_available_for_pc_and_phone</item>
   <item>@string/s_skip</item>
+  <item>@string/s_files_found</item>
+  <item>@string/s_sign_in_on_the_host</item>
   <item>@string/s_folder_taken</item>
  </array>
 </resources>
