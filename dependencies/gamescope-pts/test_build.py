@@ -96,10 +96,28 @@ class StagingTests(unittest.TestCase):
             self.assertFalse((prefix/'lib/libc.so.6').exists())
             # After bundling the program loads them from the runtime: accepted.
             inside={'libavif.so.16':str(prefix/'lib/libavif.so.16'),'libdav1d.so.7':str(prefix/'lib/libdav1d.so.7'),'libc.so.6':str(system/'libc.so.6')}
-            with patch.object(build,'resolved',lambda path:inside):build.check_runtime(prefix,[program])
-            with patch.object(build,'resolved',lambda path:{**inside,'libdisplay-info.so.3':None}),self.assertRaisesRegex(RuntimeError,'streamscope: libdisplay-info.so.3 => not found'):build.check_runtime(prefix,[program])
-            with patch.object(build,'resolved',lambda path:{**inside,'libavif.so.16':str(system/'libavif.so.16')}),self.assertRaisesRegex(RuntimeError,'libavif.so.16 =>'):build.check_runtime(prefix,[program])
+            by_name={'streamscope':['libavif.so.16','libc.so.6','libpulse.so.0'],'libavif.so.16':['libdav1d.so.7','libc.so.6'],'libdav1d.so.7':['libc.so.6'],'libpulse.so.0':['libFLAC.so.14']}
+            inside['libpulse.so.0']=str(system/'libpulse.so.0')
+            with patch.object(build,'needed',lambda path:by_name[pathlib.Path(path).name]):
+                with patch.object(build,'resolved',lambda path:inside):build.check_runtime(prefix,[program])
+                with patch.object(build,'resolved',lambda path:{**inside,'libdisplay-info.so.3':None}),self.assertRaisesRegex(RuntimeError,'streamscope: libdisplay-info.so.3 => not found'):build.check_runtime(prefix,[program])
+                with patch.object(build,'resolved',lambda path:{**inside,'libavif.so.16':str(system/'libavif.so.16')}),self.assertRaisesRegex(RuntimeError,'libavif.so.16 =>'):build.check_runtime(prefix,[program])
+                # A library that only a base library loads stays the system's, and must still be there.
+                with patch.object(build,'resolved',lambda path:{**inside,'libFLAC.so.14':str(system/'libFLAC.so.14')}):build.check_runtime(prefix,[program])
+                with patch.object(build,'resolved',lambda path:{**inside,'libFLAC.so.14':None}),self.assertRaisesRegex(RuntimeError,'libFLAC.so.14 => not found'):build.check_runtime(prefix,[program])
+                with patch.object(build,'resolved',lambda path:{**inside,'libdav1d.so.7':str(system/'libdav1d.so.7')}),self.assertRaisesRegex(RuntimeError,'libdav1d.so.7 =>'):build.check_runtime(prefix,[program])
             with patch.object(build,'resolved',lambda path:{'libgone.so.1':None}),patch.object(build,'needed',lambda path:['libgone.so.1']),self.assertRaisesRegex(RuntimeError,'Cannot bundle libgone.so.1'):build.bundle_libraries(prefix,[program])
         self.assertIn("--disable-new-dtags,-rpath,$ORIGIN/../lib",build.RPATH_LINK)
+
+    def test_debian_and_ubuntu_libraries_bring_their_licence_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);doc=root/'usr/share/doc/libseat1';doc.mkdir(parents=True);(doc/'copyright').write_text('MIT fixture\n')
+            answer=subprocess.CompletedProcess([],0,stdout='libseat1:amd64: /usr/lib/x86_64-linux-gnu/libseat.so.1\n')
+            real=pathlib.Path
+            with patch.object(build.shutil,'which',lambda name:name=='dpkg-query'),patch.object(build.subprocess,'run',return_value=answer), \
+                    patch.object(build.pathlib,'Path',lambda path:real(str(path).replace('/usr/share',str(root/'usr/share'),1)) if str(path).startswith('/usr/') else real(path)):
+                packages=build.bundle_notices(root/'runtime',{'libseat.so.1':'/usr/lib/x86_64-linux-gnu/libseat.so.1'})
+            self.assertEqual(packages,{'libseat.so.1':'libseat1'})
+            self.assertEqual((root/'runtime/share/licenses/gamescope-pts/lib_libseat1_copyright').read_text(),'MIT fixture\n')
 
 if __name__=='__main__':unittest.main()

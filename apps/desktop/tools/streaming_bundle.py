@@ -56,7 +56,7 @@ def discover_runtime(host, explicit=None):
         return Path(explicit)
     directory = Path(host).resolve().parent
     candidates = [directory / 'gamescope-pts', directory.parent / 'libexec/gamescope-pts']
-    if directory.parent == REPO / 'target':
+    if directory.is_relative_to(REPO / 'target'):
         candidates.append(REPO / 'local/runtime/gamescope-pts')
     return next((candidate for candidate in candidates if candidate.exists() or candidate.is_symlink()), None)
 
