@@ -109,7 +109,8 @@ def ar_members(data):
 
 class BuildAndStage(unittest.TestCase):
     def test_release_builds_both_native_manifests(self):
-        with patch.object(release, 'run') as run, patch.object(release.components.package_tool, 'prepare') as tools:
+        with patch.object(release, 'run') as run, patch.object(release.components.package_tool, 'prepare') as tools, \
+                patch.object(release.build_box, 'run') as box:
             with patch.object(subprocess, 'check_output', return_value='/sdk'), patch.object(shutil, 'copy2'), \
                     patch.dict(os.environ), patch.object(release, 'android_notices') as notices, \
                     patch.object(release, 'signing_env', return_value={'MYGS_ANDROID_KEYSTORE': '/key'}):
@@ -117,11 +118,12 @@ class BuildAndStage(unittest.TestCase):
         notices.assert_called_once()
         self.assertEqual(tools.call_count, 3)
         self.assertEqual(run.call_args_list[-1].args[2]['MYGS_ANDROID_KEYSTORE'], '/key')
-        commands = [call.args[0] for call in run.call_args_list]
-        # The desktop programs are optimised as a whole; the Android build keeps its own settings.
-        self.assertEqual([call.args[2].get('CARGO_PROFILE_RELEASE_LTO') for call in run.call_args_list],
-                         ['fat' if 'mss-mynav' not in call.args[0] and call.args[0][0] == 'cargo' else None
-                          for call in run.call_args_list])
+        # Every Linux program is built in the box. They are optimised as a whole; the Android build keeps its own settings.
+        self.assertFalse([c for c in run.call_args_list if c.args[0][0] == 'cargo' and 'mss-mynav' not in c.args[0]])
+        self.assertEqual({call.args[2].get('CARGO_PROFILE_RELEASE_LTO') for call in box.call_args_list}, {'fat'})
+        self.assertEqual({call.args[2].get('CARGO_PROFILE_RELEASE_LTO') for call in run.call_args_list}, {None})
+        commands = [call.args[0] for call in run.call_args_list] + [call.args[1] for call in box.call_args_list]
+        self.assertTrue(any('mygs-host' in command for command in commands))
         self.assertTrue(any('mss-mynav' in c and 'x86_64-pc-windows-gnullvm' in c for c in commands))
         for manifest in (release.NATIVE, release.SIGN_IN):
             self.assertTrue(any(manifest in command and '--locked' in command for command in commands))
@@ -150,8 +152,7 @@ class BuildAndStage(unittest.TestCase):
         from test_package_linux import layer_fixture
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            outputs = root / 'compiled'
-            with patch.dict(os.environ, CARGO_TARGET_DIR=str(outputs)):
+            with patch.dict(os.environ):
                 build = release.release_dir(root)
                 build.mkdir(parents=True)
                 for name in ('mygs', 'mygs-sign-in', release.MYNAV, *release.HOST_PROGRAMS):
@@ -202,6 +203,27 @@ class BuildAndStage(unittest.TestCase):
             self.assertNotIn('named_function', names(tree / 'libexec/myhost'))
             self.assertIn('named_function', names(symbols / 'myhost.debug'))
             self.assertEqual(subprocess.run([tree / 'libexec/myhost']).returncode, 3)
+
+    def test_a_program_that_needs_a_newer_glibc_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory) / 'mygs'
+            (tree / 'libexec').mkdir(parents=True)
+            (tree / 'libexec/note.txt').write_text('GLIBC_99.0')
+            source = tree.parent / 'main.c'
+            source.write_text('#include <stdio.h>\nint main(void) { return puts("") < 0; }')
+            subprocess.run(['cc', '-o', tree / 'libexec/myhost', source], check=True)
+            with patch.object(release, 'MAX_GLIBC', '99.0'):
+                release.refuse_new_glibc(tree)
+            with patch.object(release, 'MAX_GLIBC', '2.1'), \
+                    self.assertRaisesRegex(SystemExit, r'newer glibc than 2\.1: libexec/myhost \(2\.\d+\)\.'):
+                release.refuse_new_glibc(tree)
+
+    def test_every_page_names_the_glibc_the_programs_may_need(self):
+        self.assertIn(f'libc6 (>= {release.MAX_GLIBC})', release.DEB_DEPENDS)
+        for page in ('install.sh', 'README.md', 'docs/install/linux.md', 'docs/install/appimage.md'):
+            text = (release.ROOT / page).read_text()
+            self.assertEqual(set(re.findall(r'glibc (\d\.\d+)', text)), {release.MAX_GLIBC}, page)
+        self.assertIn(f'at_least "$glibc" {release.MAX_GLIBC} ', (release.ROOT / 'install.sh').read_text())
 
     def test_a_streamscope_build_with_video_encoders_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
