@@ -1,6 +1,6 @@
 # Fedora
 
-For Fedora 45 or newer. On Silverblue, Kinoite and Bazzite, use the [tar](linux.md) or the [AppImage](appimage.md).
+For Fedora 44 or newer. On an older one, use the [Flatpak](flatpak.md). On Silverblue, Kinoite and Bazzite, use the [tar](linux.md) or the [AppImage](appimage.md).
 
 ## The short way
 

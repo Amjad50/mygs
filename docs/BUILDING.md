@@ -73,6 +73,8 @@ cargo build --release --locked -p mss-mynav --target x86_64-pc-windows-gnullvm
 python3 dependencies/gamescope-pts/build.py --output local/runtime/streamscope   # needs what gamescope needs
 ```
 
+For a release, build it in the build box, as under Packages.
+
 ## Store parts
 
 The packages hold no store programs. MyGS downloads them when a store needs them, from the releases of
@@ -92,11 +94,17 @@ The results go to `local/`, which git ignores.
 ## Packages
 
 ```sh
+tools/build_box.py python3 dependencies/gamescope-pts/build.py --output local/runtime/streamscope
 tools/release.py --build --gamescope-runtime local/runtime/streamscope
 ```
 
 This builds the RPM, the deb, the Arch package, the AppImage, the Flatpak, the tar and the Android apps into `local/dist/`. It needs Docker for
-the package tools.
+the package tools and the build box.
+
+A program asks for at least the glibc of the system it was built on. The Linux programs of a release are therefore built in
+the build box, Ubuntu 26.04 (`dependencies/build-box/Dockerfile`), and not on the machine that makes the release. Streamscope
+decides how old it can be: it needs Wayland 1.24, libdrm 2.4.129 and xkbcommon 1.8 from the system. `tools/release.py` refuses
+a program that needs a newer glibc than `MAX_GLIBC`.
 
 `packaging/check-system` travels in all of them. The AppImage and the tar's `install.sh` run it to name missing system
 packages. It compares the system with what the RPM, the deb and the Arch package ask for, so a new dependency goes into

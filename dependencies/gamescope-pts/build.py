@@ -131,24 +131,37 @@ def bundle_libraries(prefix,programs):
 def bundle_notices(prefix,libraries):
     """Copy each bundled library's licence files from its system package; `libraries` is soname -> system file."""
     notices=pathlib.Path(prefix)/'share/licenses/gamescope-pts';notices.mkdir(parents=True,exist_ok=True);packages={}
-    query=['pacman','-Qqo'] if shutil.which('pacman') else ['rpm','-qf','--qf','%{NAME}'] if shutil.which('rpm') else None
+    query=['pacman','-Qqo'] if shutil.which('pacman') else ['rpm','-qf','--qf','%{NAME}'] if shutil.which('rpm') else ['dpkg-query','-S'] if shutil.which('dpkg-query') else None
     for soname,source in libraries.items():
         owner=subprocess.run(query+[source],capture_output=True,text=True) if query else None
         package=owner.stdout.strip().splitlines()[0] if owner and owner.returncode==0 and owner.stdout.strip() else None
+        # dpkg answers "package:architecture: file" and keeps one licence file with the package's documentation.
+        if package and query[0]=='dpkg-query':package=package.split(':',1)[0]
         packages[soname]=package
-        licences=pathlib.Path('/usr/share/licenses')/package if package else None
-        if licences and licences.is_dir():
-            for file in licences.iterdir():
-                if file.is_file():shutil.copy2(file,notices/f'lib_{package}_{file.name}')
+        if not package:continue
+        licences=pathlib.Path('/usr/share/licenses')/package
+        for file in [*(licences.iterdir() if licences.is_dir() else ()),pathlib.Path('/usr/share/doc')/package/'copyright']:
+            if file.is_file():shutil.copy2(file,notices/f'lib_{package}_{file.name}')
     return packages
+
+def private(path,found):
+    """The libraries bundle_libraries copies for this program. What a base library loads is the system's own."""
+    names=set();queue=list(needed(path))
+    while queue:
+        soname=queue.pop()
+        if soname in names or is_base(soname):continue
+        names.add(soname)
+        if found.get(soname):queue+=needed(found[soname])
+    return names
 
 def check_runtime(prefix,paths):
     """Refuse a runtime whose programs miss a library or load one from the system that is not base."""
     lib=str(pathlib.Path(prefix).absolute()/'lib')+'/';problems=[]
     for path in paths:
-        for soname,target in resolved(path).items():
+        found=resolved(path);own=private(path,found)
+        for soname,target in found.items():
             if target is None:problems.append(f'{path.name}: {soname} => not found')
-            elif not is_base(soname) and not os.path.realpath(target).startswith(lib):problems.append(f'{path.name}: {soname} => {target}')
+            elif soname in own and not os.path.realpath(target).startswith(lib):problems.append(f'{path.name}: {soname} => {target}')
     if problems:raise RuntimeError('Refusing a runtime with missing libraries or system copies of libraries it must bundle:\n'+'\n'.join(problems))
 
 def main():

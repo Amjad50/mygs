@@ -1,6 +1,7 @@
 # Other Linux systems, without root
 
-The tar installs MyGS for your user only, in `~/.local/opt/mygs-desktop`. It needs glibc 2.44 or newer, and a processor with AVX2.
+The tar installs MyGS for your user only, in `~/.local/opt/mygs-desktop`. It needs glibc 2.43 or newer, and a processor with AVX2.
+On an older system, use the [Flatpak](flatpak.md).
 
 ## The short way
 

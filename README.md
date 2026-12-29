@@ -40,7 +40,7 @@ More in [what MyGS does](docs/FEATURES.md).
 
 | For | You need |
 | --- | --- |
-| The desktop app and the host | Linux on x86-64 with glibc 2.44 or newer: Fedora 45, Ubuntu 26.10, or a current Arch or CachyOS |
+| The desktop app and the host | Linux on x86-64 with glibc 2.43 or newer: Fedora 44, Ubuntu 26.04, or a current Arch or CachyOS |
 | Playing and streaming | A processor with AVX2, and a graphics card from NVIDIA, AMD or Intel with its video encoder |
 | The phone or tablet app | Android 8 or newer |
 | The TV app and MyGS Launcher | Android TV or Google TV 8 or newer |

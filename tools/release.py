@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'apps/desktop/tools'))
+import build_box  # noqa: E402
 import client_updates  # noqa: E402
 import collect_notices  # noqa: E402
 import components  # noqa: E402
@@ -37,6 +38,9 @@ NATIVE = 'apps/desktop-native/Cargo.toml'
 SIGN_IN = 'apps/sign-in/Cargo.toml'
 
 
+# The newest glibc a published program may ask for: the one of dependencies/build-box/Dockerfile. install.sh and the
+# install pages name it too.
+MAX_GLIBC = '2.43'
 # Whole-program optimisation for the programs of a release; an ordinary build stays quick.
 SMALL_PROGRAMS = {'CARGO_PROFILE_RELEASE_LTO': 'fat', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '1'}
 APPIMAGE_RUNTIME = ('https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64',
@@ -49,8 +53,7 @@ PREFIX = 'usr/lib/mygs'
 # Debian has no automatic library requirements without dpkg-shlibdeps, so they are named here.
 # Streaming also needs the GStreamer plugins (capture, encode, decode), pactl for the game's
 # private audio sink, and libseat and LuaJIT for the bundled Gamescope.
-# shortcut: the glibc of the build machine's libm, by hand; read it from the programs when builds move to a container.
-DEB_DEPENDS = ('libc6 (>= 2.44)', 'python3', 'util-linux', 'coreutils', 'hicolor-icon-theme',
+DEB_DEPENDS = (f'libc6 (>= {MAX_GLIBC})', 'python3', 'util-linux', 'coreutils', 'hicolor-icon-theme',
                # WebKitGTK is used by mygs-sign-in.
                'libwebkit2gtk-4.1-0', 'libvulkan1', 'libegl1', 'libgl1', 'libxkbcommon0',
                'libxkbcommon-x11-0', 'libwayland-client0', 'libx11-6', 'libx11-xcb1',
@@ -161,8 +164,9 @@ def build_mynav(root, env):
                                   cwd=root, text=True).strip()
     run(['cargo', 'build', '--release', '--locked', '-p', 'mss-mynav', '--target', target],
         root, dict(env, PATH=f'{sdk}:{env["PATH"]}'))
-    release = release_dir(root)
-    shutil.copy2(release.parent / target / 'release' / MYNAV, release / MYNAV)
+    # Built outside the box, in cargo's usual folder: the two never share a build.
+    built = root / os.environ.get('CARGO_TARGET_DIR', 'target') / target / 'release' / MYNAV
+    shutil.copy2(built, release_dir(root) / MYNAV)
 
 
 SIGNING = Path.home() / '.config/mygs-signing/android-signing.env'
@@ -201,11 +205,11 @@ def build(root, android_rustup=None):
     os.environ.update(neutral_paths(root))
     env = dict(os.environ)
     small = env | SMALL_PROGRAMS
-    run(['cargo', 'build', '--release', '--locked', '-p', 'mygs-host', '--bins'], root, small)
+    # The Linux programs come from the build box, so they start on systems older than this one.
+    build_box.run(root, ['cargo', 'build', '--release', '--locked', '-p', 'mygs-host', '--bins'], small)
     build_mynav(root, android_env(env, android_rustup) if android_rustup else env)
     for manifest in (NATIVE, SIGN_IN):
-        run(['cargo', 'build', '--release', '--locked', '--manifest-path', manifest,
-             '--target-dir', str(release_dir(root).parent)], root, small)
+        build_box.run(root, ['cargo', 'build', '--release', '--locked', '--manifest-path', manifest], small)
     for tool, folder in components.TOOLS.items():
         components.package_tool.prepare(tool, root / 'local/desktop-resources' / folder)
     android = android_env(env, android_rustup) if android_rustup else dict(env)
@@ -276,8 +280,24 @@ def refuse_test_hooks(runtime):
         raise ValueError('This Streamscope build has test hooks')
 
 
+def refuse_new_glibc(tree):
+    """A program built outside the build box can ask for a glibc that most systems do not have yet."""
+    limit = tuple(map(int, MAX_GLIBC.split('.')))
+    named = []
+    for path in sorted(p for p in tree.rglob('*') if p.is_file()):
+        with path.open('rb') as stream:
+            if stream.read(4) != b'\x7fELF':
+                continue
+        asked = subprocess.run(['readelf', '-VW', path], check=True, capture_output=True, text=True).stdout
+        newest = max((tuple(map(int, v.split('.'))) for v in re.findall(r'\bGLIBC_(\d+(?:\.\d+)+)', asked)), default=())
+        if newest > limit:
+            named.append(f'{path.relative_to(tree)} ({".".join(map(str, newest))})')
+    if named:
+        raise SystemExit(f'These programs need a newer glibc than {MAX_GLIBC}: {", ".join(named)}. Build them with tools/build_box.py')
+
+
 def release_dir(root):
-    return root / os.environ.get('CARGO_TARGET_DIR', 'target') / 'release'
+    return build_box.target(root) / 'release'
 
 
 def stage(root, output, build, gamescope_runtime=None, notices=True):
@@ -335,6 +355,7 @@ def stage(root, output, build, gamescope_runtime=None, notices=True):
             pack_notices(Path(folder), licenses / 'third-party.tar.xz')
     (output / 'BUILD_ID').write_text(build + '\n')
     refuse_home_paths(p for p in output.rglob('*') if p.is_file())
+    refuse_new_glibc(output)
     normalize(output)
     return output
 
@@ -607,7 +628,7 @@ Install one file:
   (or run `mygs`).
 - Arch, CachyOS and other pacman systems: enable `[multilib]` in `/etc/pacman.conf` and run
   `sudo pacman -Sy`, then `sudo pacman -U ./{arch}`.
-- Ubuntu 26.10 or newer (not Debian 13 or Ubuntu 26.04, their glibc is older): `sudo dpkg --add-architecture i386 && sudo apt update`,
+- Ubuntu 26.04 or newer (not Debian 13, its glibc is older): `sudo dpkg --add-architecture i386 && sudo apt update`,
   then `sudo apt install ./{deb}`.
 - Other Linux, without root: `tar xf mygs-{version}-linux-x86_64.tar.zst`, then
   `./mygs-{version}/install.sh`. It installs for your user only, into `~/.local/opt/mygs-desktop/`.
@@ -628,8 +649,8 @@ libraries Proton needs for 32-bit Windows games. The AppImage and the tar need a
 the system: on their first start or installation they name what is missing and the command that
 installs it. Check downloads against `SHA256SUMS`.
 
-MyGS needs glibc 2.44 or newer: Fedora 45, Ubuntu 26.10, or a current Arch or CachyOS. Playing and streaming
-also need a processor with AVX2.
+MyGS needs glibc {MAX_GLIBC} or newer: Fedora 44, Ubuntu 26.04, or a current Arch or CachyOS. The Flatpak works on older
+systems. Playing and streaming also need a processor with AVX2.
 '''
 
 
@@ -691,11 +712,11 @@ def main():
             refuse_test_hooks(runtime)
         except ValueError as error:
             parser.error(f'{runtime}: {error}. Pass --gamescope-runtime with the pinned Streamscope build')
-    if args.build:
-        build(ROOT, args.android_rustup)
     for tool in ('docker', 'git', 'flatpak', 'dbus-run-session'):
         if not shutil.which(tool):
             parser.error(f'{tool} is required')
+    if args.build:
+        build(ROOT, args.android_rustup)
     try:
         client_updates.sdk_tools(ROOT)
     except ValueError as error:
