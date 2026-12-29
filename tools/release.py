@@ -649,8 +649,8 @@ libraries Proton needs for 32-bit Windows games. The AppImage and the tar need a
 the system: on their first start or installation they name what is missing and the command that
 installs it. Check downloads against `SHA256SUMS`.
 
-MyGS needs glibc {MAX_GLIBC} or newer: Fedora 44, Ubuntu 26.04, or a current Arch or CachyOS. Playing and streaming
-also need a processor with AVX2.
+MyGS needs glibc {MAX_GLIBC} or newer: Fedora 44, Ubuntu 26.04, or a current Arch or CachyOS. The Flatpak works on older
+systems. Playing and streaming also need a processor with AVX2.
 '''
 
 

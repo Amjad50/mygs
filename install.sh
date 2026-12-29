@@ -222,7 +222,7 @@ main() {
 	grep -qw avx2 /proc/cpuinfo || fail 'MyGS needs a processor with AVX2.'
 	command -v curl >/dev/null || command -v wget >/dev/null || fail 'Install curl first.'
 	glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)
-	[ -n "$glibc" ] && at_least "$glibc" 2.43 || fail "It needs glibc 2.43 or newer, as in Fedora 44, Ubuntu 26.04 or a current Arch. This system has ${glibc:-another library}."
+	[ -n "$glibc" ] && at_least "$glibc" 2.43 || fail "It needs glibc 2.43 or newer, as in Fedora 44, Ubuntu 26.04 or a current Arch. This system has ${glibc:-another library}. The Flatpak works on older systems: https://github.com/my-game-station/mygs/blob/main/docs/install/flatpak.md"
 	choose
 	[ "$system" = linux ] || [ "$(id -u)" = 0 ] || command -v sudo >/dev/null || system=linux
 	# Whoever has MyGS from the tar gets the newer tar, not a second MyGS beside it.

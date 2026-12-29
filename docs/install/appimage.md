@@ -2,6 +2,7 @@
 
 One file that runs without being installed, with the parts for Steam, Epic, GOG and Amazon in it. It is therefore larger than the other downloads,
 which fetch those parts when you sign in. It needs 64-bit Linux with glibc 2.43 or newer, and a processor with AVX2.
+On an older system, use the [Flatpak](flatpak.md).
 
 1. [Download the AppImage](https://get.mygamestation.app/appimage).
 2. Make it executable: in the file's properties, or with

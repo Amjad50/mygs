@@ -1,6 +1,6 @@
 # Ubuntu
 
-For Ubuntu 26.04 or newer. Older versions, and Debian 13, have an older glibc than MyGS needs.
+For Ubuntu 26.04 or newer. Older versions, and Debian 13, have an older glibc than this package needs: use the [Flatpak](flatpak.md) there.
 
 ## The short way
 
